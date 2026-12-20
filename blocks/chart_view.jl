@@ -25,7 +25,7 @@
 @use "./csv_view" exports...
 @use "./takeoff_view" exports...
 @use "./rows_from" exports...
-@use "../files/media_view" chart_file file_table istable table_rows
+@use "../files/media_view" chart_file chart_path file_table istable table_rows
 @use "./sleep" tables_now!
 
 export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H, PLOT_H, PlotArea,
@@ -234,14 +234,54 @@ chart_data(e, v::ChartView, c::Charts.Chart=v.spec; most=Charts.MOST) = begin
   drawn = chart_file(e, c; most)   # `from` can name a CSV file
   drawn === nothing || return drawn
   tables = page_tables(e)
-  k = isempty(c.from) ? something(findlast(t -> t.last < v.first, tables), findfirst(t -> t.first > v.last, tables), 0) :
-                        something(named_table(e, tables, c.from), 0)
-  k == 0 || return Charts.data(c, tables[k].rows, headed=tables[k].headed, by_first=tables[k].ranged, values=table_amounts(e, tables[k]), most=most)
+  k = drawn_table(e, v, c, tables)
+  k == 0 || return table_data(e, c, tables[k]; most)
   names = chart_sources(c)
   length(names) > 1 && return Charts.joined(c, [chart_part(e, c, tables, name; most) for name in names], names; most)
   Charts.nothing_to_draw(isempty(c.from) ?
     "This page has no table yet. Put a table, a spreadsheet or a sheet over this chart, and the chart draws its numbers." :
     "This page has no table called “$(c.from)”. A table is called by the heading over it, with a number after it for the second table under that heading.")
+end
+
+"The place among `tables`, the tables of the page of `e`, of the one table that the chart `v` draws with the settings `c`, or 0 for none"
+drawn_table(e, v::ChartView, c::Charts.Chart, tables) =
+  isempty(c.from) ? something(findlast(t -> t.last < v.first, tables), findfirst(t -> t.first > v.last, tables), 0) :
+                    something(named_table(e, tables, c.from), 0)
+
+"What the chart `c` draws of `t`, a table of the page of `e`"
+table_data(e, c::Charts.Chart, t; most=Charts.MOST) =
+  sheet_rows(e, t) ? sheet_data(c, t; most) : Charts.data(c, t.rows, headed=t.headed, by_first=t.ranged, values=table_amounts(e, t), most=most)
+
+"""
+True when `t`, a table of the page of `e`, is a sheet's names and their
+values, a row for each name. A chart of it draws one column of numbers, so
+its list of columns lists the sheet's rows, and its `show` line names the rows
+that it draws. A sheet over a range is a table with a column for each name, so
+it isn't one.
+"""
+sheet_rows(e, t) = !t.headed && !t.ranged && table_kind(e, t) == "sheet"
+
+"The names of the rows of `t`, a sheet's names and values, whose values are numbers, in the order of the sheet"
+sheet_names(t) = unique(String[String(strip(r[1])) for r in t.rows if length(r) >= 2 && !isempty(strip(r[1])) && Charts.isnumber(r[2])])
+
+"What the chart `c` draws of `t`, a sheet's names and values: the rows that its `show` line names, or each row"
+sheet_data(c::Charts.Chart, t; most=Charts.MOST) = begin
+  isempty(c.show) && return Charts.data(c, t.rows; most)
+  for name in c.show
+    any(r -> Charts.same(r[1], name), t.rows) || return Charts.nothing_to_draw("The sheet has no row called “$(name)”.")
+  end
+  rows = filter(r -> any(n -> Charts.same(n, r[1]), c.show), t.rows)
+  every = Charts.Chart(c.kind, c.title, c.by, String[], c.from, c.rows, c.other, c.x, c.y, c.colours)
+  Charts.data(every, rows; most)
+end
+
+"The table of the page of `e` that the chart `v` draws, when it's a sheet's names and values, or nothing"
+drawn_sheet(e, v::ChartView) = begin
+  c = v.spec
+  (v.table === nothing && isempty(c.rows) && chart_path(e, c) === nothing) || return nothing
+  tables = page_tables(e)
+  k = drawn_table(e, v, c, tables)
+  k != 0 && sheet_rows(e, tables[k]) ? tables[k] : nothing
 end
 
 "The tables that the `from` of the chart `c` names, with commas between them. It's one name, or none, for a chart that draws one table."
@@ -311,7 +351,8 @@ A button at the top of a chart that opens a list under it. One is for the
 kind of chart, and shows the icon of the kind that it is now. Its list makes
 the chart bars, lines, a pie, a heatmap, a ridgeline, a violin chart, a box plot, a waffle or a slope chart. The other is for the columns of numbers. Its
 list has a tick box for each column of the table, and the chart draws the
-columns that are ticked. Each button is only an icon, so the title has room.
+columns that are ticked. A sheet's numbers are in one column, so for a sheet
+the list has a tick box for each row. Each button is only an icon, so the title has room.
 """
 @def mutable struct ChartMenuButton <: SemanticUI
   of::Any = nothing     # the chart
@@ -329,6 +370,7 @@ the list stays for the next one. Esc, or a click somewhere else, closes it.
   pick::Int = 1                        # the row that Return takes
   seen::Int = 0                        # the row that was picked when it was last drawn. A row that the keys pick is brought in sight.
   names::Vector{String} = String[]     # the columns of a list of columns, in the order of their table
+  sheet::Bool = false                  # the list of columns is of the rows of a sheet
   rows::Vector{Any} = Any[]            # its rows, kept between frames
   scroll::Any = nothing                # what scrolls a long list
 end
@@ -348,10 +390,13 @@ chart_menu_button(v::ChartView, what::Symbol) = block_part!(() -> ChartMenuButto
 """
 The columns of numbers that the chart `v` can draw, in the order of their
 table. They're the columns that a `show` line can name, so a column with no
-heading isn't one of them.
+heading isn't one of them. A chart of a sheet draws its rows, so for it
+they're the names of the rows whose values are numbers.
 """
 chart_columns(v::ChartView) = begin
   e, c = editor(v), v.spec
+  t = drawn_sheet(e, v)
+  t === nothing || return sheet_names(t)
   showing(names) = Charts.Chart(:bars, "", c.by, names, c.from, c.rows, String[])
   several = several_sources(e, c)
   every = isempty(several) ? [chart_data(e, v, showing(String[]), most=typemax(Int))] :
@@ -407,7 +452,9 @@ end
 cursor(::ChartMenuButton) = :hand
 # The button shows what's on now, so its tooltip says what a click does
 onmouse(b::ChartMenuButton, ev::MouseMove) = b.open ? nothing :
-  show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose the kind of chart" : "Choose the columns that the chart draws"), b,
+  show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose the kind of chart" :
+                                     drawn_sheet(editor(b.of), b.of) === nothing ? "Choose the columns that the chart draws" :
+                                     "Choose the rows of the sheet that the chart draws"), b,
                 placement=:bottom, gap=6px)
 onkey(b::ChartMenuButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
 onkey(b::ChartMenuButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
@@ -416,7 +463,8 @@ onkey(b::ChartMenuButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) 
   names = b.what == :columns ? chart_columns(v) : String[]
   pick = b.what == :kind ? chart_kind_place(v) : 1
   b.open = true
-  menu = v.parts[(:menu, b.what)] = ChartMenu(button=b, pick=pick, names=names)
+  sheet = b.what == :columns && drawn_sheet(editor(v), v) !== nothing
+  menu = v.parts[(:menu, b.what)] = ChartMenu(button=b, pick=pick, names=names, sheet=sheet)
   popup!(ev.window, menu, anchor=b, placement=:bottom, gap=9px, width=b.what == :kind ? 150px : 220px, key=CHART_MENU,
          onclose=() -> (b.open = false), theme=component_theme(editor(v).zoom))
   handled
@@ -425,12 +473,13 @@ end
 describe(m::ChartMenu) = begin
   n = row_count(m)
   length(m.rows) == n || (m.rows = Any[ChartMenuRow(menu=m, k=k) for k in 1:n])
-  n == 0 && return float_list(nothing, float_none("The table has no column of numbers"), name="Columns")
+  n == 0 && return m.sheet ? float_list(nothing, float_none("The sheet has no row with a number"), name="Rows") :
+                             float_list(nothing, float_none("The table has no column of numbers"), name="Columns")
   m.scroll === nothing && (m.scroll = Scroll(width(grow=grow)))
   # Half a row at the bottom says that the list goes on
   m.scroll.height = height(n <= MOST_CHOICES ? n * FLOAT_ROW : MOST_CHOICES * FLOAT_ROW - FLOAT_ROW / 2)
   m.seen == m.pick || (m.seen = m.pick; scroll_into_view!(m.scroll, FLOAT_ROW * (m.pick - 1), FLOAT_ROW * m.pick))
-  float_list(nothing, reuse!(m.scroll, Column(width(grow=grow), Alignment.Start, m.rows...)), name=m.button.what == :kind ? "Kinds" : "Columns")
+  float_list(nothing, reuse!(m.scroll, Column(width(grow=grow), Alignment.Start, m.rows...)), name=m.button.what == :kind ? "Kinds" : m.sheet ? "Rows" : "Columns")
 end
 
 placed!(m::ChartMenu, side) = (m.side = side; nothing)

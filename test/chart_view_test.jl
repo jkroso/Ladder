@@ -329,6 +329,29 @@ end
   @test K.chart_columns(show_chart(6)) == ["Power", "Working"]
 end
 
+@testset "the list of a chart of a sheet ticks the sheet's rows" begin
+  # From below, show_chart would leave the chart's top over the window
+  K.show_line!(e, K.block_lines(e.buf, K.CHART, 5)[1] - 3); frames(3)
+  v = chart(5)
+  @test K.chart_columns(v) == ["Walls", "Floor"]
+  hover(v)
+  b = v.parts[:columns]
+  click(middle(rect(b)))
+  m = v.parts[(:menu, :columns)]
+  @test b.open && m.sheet && m.names == ["Walls", "Floor"] && all(n -> K.column_shown(v, n), m.names)
+  shot("sheet rows.png")
+  # A click unticks Floor, so the show line names Walls and the chart draws only that row
+  click(middle(rect(m.rows[2])))
+  @test "show: Walls" in block(5) && b.open
+  d = K.shown!(chart(5))
+  @test d.problem == "" && d.labels == ["Walls"] && d.series[1].values == [28.8]
+  # A row that the sheet doesn't have is a problem, as a column that a table doesn't have is
+  @test K.chart_data(e, v, C.Chart(:bars, "", "", ["Roof"], "", Vector{String}[], String[])).problem == "The sheet has no row called “Roof”."
+  onkey(w, KeyPress{Keys.escape}(0, w)); frames()
+  K.undo!(e.buf); frames()
+  @test block(5) == String[]
+end
+
 @testset "a chart shows its buttons only while the mouse is on it" begin
   K.show_line!(e, 1); frames(3)
   v = chart(1)

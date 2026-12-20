@@ -15,7 +15,8 @@
 # first column that isn't numbers. When every column is numbers, it's the
 # first column, like the years or the sizes along the bottom of a line.
 # `show` names the columns of numbers to draw. Without it, the chart draws
-# each column of numbers.
+# each column of numbers. The `show` of a chart of a sheet names rows of the
+# sheet, like `show: Hull cost, Battery pack`.
 #
 # Bars and lines have a name on each axis. The one under the chart is the
 # heading of the `by` column. The one at the top of the numbers on the left
