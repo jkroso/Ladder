@@ -33,7 +33,7 @@
 @use "../window/fill_view" fill_wide
 @use "./caret_span" caret_span
 @use "./kpi_bar" kpi_room
-@use "./page_async" PageLoadState LoadingBox page_async page_load_state LAYOUT_BUDGET
+@use "./page_async" PageLoadState LoadingBox page_async page_load_state page_pending LAYOUT_BUDGET
 
 export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width
@@ -415,13 +415,27 @@ item_has_picture_syntax(b::Buffer, it::Item) = begin
   false
 end
 
-"Mark realized picture placeholders and picture-syntax items dirty in `prog` when decoded images arrive."
+"Mark realized picture placeholders, picture-syntax items, and view blocks dirty in `prog` when decoded images or PDF pages arrive."
 invalidate_prog_pictures!(prog::ProgressiveLayout, b::Buffer) = begin
   @inbounds for k in eachindex(prog.items)
     prog.real[k] || continue
     it = prog.items[k]
     it.content isa Live && it.content.node isa Picture && continue
-    if (it.content isa Live && it.content.node isa LoadingBox) || item_has_picture_syntax(b, it)
+    if (it.content isa Live && (it.content.node isa LoadingBox || it.content.node isa ViewBlock)) || item_has_picture_syntax(b, it)
+      prog.real[k] = false
+      prog.est_count += 1
+      prog.scan_cursor = min(prog.scan_cursor, k)
+    end
+  end
+  nothing
+end
+
+"Mark realized deferred block items dirty in `prog` so the next frame can initialize them within its budget."
+invalidate_prog_deferred_views!(prog::ProgressiveLayout) = begin
+  @inbounds for k in eachindex(prog.items)
+    prog.real[k] || continue
+    it = prog.items[k]
+    if it.content isa Live && in_latest(block_deferred, it.content.node)
       prog.real[k] = false
       prog.est_count += 1
       prog.scan_cursor = min(prog.scan_cursor, k)
@@ -1083,6 +1097,19 @@ the sides of its text, and a page that's laid out to a width of its own has none
 layout!(e) = layout!(e, text_width(e), table_room(e); measure_file=false)
 layout!(e, width, room=width; measure_file::Bool=true) = begin
   b = e.buf
+  was_views_deferred = false
+  if hosted(e) === nothing && !page_pending(e)
+    st = page_load_state(e)
+    was_views_deferred = st.views_deferred
+    if st.first_frame_path != b.path || st.page_frames == 0
+      st.first_frame_path = b.path
+      st.page_frames = 1
+    else
+      st.page_frames += 1
+    end
+    st.views_started_this_frame = 0
+    st.views_deferred = false
+  end
   doc = node!(Document, e, :document)
   # The page is written as rich text or as plain text, as the switch in the top bar says. After a
   # change, the caret's place is looked at afresh.
@@ -1242,6 +1269,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         if prog.calc_gen != CALC_GEN[]
           invalidate_prog_calcs!(prog)
           prog.calc_gen = CALC_GEN[]
+        end
+        if was_views_deferred
+          invalidate_prog_deferred_views!(prog)
         end
         ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
                         vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)

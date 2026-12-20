@@ -236,9 +236,10 @@ page_tick!(e::Editor) = begin
   # A run that hasn't started waits until the window has made the page's blocks, which it does as it lays the page
   # out, so that a block that gives the page names, like a design, is a step from the first. It waits a few frames at most.
   # A block that sleeps behind its picture has no view, and needs none: see blocks/sleep.jl
-  if isempty(run.sent) && any(s -> s.kind == :block && !haskey(e.nodes, (:block, s.lang, e.buf.path, s.n)) && !haskey(e.nodes, (:asleep, s.lang, e.buf.path, s.n)), line_steps(e))
+  if isempty(run.sent) && any(s -> s.kind == :block && !haskey(e.nodes, (:asleep, s.lang, e.buf.path, s.n)) &&
+      ((v = get(e.nodes, (:block, s.lang, e.buf.path, s.n), nothing)) === nothing || in_latest(block_deferred, v)), line_steps(e))
     st = get(e.states, PageLoadState, nothing)
-    if st isa PageLoadState && st.layout_incomplete
+    if st isa PageLoadState && (st.layout_incomplete || st.views_deferred)
       redraw_in!(e, 0)
       return e
     elseif run.held < 10

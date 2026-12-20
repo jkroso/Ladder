@@ -1026,3 +1026,265 @@ end
     rm(dir; recursive=true, force=true)
   end
 end
+
+collect_text(r, out=String[]) = begin
+  if r isa K.ConcreteText
+    push!(out, r.from.content)
+  elseif hasproperty(r, :children)
+    foreach(c -> collect_text(c, out), r.children)
+  end
+  out
+end
+
+@testset "Async ui blocks: non-blocking evaluation and sync parity" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = joinpath(dir, "slow_ui.md")
+  write(warm, "# Warmup\n\n```ui\nText(\"Warm\")\n```\n")
+  write(doc, """
+    # Async UI Test
+
+    ```ui
+    sleep(0.15)
+    Text("Ready from ui!")
+    ```
+    """)
+
+  was_async = K.PAGE_ASYNC[]
+  try
+    # Sync reference
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(900px, 600px))
+    sync_tall = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, doc)
+      Base.invokelatest(frame, w_sync)
+      idx = findfirst(it -> it.content isa K.Live && it.content.node isa K.Shown, e_sync.layout)
+      @test idx !== nothing
+      @test "Ready from ui!" in collect_text(scene(w_sync))
+      e_sync.layout[idx].tall
+    finally
+      close(w_sync)
+    end
+
+    # Async run
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(warm)
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      K.open!(e, doc)
+      t0 = time()
+      Base.invokelatest(frame, w)
+      dt1 = time() - t0
+
+      @test dt1 < 0.06
+      @test has_loading_box(w)
+      @test K.page_loading(e) || K.calcs_run(e)
+
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      Base.invokelatest(frame, w)
+      @test !has_loading_box(w)
+      @test "Ready from ui!" in collect_text(scene(w))
+      idx = findfirst(it -> it.content isa K.Live && it.content.node isa K.Shown, e.layout)
+      @test idx !== nothing
+      @test e.layout[idx].tall == sync_tall
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Async ui blocks: reads!(e, :theme) re-evaluates on theme! change" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = joinpath(dir, "theme_ui.md")
+  write(warm, "# Warmup\n\n```ui\nText(\"Warm\")\n```\n")
+  write(doc, """
+    # Theme Reactive UI
+
+    ```ui
+    Text("Theme: " * page_theme())
+    ```
+    """)
+
+  was_async = K.PAGE_ASYNC[]
+  was_settings = K.SETTINGS_FILE[]
+  K.SETTINGS_FILE[] = joinpath(dir, "settings")
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(warm)
+    e.theme = :sepia
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      K.open!(e, doc)
+      Base.invokelatest(frame, w)
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      Base.invokelatest(frame, w)
+      @test "Theme: Sepia" in collect_text(scene(w))
+
+      # Direct worker-thread reads! tracking check too
+      @test K.CURRENT_LIVE[] === nothing
+
+      # Changing theme triggers rerun! and re-evaluates asynchronously to Night
+      K.theme!(e, :night)
+      Base.invokelatest(frame, w)
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      Base.invokelatest(frame, w)
+      @test "Theme: Night" in collect_text(scene(w))
+    finally
+      close(w)
+    end
+  finally
+    K.SETTINGS_FILE[] = was_settings
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@use "github.com/jkroso/URI.jl/FS" => AsyncViewFS
+@use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/UI.jl" SemanticUI describe Box width height background
+@use Colors: RGBA
+
+const SlowAsyncViewFile = AsyncViewFS.File{:slowasyncview}
+const SLOW_VIEW_CALLS = Ref(0)
+const SLOW_VIEW_DELAY = Ref(0.0)
+
+@def mutable struct SlowAsyncEmbed <: SemanticUI
+  path::String = ""
+end
+describe(d::SlowAsyncEmbed) = Box(width(grow=K.grow), height(96px), background(RGBA(0.2, 0.4, 0.6, 1.0)), K.label("Loaded slow embed", 12px))
+K.has_file_view(::SlowAsyncViewFile) = true
+K.file_embed(v, o::SlowAsyncViewFile) = begin
+  SLOW_VIEW_CALLS[] += 1
+  SLOW_VIEW_DELAY[] > 0 && sleep(SLOW_VIEW_DELAY[])
+  SlowAsyncEmbed(path=string(o.path))
+end
+
+@testset "Progressive first-open uncached view blocks and async PDF rasterization" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  csv_path = joinpath(dir, "data.csv")
+  slow_path = joinpath(dir, "widget.slowasyncview")
+  pdf_src = normpath(joinpath(@__DIR__, "..", "pages", "plan.pdf"))
+  pdf_path = joinpath(dir, "plan_copy.pdf")
+  doc = joinpath(dir, "views.md")
+  pdf_doc = joinpath(dir, "pdf_view.md")
+
+  write(warm, "# Warmup\n\nProse.\n")
+  write(csv_path, "Item,Qty\nBolt,10\nNut,20\n")
+  write(slow_path, "slow view data\n")
+  isfile(pdf_src) && cp(pdf_src, pdf_path; force=true)
+  write(doc, """
+    # Views Page
+
+    Intro prose before uncached views.
+
+    ```view
+    widget.slowasyncview
+    ```
+
+    ```view
+    data.csv
+    ```
+    """)
+  write(pdf_doc, """
+    # PDF View Page
+
+    ```view
+    plan_copy.pdf
+    ```
+    """)
+
+  was_async = K.PAGE_ASYNC[]
+  SLOW_VIEW_CALLS[] = 0
+  SLOW_VIEW_DELAY[] = 0.0
+  try
+    # 1. Sync reference for 2-view document
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(900px, 800px))
+    sync_view_talls = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, doc)
+      Base.invokelatest(frame, w_sync)
+      @test SLOW_VIEW_CALLS[] == 1
+      [it.tall for it in e_sync.layout if it.content isa K.Live && it.content.node isa K.ViewBlock]
+    finally
+      close(w_sync)
+    end
+    @test length(sync_view_talls) == 2
+
+    # 2. Async run: frame 1 defers BOTH views (does not call slow file_embed), then 1 per frame
+    SLOW_VIEW_CALLS[] = 0
+    SLOW_VIEW_DELAY[] = 0.12
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(warm)
+    w = Window(e, size=(900px, 800px))
+    try
+      Base.invokelatest(frame, w)
+      K.open!(e, doc)
+      t0 = time()
+      Base.invokelatest(frame, w)
+      dt1 = time() - t0
+
+      @test dt1 < 0.06
+      @test SLOW_VIEW_CALLS[] == 0
+      @test K.page_loading(e)
+      @test has_loading_box(w)
+      prose_line = findfirst(l -> occursin("Intro prose before uncached views.", l), e.buf.lines)
+      prose_it = K.item(e, prose_line)
+      @test prose_it.content isa K.Flow && !isempty(prose_it.content.lines)
+
+      # Frame 2 initializes at most 1 view (the first one: slow_path), leaving the 2nd deferred
+      SLOW_VIEW_DELAY[] = 0.0
+      Base.invokelatest(frame, w)
+      @test SLOW_VIEW_CALLS[] == 1
+      @test K.page_loading(e)
+
+      # Wait until remaining view(s) finish initializing
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      Base.invokelatest(frame, w)
+      @test !K.page_loading(e)
+      @test !has_loading_box(w)
+      @test "Loaded slow embed" in collect_text(scene(w))
+
+      async_view_talls = [it.tall for it in e.layout if it.content isa K.Live && it.content.node isa K.ViewBlock]
+      @test async_view_talls == sync_view_talls
+
+      # 3. Async PDF page rasterization inside a view block (macOS only)
+      if Sys.isapple() && isfile(pdf_path)
+        K.open!(e, pdf_doc)
+        Base.invokelatest(frame, w)
+        @test K.page_loading(e)
+        @test has_loading_box(w)
+
+        @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+        Base.invokelatest(frame, w)
+        @test !K.page_loading(e)
+        @test !K.pictures_busy()
+        @test !has_loading_box(w)
+        v_idx = findfirst(it -> it.content isa K.Live && it.content.node isa K.ViewBlock, e.layout)
+        @test v_idx !== nothing
+        vb = e.layout[v_idx].content.node
+        @test vb.crumb !== nothing && vb.crumb.viewer isa K.Pages
+        p = vb.crumb.viewer
+        status, key = K.pdf_page_async(p.path, p.page, round(Int, 2K.num(p.wide)))
+        @test status === :ready
+        @test has_image(key)
+      end
+    finally
+      close(w)
+    end
+  finally
+    SLOW_VIEW_DELAY[] = 0.0
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end

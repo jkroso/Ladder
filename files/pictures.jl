@@ -608,7 +608,7 @@ pdf_lines(path::AbstractString, n::Integer) = begin
   end
 end
 
-export picture, natural, thumbnail, pdf_pages, pdf_page, pdf_size, pdf_part, pdf_lines,
+export picture, natural, thumbnail, pdf_pages, pdf_page, pdf_page_async, pdf_size, pdf_part, pdf_lines,
        image_header_size, decode_imageio_bgra, PIC_DECODER, PICTURES_EPOCH,
        picture_async_key, picture_async, pictures_busy, pictures_tick!
 
@@ -617,10 +617,20 @@ export picture, natural, thumbnail, pdf_pages, pdf_page, pdf_size, pdf_part, pdf
 const RASTER_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 const PicDecodeResult = Union{Nothing,Tuple{Vector{UInt8},Int,Int,Union{Nothing,NTuple{2,Float64}}}}
 
+struct PicJob
+  kind::Symbol      # :image or :pdf
+  key::String
+  path::String
+  mt::Float64
+  arg1::Int         # side (:image) or wide (:pdf)
+  arg2::Int         # 0 (:image) or page n (:pdf)
+  flag::Bool        # is_mac (:image) or clear (:pdf)
+end
+
 const PIC_LOCK = ReentrantLock()
 const PIC_MAX_WORKERS = 4
 const PIC_ACTIVE = Ref(0)
-const PIC_QUEUE = Tuple{String,String,Float64,Int,Bool}[]            # (key, path, mt, side, is_mac)
+const PIC_QUEUE = PicJob[]
 const PIC_INFLIGHT = Set{String}()                                    # keys queued, decoding, or awaiting registration
 const PIC_READY = Tuple{String,String,Float64,PicDecodeResult}[]      # completed decodes awaiting thread-1 registration
 const PIC_HEADER_CACHE = Dict{Tuple{String,Float64},Union{Nothing,NTuple{2,Int}}}()
@@ -772,6 +782,50 @@ cached_header_size(path::String, mt::Float64) = begin
   dims
 end
 
+"Thread-safe off-thread PDF page rasterizer using a local `CGPDFDocument` (never shares `open_pdfs`)."
+raster_pdf_page_bgra(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false)::PicDecodeResult = begin
+  (Sys.isapple() && wide > 0 && isfile(path)) || return nothing
+  try
+    with_pool() do
+      doc = ccall((:CGPDFDocumentCreateWithURL, CoreGraphics), Object, (Object,), fileurl(path))
+      doc == C_NULL && return nothing
+      try
+        found = pdf_box(doc, n)
+        found === nothing && return nothing
+        page, w, h = found
+        tall = max(1, round(Int, wide * h / w))
+        pixels = clear ? zeros(UInt8, 4 * Int(wide) * tall) : Vector{UInt8}(undef, 4 * Int(wide) * tall)
+        colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
+        paper = GC.@preserve pixels ccall((:CGBitmapContextCreate, CoreGraphics), Object,
+                                          (Ptr{Cvoid}, Csize_t, Csize_t, Csize_t, Csize_t, Object, UInt32),
+                                          pointer(pixels), wide, tall, 8, 4 * Int(wide), colours, UInt32(2 | 8192))
+        release(colours)
+        paper == C_NULL && return nothing
+        try
+          GC.@preserve pixels begin
+            if !clear
+              ccall((:CGContextSetRGBFillColor, CoreGraphics), Cvoid, (Object, Float64, Float64, Float64, Float64), paper, 1.0, 1.0, 1.0, 1.0)
+              ccall((:CGContextFillRect, CoreGraphics), Cvoid, (Object, Rect), paper, (0.0, 0.0, Float64(wide), Float64(tall)))
+            end
+            ccall((:CGContextScaleCTM, CoreGraphics), Cvoid, (Object, Float64, Float64), paper, wide / w, wide / w)
+            place = ccall((:CGPDFPageGetDrawingTransform, CoreGraphics), NTuple{6,Float64}, (Object, Int32, Rect, Int32, Bool),
+                          page, 1, (0.0, 0.0, w, h), 0, true)
+            ccall((:CGContextConcatCTM, CoreGraphics), Cvoid, (Object, NTuple{6,Float64}), paper, place)
+            ccall((:CGContextDrawPDFPage, CoreGraphics), Cvoid, (Object, Object), paper, page)
+          end
+        finally
+          release(paper)
+        end
+        (pixels, Int(wide), tall, nothing)
+      finally
+        release(doc)
+      end
+    end
+  catch
+    nothing
+  end
+end
+
 pic_worker!() = begin
   try
     while true
@@ -783,13 +837,16 @@ pic_worker!() = begin
         popfirst!(PIC_QUEUE)
       end
       job === nothing && return
-      key, path, mt, side, is_mac = job
-      decoder = PIC_DECODER[]
       res = try
-        if decoder !== nothing
-          Base.invokelatest(decoder, path, side, is_mac)
+        if job.kind === :pdf
+          raster_pdf_page_bgra(job.path, job.arg2, job.arg1; clear=job.flag)
         else
-          decode_imageio_bgra(path, side; is_mac=is_mac)
+          decoder = PIC_DECODER[]
+          if decoder !== nothing
+            Base.invokelatest(decoder, job.path, job.arg1, job.flag)
+          else
+            decode_imageio_bgra(job.path, job.arg1; is_mac=job.flag)
+          end
         end
       catch
         nothing
@@ -797,7 +854,7 @@ pic_worker!() = begin
       valid::PicDecodeResult = res isa Tuple && length(res) == 4 && res[1] isa Vector{UInt8} && res[2] isa Int && res[3] isa Int ?
         (res[1]::Vector{UInt8}, res[2]::Int, res[3]::Int, res[4] === nothing ? nothing : (Float64(res[4][1]), Float64(res[4][2]))) : nothing
       lock(PIC_LOCK) do
-        push!(PIC_READY, (key, path, mt, valid))
+        push!(PIC_READY, (job.key, job.path, job.mt, valid))
       end
       wake_pictures!()
     end
@@ -809,12 +866,12 @@ pic_worker!() = begin
   nothing
 end
 
-enqueue_picture!(key::String, path::String, mt::Float64, side::Int, is_mac::Bool) = begin
+enqueue_pic_job!(job::PicJob) = begin
   spawn = false
   lock(PIC_LOCK) do
-    key in PIC_INFLIGHT && return
-    push!(PIC_INFLIGHT, key)
-    push!(PIC_QUEUE, (key, path, mt, side, is_mac))
+    job.key in PIC_INFLIGHT && return
+    push!(PIC_INFLIGHT, job.key)
+    push!(PIC_QUEUE, job)
     if PIC_ACTIVE[] < PIC_MAX_WORKERS
       PIC_ACTIVE[] += 1
       spawn = true
@@ -822,6 +879,29 @@ enqueue_picture!(key::String, path::String, mt::Float64, side::Int, is_mac::Bool
   end
   spawn && working!(Threads.@spawn pic_worker!())
   nothing
+end
+
+enqueue_picture!(key::String, path::String, mt::Float64, side::Int, is_mac::Bool) =
+  enqueue_pic_job!(PicJob(:image, key, path, mt, side, 0, is_mac))
+
+"""
+Non-blocking PDF page lookup for thread 1. Returns:
+- `(:ready, key::String)` when already rasterized in UI.jl's image cache
+- `(:loading, nothing)` while rasterizing off-thread
+- `(:none, "")` when the file is missing, non-macOS, invalid width, or known unrenderable
+"""
+pdf_page_async(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false) = begin
+  (Sys.isapple() && wide > 0 && isfile(path)) || return (:none, "")
+  p = String(abspath(path))
+  key = clear ? stamp("pdf", p, n, wide, :clear) : stamp("pdf", p, n, wide)
+  if has_image(key)
+    touch_picture!(key)
+    return (:ready, key)
+  end
+  key in none && return (:none, "")
+  mt = mtime(p)
+  enqueue_pic_job!(PicJob(:pdf, key, p, mt, Int(wide), Int(n), clear))
+  (:loading, nothing)
 end
 
 """

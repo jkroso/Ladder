@@ -594,6 +594,10 @@ cancel_pending_open!(e) = begin
   st.pending_path = ""
   st.pending_task = nothing
   st.pending_gen = 0
+  st.first_frame_path = ""
+  st.page_frames = 0
+  st.views_started_this_frame = 0
+  st.views_deferred = false
   gen
 end
 
@@ -613,6 +617,10 @@ page_load_tick!(e) = begin
         e.buffers[path] = b
         e.buf = b
         e.scroll.offset = b.offset
+        st.first_frame_path = ""
+        st.page_frames = 0
+        st.views_started_this_frame = 0
+        st.views_deferred = false
         empty!(e.flows)
         redraw_in!(e, 0)
       end

@@ -65,6 +65,8 @@
 @use "../image/view" => Images
 @use "../video/view" => Videos
 @use "../base" exports...
+@use "../page/page_async" page_async page_load_state LoadingBox
+@use "../files/pictures" pictures_busy
 @use "./linkcard_view" exports...
 @use "../window/fill_view" exports...
 @use "../files/file_view" exports...
@@ -240,6 +242,10 @@ reread!(v::ViewBlock, lines) = begin
   v
 end
 
+block_deferred(v::ViewBlock) =
+  get(v.parts, :view_deferred, false) === true ||
+  (v.crumb !== nothing && v.crumb.viewer isa Pages && pictures_busy())
+
 describe(v::ViewBlock) = begin
   e = editor(v)
   isempty(v.target) && !v.held &&
@@ -249,6 +255,22 @@ describe(v::ViewBlock) = begin
     url = remote_src(e, view_named(v.source))
     why = url === nothing ? nothing : view_coming(e, url, v.target)
     why === nothing || return Column(block_look()..., name="View", block_note(why))
+  end
+  # Under async page loading, defer uncached first-open `view` blocks past frame 1 and budget 1 per frame
+  if page_async(e) && !get(v.parts, :view_inited, false)
+    st = page_load_state(e)
+    if st.page_frames <= 1 || st.views_started_this_frame >= 1
+      st.views_deferred = true
+      v.parts[:view_deferred] = true
+      redraw_in!(e, 0)
+      tall = v.held ? 160px : view_high(v, e)
+      lbl = "Loading $(isempty(v.target) ? "view" : view_name(v.target))…"
+      return Box(width(grow=grow), Alignment.Start, LoadingBox(label=lbl, tall=tall))
+    else
+      v.parts[:view_inited] = true
+      delete!(v.parts, :view_deferred)
+      st.views_started_this_frame += 1
+    end
   end
   # A file that isn't there yet shows all the same when its kind says so: see `embeds_unmade`
   v.held || has_scheme(v.target) || ispath(v.target) || embedded(v) !== nothing ||
@@ -396,6 +418,7 @@ block_close!(v::ViewBlock) = begin
 end
 
 embedded(v::ViewBlock, path=v.target) = begin
+  get(v.parts, :view_deferred, false) === true && return nothing
   had = get(v.parts, :embed, nothing)
   # Fast path when neither `path` nor `v.source` has changed since the last lookup
   if had !== nothing && had[1] == path && (had[5] === v.source || had[3] == filter(!level_line, v.source))

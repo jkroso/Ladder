@@ -21,6 +21,7 @@
 @use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme! DESCRIBING
 @use "../code/highlight" tokens left_open
 @use "./sheet" parts shown
+@use "./calc_async" CalcSlot calc_slot! calc_run! calc_reset!
 @use "../files/solids" solid!
 @use "../term/view" => Terms
 @use "../cad/view" => Designs
@@ -37,7 +38,7 @@
 @use "../term/terminal_view" term_look!
 @use "../window/fill_view" fill_what fill_wide zoomed_node held_room square_button
 
-export bare, USUAL, share!, reads!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
+export bare, USUAL, share!, CURRENT_LIVE, reads!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
        problems, present, present_inline, present_outcome, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
        entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
        MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock, ValueTable, value_table, value_parts, tabular
@@ -62,12 +63,23 @@ end
   value::Any = nothing # the value that the code that ran last gave: see `last_value`
 end
 
+"Task-local live block reader tracker (`(key=..., readers=Set{Symbol}())`) active during off-thread `ui` evaluation."
+const CURRENT_LIVE = Base.ScopedValues.ScopedValue{Any}(nothing)
+
+"Serializes off-thread `ui` evaluations so concurrent blocks never race on `in_folder` (`cd`) or page module bindings."
+const LIVE_EVAL_LOCK = ReentrantLock()
+
 """
 Note that the live block that's running now asked for a setting of the page:
 `:theme`, `:zoom` or `:font`. Such a block is run again when the setting changes, so
 what it shows stays true.
 """
 reads!(e, setting::Symbol) = begin
+  cur = CURRENT_LIVE[]
+  if cur !== nothing
+    push!(cur.readers, setting)
+    return nothing
+  end
   key = state_of(e, RunningBlock).key
   key === nothing || push!(get!(() -> Set{Any}(), e.nodes, (:readers, setting)), key)
   nothing
@@ -96,6 +108,12 @@ rerun!(e, setting::Symbol) = foreach(pop!(e.nodes, (:readers, setting), ())) do 
   # carry on from it, like a chooser whose choice was clicked sliding to it
   old = pop!(e.nodes, key, nothing)
   old === nothing || (e.nodes[(:replaced, key)] = old)
+  if key isa Tuple && length(key) == 3 && key[1] === :live
+    slot = get(e.nodes, (:live_async, key[2], key[3]), nothing)
+    slot isa CalcSlot && calc_reset!(slot)
+    gkey = (:live_gen, key[2], key[3])
+    e.nodes[gkey] = get(e.nodes, gkey, 0)::Int + 1
+  end
 end
 
 """
@@ -203,6 +221,75 @@ end
 
 "The value that the code that `evaluate` ran last gave, for the node that shows it. It's nothing when the code went wrong. It's forgotten once it's asked for."
 last_value(e) = (r = state_of(e, RunningBlock); v = r.value; r.value = nothing; v)
+
+"Worker-thread portion of `evaluate_async`: runs only Julia code in `m` with task-local `CURRENT_LIVE` tracking."
+evaluate_async_worker(m::Module, code::String, path::String, dir::String, key) = begin
+  readers = Set{Symbol}()
+  lock(LIVE_EVAL_LOCK) do
+    Base.ScopedValues.with(DESCRIBING => nothing, CURRENT_LIVE => (key=key, readers=readers)) do
+      try
+        value = in_folder(dir) do
+          Base.invokelatest(run_in, m, code, path)
+        end
+        (ok=true, value=value, err=nothing, readers=readers)
+      catch err
+        err = err isa LoadError ? err.error : err
+        (ok=false, value=nothing, err=err, readers=readers)
+      end
+    end
+  end
+end
+
+"""
+Non-blocking off-thread evaluation of a live `ui` block for `live(e, code)`.
+Prepares the page module on thread 1, runs Julia code off-thread via `CalcSlot`,
+and builds the `Shown` node (`present`, `own!`, `carry!`, reader registration) back on thread 1.
+"""
+evaluate_async(e, code::String, key) = begin
+  path = e.buf.path
+  dir = isdir(docdir(e)) ? docdir(e) : working_dir()
+  run_path = isempty(path) ? joinpath(e.folder, "untitled.md") : path
+  m = try
+    in_folder(() -> running_code(identity, e), dir)
+  catch err
+    err = err isa LoadError ? err.error : err
+    words = sprint(showerror, err)
+    length(problems) >= 500 && popfirst!(problems)
+    push!(problems, words)
+    CODE_RUNS[] += 1
+    return (Shown(value=note(words, colours.accent), of=nothing), true)
+  end
+  slot = calc_slot!(e, (:live_async, path, code))
+  gen = get(e.nodes, (:live_gen, path, code), 0)::Int
+  calc_key = (code, objectid(m), gen)
+  prev_run = LAST_RUN[]
+  res, fresh = calc_run!(slot, calc_key, () -> begin
+    prev_run === nothing || try wait(prev_run) catch end
+    evaluate_async_worker(m, code, run_path, dir, key)
+  end, e; fallback=() -> nothing)
+  fresh || return (nothing, false)
+  for s in res.readers
+    push!(get!(() -> Set{Any}(), e.nodes, (:readers, s)), key)
+  end
+  one_more_frame!(e)
+  CODE_RUNS[] += 1
+  if res.ok
+    node = Base.ScopedValues.with(DESCRIBING => nothing) do
+      in_folder(() -> Base.invokelatest(present, res.value), dir)
+    end
+    val = node !== nothing ? node : note(repr("text/plain", res.value), colours.ink)
+    shown = Shown(value=val, of=res.value)
+    shown.value isa SemanticUI && own!(shown, shown.value)
+    old = pop!(e.nodes, (:replaced, key), nothing)
+    old isa Shown && carry!(shown.value, old.value)
+    return (shown, true)
+  else
+    words = sprint(showerror, res.err)
+    length(problems) >= 500 && popfirst!(problems)
+    push!(problems, words)
+    return (Shown(value=note(words, colours.accent), of=nothing), true)
+  end
+end
 
 """
 A table of Tables.jl that a live block shows, as a CSV file's table shows when

@@ -12,7 +12,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect clipboard! popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Pinch image_source weight_of onpinch Icon VideoPlayer card_bottom AudioRecorder record! stop! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" plays
 @use "github.com/jkroso/UI.jl/Interface/media" recording
-@use "./pictures" natural image_header_size decode_imageio_bgra PIC_DECODER PICTURES_EPOCH picture_async_key picture_async pictures_busy pictures_tick!
+@use "./pictures" natural image_header_size decode_imageio_bgra PIC_DECODER PICTURES_EPOCH picture_async_key picture_async pdf_page_async pictures_busy pictures_tick!
 @use "./transcribe" Transcription check! finished phrases words_between
 @use "../page/page_async" page_async LoadingBox PAGE_LOADING_HOOKS
 @use "../html" escape
@@ -40,7 +40,7 @@
 @use "../window/showed_before" in_tab!
 
 export Picture, own_width, pictures_dir, picture_item, image_header_size, decode_imageio_bgra,
-       PIC_DECODER, PICTURES_EPOCH, picture_async_key, picture_async, pictures_busy, pictures_tick!,
+       PIC_DECODER, PICTURES_EPOCH, picture_async_key, picture_async, pdf_page_async, pictures_busy, pictures_tick!,
        HTML_BLOCK_TAGS, HTML_RAW_TAGS, HTML_OPENS,
        HTML_ATTRIBUTE, HTML_LONE, HTML_CLOSES, HTML_RUNS, html_end, html_runs, html_typed,
        HTMLBlock, html_base, html_file, html_bytes, html_arrivals!, LADDER_FONT_FILES, LADDER_FACES,

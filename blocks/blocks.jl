@@ -28,7 +28,7 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_is_code, block_julia, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
        block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_gives_itself, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
-       block_close!, evict_blocks!, close_blocks!, block_costly, block_reads, block_files, block_ready, block_state, block_state!, sleeping_item, forget_sleepers!,
+       block_close!, evict_blocks!, close_blocks!, block_costly, block_reads, block_files, block_ready, block_state, block_state!, block_deferred, sleeping_item, forget_sleepers!,
        block_part!, part!, BlockButton, PlanButton, block_button!, CornerButton, corner_button!, corner_buttons, corner_room, block_look, block_bar, block_note,
        BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, fillable_registry, unfill!, full_block, before_fill!, fill_focus, full!, named,
        LAYOUT_AT, WIDE_ROOM, block_widens_itself
@@ -295,11 +295,14 @@ same_block_lines(v, lines::Vector{String}, from::Int, to::Int) = begin
   true
 end
 
+"True when block view `v` is currently showing a deferred loading placeholder whose height must not be cached."
+block_deferred(v) = false
+
 "Measure the height of a block view `v` for page layout"
 measure_block!(e, v) = begin
   top_y, vis_from, vis_to = LAYOUT_AT[]
   cg = CALC_GEN[]
-  if hosted(e) === nothing
+  if hosted(e) === nothing && !in_latest(block_deferred, v)
     cached = get(e.flows, (:block_h, v), nothing)
     if cached !== nothing && cached[2] == e.width && cached[3] == e.zoom && cached[4] == theme_shown(e) &&
        cached[5] == e.look && cached[6] == table_reads[] && cached[7] == cg &&
@@ -310,7 +313,11 @@ measure_block!(e, v) = begin
   concrete = in_latest(describe, Column(fixed(e.width), Alignment.Start, in_latest(geometry, v)), (e.width, 9999px))
   h = concrete.height
   in_latest(can_fill, v) && (v.tall = h)
-  e.flows[(:block_h, v)] = (h, e.width, e.zoom, theme_shown(e), e.look, table_reads[], cg)
+  if in_latest(block_deferred, v)
+    delete!(e.flows, (:block_h, v))
+  else
+    e.flows[(:block_h, v)] = (h, e.width, e.zoom, theme_shown(e), e.look, table_reads[], cg)
+  end
   h
 end
 

@@ -4,7 +4,8 @@
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer WrapMode redraw_in!
 @use "../folders/zip" => Zips
-@use "./pictures" picture thumbnail pdf_pages pdf_page
+@use "./pictures" picture thumbnail pdf_pages pdf_page pdf_page_async
+@use "../page/page_async" page_async LoadingBox
 @use "../markdown" classify words
 @use "../blocks/sheet" shown
 @use "../blocks/csv" => Csvs
@@ -178,8 +179,19 @@ end
 # --- the pages of a PDF file --------------------------------------------------------------------
 
 describe(p::Pages) = begin
+  e = try editor(p) catch; nothing end
   # Twice as many pixels as px, so that the page is sharp on a screen with 2 pixels to the px
-  key = pdf_page(p.path, p.page, round(Int, 2num(p.wide)))
+  wide = round(Int, 2num(p.wide))
+  key = if e !== nothing && page_async(e)
+    status, val = pdf_page_async(p.path, p.page, wide)
+    if status === :loading
+      redraw_in!(e, 0.02)
+      return Box(width(grow=grow), LoadingBox(label="Loading $(basename(p.path))…", tall=240px))
+    end
+    status === :ready ? val : nothing
+  else
+    pdf_page(p.path, p.page, wide)
+  end
   key === nothing && return Box(label("This page can't be shown", 12px, color=colours.dim))
   shape = image_aspect(key)
   arrow(name, on) = Icon(name, size=11px, color=on ? colours.dim : colours.faint)

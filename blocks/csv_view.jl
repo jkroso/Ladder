@@ -49,8 +49,9 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll Icon WrapMode
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor redraw_in! MouseScroll Icon WrapMode
 @use "../files/pictures" natural
+@use "../page/page_async" page_async LoadingBox
 @use "../markdown" Kind words
 @use "./sheet" parts known shown
 @use "../merge" changes
@@ -1436,9 +1437,10 @@ onkey(a::SheetAction, ::KeyPress{Keys.mouse_left}) = begin
 end
 
 "What the live block with this code shows"
-live(e, code::String) = begin
+live(e, code::String; sync::Bool=false) = begin
   key = (:live, e.buf.path, code)
-  node = get!(e.nodes, key) do
+  node = get(e.nodes, key, nothing)
+  if node === nothing
     n_live = 0
     for k in keys(e.nodes)
       k isa Tuple && length(k) == 3 && k[1] === :live && k[2] == e.buf.path && (n_live += 1)
@@ -1452,11 +1454,29 @@ live(e, code::String) = begin
         k isa Tuple && length(k) == 3 && k[1] === :live && k[2] == e.buf.path && k != key && !(v in kept) && delete!(e.nodes, k)
       end
     end
-    shown = Shown(value=evaluate(e, code), of=last_value(e))
-    shown.value isa SemanticUI && own!(shown, shown.value)
-    old = pop!(e.nodes, (:replaced, key), nothing)
-    old isa Shown && carry!(shown.value, old.value)
-    shown
+    if !sync && page_async(e)
+      shown, ready = Base.invokelatest(evaluate_async, e, code, key)
+      if ready
+        node = e.nodes[key] = shown
+      else
+        old = get(e.nodes, (:replaced, key), nothing)
+        if old isa Shown
+          node = old
+          redraw_in!(e, 0.02)
+        else
+          box = node!(() -> LoadingBox(label="Loading…", tall=64px), e, (:live_loading, e.buf.path, code))
+          own!(node!(Document, e, :document), box)
+          redraw_in!(e, 0.02)
+          return Live(box, 64px + 2LIVE_GAP)
+        end
+      end
+    else
+      shown = Shown(value=evaluate(e, code), of=last_value(e))
+      shown.value isa SemanticUI && own!(shown, shown.value)
+      old = pop!(e.nodes, (:replaced, key), nothing)
+      old isa Shown && carry!(shown.value, old.value)
+      node = e.nodes[key] = shown
+    end
   end
   own!(node!(Document, e, :document), node)
   # Lay it out once to learn how tall it is
@@ -1471,7 +1491,7 @@ block_insert(::Type{LiveBlock}) = ("Live Block", ["```$LIVE", "", "```"], (2, 0)
 block_is_code(::Type{LiveBlock}) = true
 block_html(::Type{LiveBlock}, e, lang::AbstractString, s::Int, t::Int) = begin
   code = join(e.buf.lines[s+1:t-1], "\n")
-  item = live(e, code)
+  item = live(e, code; sync=true)
   item === nothing && return nothing
   ui_html(e, item.node; code)
 end

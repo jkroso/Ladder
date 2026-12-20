@@ -57,6 +57,10 @@ end
   pending_list_task::Any = nothing
   pending_list_gen::Int = 0
   layout_incomplete::Bool = false
+  first_frame_path::String = ""
+  page_frames::Int = 0
+  views_started_this_frame::Int = 0
+  views_deferred::Bool = false
 end
 
 "Per-editor `PageLoadState`."
@@ -82,7 +86,7 @@ const PAGE_LOADING_HOOKS = Any[]
 page_loading(e) = begin
   st = get(e.states, PageLoadState, nothing)
   if st isa PageLoadState
-    (page_pending(e) || st.layout_incomplete || st.pending_list_task !== nothing) && return true
+    (page_pending(e) || st.layout_incomplete || st.views_deferred || st.pending_list_task !== nothing) && return true
   end
   isempty(PAGE_LOADING_HOOKS) && return false
   for f in PAGE_LOADING_HOOKS
