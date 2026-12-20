@@ -120,19 +120,20 @@ sandbox_of(m::Module, path::AbstractString, also=Module[]) = begin
 end
 
 """
-Work out a sheet of the page of `e` with `f`. A row's `@use` reads a path from
-the page's folder. The code of its rows runs in the sandbox when the page is
-from a site that you don't trust, in the sheet's own module, and a function of
-the page's module counts as the page's own.
+Work out a sheet of the page at `path` (or the page of `e`) with `f`. A row's
+`@use` reads a path from the page's folder. The code of its rows runs in the
+sandbox when the page is from a site that you don't trust, in the sheet's own
+module, and a function of the page's module counts as the page's own.
 """
-sheet_work(f, e) = begin
-  path = String(e.buf.path)
+sheet_work(f, path::AbstractString) = begin
+  path = String(path)
   sandboxed(path) || return Base.ScopedValues.with(f, SHEET_PAGE => path)
   site = sandbox_site(page_site(path))
   page = get(PAGE_MODULES, page_key(path), nothing)
   also = page === nothing ? Module[] : Module[page]
   Base.ScopedValues.with(f, SHEET_PAGE => path, RUN_ROW => (mod, ex) -> Guard.run(Guard.Context(site, mod, also), ex))
 end
+sheet_work(f, e) = sheet_work(f, e.buf.path)
 
 """
 The actions of the code of pages from the web that wait for your answer,

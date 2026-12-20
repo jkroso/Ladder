@@ -554,7 +554,7 @@ send_steps!(e, run::PageRun) = begin
   task = Threads.@spawn begin
     before === nothing || try wait(before) catch end
     try
-      run_steps!(e, items, m, run_path, dir, given, cut, came, run.cache, run.ours)
+      run_steps!(items, m, run_path, dir, given, cut, came, run.cache, run.ours)
     finally
       LAST_RUN[] === current_task() && (LAST_RUN[] = nothing)
     end
@@ -753,11 +753,11 @@ Run the steps `items` of the page at `path` in its module `m`, in the folder
 the steps over them gave the sheets. It stops at a step from the place `cut`.
 `cache` and `ours` are the run's own, which only this thread touches.
 """
-run_steps!(e, items, m::Module, path::String, dir::String, given::Vector{Tuple{String,Any}}, cut, came, cache, ours::Set{Symbol}) = begin
+run_steps!(items, m::Module, path::String, dir::String, given::Vector{Tuple{String,Any}}, cut, came, cache, ours::Set{Symbol}) = begin
   for item in items
     item.place == 0 || item.place < cut[] || break
     r = try
-      Base.invokelatest(run_item, e, item, m, path, dir, given, cache, ours)
+      Base.invokelatest(run_item, item, m, path, dir, given, cache, ours)
     catch err
       @error "A step of the page's run went wrong" exception=(err, catch_backtrace())
       nothing
@@ -773,7 +773,7 @@ end
 given_text(code::AbstractString) = (eq = findfirst('=', code); eq === nothing ? "" : String(strip(code[nextind(code, eq):end])))
 
 "Run one step of the page, on the worker thread"
-run_item(e, item, m, path, dir, given, cache, ours) = begin
+run_item(item, m, path, dir, given, cache, ours) = begin
   if item.kind == :forget
     for n in item.names
       forget!(m, n)
@@ -815,15 +815,15 @@ run_item(e, item, m, path, dir, given, cache, ours) = begin
   elseif item.kind == :sheet
     rows = item.rows
     results = try
-      sheet_work(() -> tally(rows; given=given, at=nothing, cache=cache), e)
+      sheet_work(() -> tally(rows; given=given, at=nothing, cache=cache), path)
     catch err
       fill(Result(sprint(showerror, err), true), length(rows))
     end
-    gave = gives!(e, m, Tuple{String,Any}[rows...], given, ours)
+    gave = gives!(path, m, Tuple{String,Any}[rows...], given, ours)
     keep = Tuple{String,Any}[(n, x) for (n, x) in rows if !isempty(ident(n))]
     return (kind=:sheet, place=item.place, n=item.n, rows=rows, results=results, gave=gave, given=keep)
   else   # :names, what a block gives
-    gave = gives!(e, m, item.pairs, given, ours)
+    gave = gives!(path, m, item.pairs, given, ours)
     return (kind=:names, place=item.place, gave=gave, given=item.pairs)
   end
 end
@@ -834,11 +834,11 @@ comes to, with the names `given` from over them. A name that the page's own
 code gave, like a function of a `julia` block, keeps its value. It gives the
 names and values that it gave.
 """
-gives!(e, m::Module, rows::Vector{Tuple{String,Any}}, given, ours::Set{Symbol}) = begin
+gives!(path::String, m::Module, rows::Vector{Tuple{String,Any}}, given, ours::Set{Symbol}) = begin
   isempty(rows) && return Pair{Symbol,Any}[]
   own = Set{String}(ident(n) for (n, _) in rows if !isempty(ident(n)))
   values = try
-    sheet_work(() -> name_values(Tuple{String,Any}[needed(given, rows)..., rows...]), e)
+    sheet_work(() -> name_values(Tuple{String,Any}[needed(given, rows)..., rows...]), path)
   catch
     Pair{String,Any}[]
   end

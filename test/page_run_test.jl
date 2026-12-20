@@ -323,6 +323,47 @@ end
   @test shows(e, "total") == "10"
 end
 
+@testset "a sheet running in the background keeps its own page path when another tab shows" begin
+  dir = mktempdir()
+  other_dir = mktempdir()
+  started = joinpath(dir, "started")
+  go = joinpath(dir, "go")
+  write(joinpath(dir, "helper.jl"), "double(x) = 2x\n")
+  path = joinpath(dir, "switch.md")
+  write(path, """
+  # Switch
+
+  Gate !`begin touch($(repr(started))); while !isfile($(repr(go))); sleep(0.005); end; 1 end`.
+
+  ```sheet
+  Base = 21
+  Output = @use("./helper.jl").double(base)
+  ```
+  """)
+  e = K.build_editor(path)
+  w = Window(e, size=(1000px, 500px))
+  (; frames) = drive(w)
+  t = time()
+  while !isfile(started) && time() - t < 30
+    frames(1)
+    sleep(0.005)
+  end
+  @test isfile(started)
+  run = e.states[K.PageRun]
+  batch = run.batches[1]
+  # Switching to a folder skips page_tick! (view != :markdown), so the batch keeps running in the background
+  K.open!(e, other_dir); frames(2)
+  @test e.buf.path == other_dir && !K.page_runs(e)
+  touch(go)
+  wait(batch.task)
+  K.open!(e, path)
+  @test settle(e, frames)
+  got = K.run_sheet(e, 1, [("Base", "21"), ("Output", "@use(\"./helper.jl\").double(base)")])
+  @test got !== nothing
+  @test !got[1][2].failed
+  @test got[1][2].text == "42"
+end
+
 finally
   K.CALC_ASYNC[] = was_async
 end
