@@ -1288,3 +1288,264 @@ end
     rm(dir; recursive=true, force=true)
   end
 end
+
+@testset "Edge case: editing mid-load converges to exact sync layout" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = make_rich_2000_md(joinpath(dir, "edit_mid_load.md"))
+  write(warm, "# Warmup\n\nShort paragraph.\n")
+  edited_line = "## Edited Mid-Load Heading"
+
+  was_async = K.PAGE_ASYNC[]
+  was_budget = K.LAYOUT_BUDGET[]
+  try
+    # 1. Sync reference on the edited buffer
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(1000px, 700px))
+    sync_shape = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, doc)
+      Base.invokelatest(frame, w_sync)
+      K.edit!(e_sync.buf, (3, 0), (3, length(e_sync.buf.lines[3])), edited_line)
+      K.touch!(e_sync)
+      Base.invokelatest(frame, w_sync)
+      layout_shape(e_sync.layout)
+    finally
+      close(w_sync)
+    end
+
+    # 2. Async progressive open with tight budget, edit line 3 after frame 1
+    K.PAGE_ASYNC[] = true
+    K.LAYOUT_BUDGET[] = 0.005
+    e = K.build_editor(warm)
+    w = Window(e, size=(1000px, 700px))
+    try
+      Base.invokelatest(frame, w)
+      K.open!(e, doc)
+      Base.invokelatest(frame, w)
+      @test K.page_loading(e)
+      @test is_estimated(e.layout[end])
+
+      K.edit!(e.buf, (3, 0), (3, length(e.buf.lines[3])), edited_line)
+      K.touch!(e)
+      Base.invokelatest(frame, w)
+
+      # Edited text must be realized and visible in the viewport on the very next frame
+      it3 = K.item(e, 3)
+      @test !is_estimated(it3)
+      @test it3.content isa K.Flow
+      @test it3.top <= 600px
+      line3_text = join(seg.text for vl in it3.content.lines for seg in vl.segs)
+      @test occursin("Edited Mid-Load Heading", line3_text)
+
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+      @test !K.page_loading(e)
+      @test all(it -> !is_estimated(it), e.layout)
+      @test layout_shape(e.layout) == sync_shape
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    K.LAYOUT_BUDGET[] = was_budget
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Edge case: window resize mid-load converges to exact sync layout" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = make_rich_2000_md(joinpath(dir, "resize_mid_load.md"))
+  write(warm, "# Warmup\n\nShort paragraph.\n")
+
+  was_async = K.PAGE_ASYNC[]
+  was_budget = K.LAYOUT_BUDGET[]
+  try
+    # 1. Sync reference at resized size (760px, 700px)
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(760px, 700px))
+    sync_shape = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, doc)
+      Base.invokelatest(frame, w_sync)
+      layout_shape(e_sync.layout)
+    finally
+      close(w_sync)
+    end
+
+    # 2. Async progressive open at (1100px, 700px), resize to (760px, 700px) after frame 1
+    K.PAGE_ASYNC[] = true
+    K.LAYOUT_BUDGET[] = 0.005
+    e = K.build_editor(warm)
+    w = Window(e, size=(1100px, 700px))
+    try
+      Base.invokelatest(frame, w)
+      K.open!(e, doc)
+      Base.invokelatest(frame, w)
+      @test K.page_loading(e)
+      @test is_estimated(e.layout[end])
+
+      w.size = typeof(w.size)(760px, 700px)
+      e.size = (760px, 700px)
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+      @test !K.page_loading(e)
+      @test all(it -> !is_estimated(it), e.layout)
+      @test layout_shape(e.layout) == sync_shape
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    K.LAYOUT_BUDGET[] = was_budget
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Edge case: theme switch mid-load re-evaluates in-flight ui block" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = joinpath(dir, "theme_mid_load.md")
+  write(warm, "# Warmup\n\n```ui\nText(\"Warm\")\n```\n")
+  io = IOBuffer()
+  println(io, "# Theme Switch Mid-Load\n")
+  println(io, "```ui")
+  println(io, "t = page_theme()")
+  println(io, "sleep(0.12)")
+  println(io, "Text(\"Theme: \" * t)")
+  println(io, "```\n")
+  for i in 1:400
+    println(io, "Prose paragraph $i with **bold** and *italic* words to keep progressive layout active.")
+  end
+  write(doc, String(take!(io)))
+
+  was_async = K.PAGE_ASYNC[]
+  was_budget = K.LAYOUT_BUDGET[]
+  was_settings = K.SETTINGS_FILE[]
+  K.SETTINGS_FILE[] = joinpath(dir, "settings")
+  try
+    K.PAGE_ASYNC[] = true
+    K.LAYOUT_BUDGET[] = 0.005
+    e = K.build_editor(warm)
+    e.theme = :sepia
+    w = Window(e, size=(900px, 700px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      K.open!(e, doc)
+      Base.invokelatest(frame, w)
+      @test K.page_loading(e)
+      @test K.calcs_run(e)
+
+      # Switch theme while both progressive layout and the ui block (reading :theme) are in flight
+      K.theme!(e, :night)
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+      Base.invokelatest(frame, w)
+      @test !K.page_loading(e)
+      @test !K.calcs_run(e)
+      @test e.theme == :night
+      @test "Theme: Night" in collect_text(scene(w))
+      @test !("Theme: Sepia" in collect_text(scene(w)))
+    finally
+      close(w)
+    end
+  finally
+    K.SETTINGS_FILE[] = was_settings
+    K.LAYOUT_BUDGET[] = was_budget
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Edge case: closing windows mid-load completes background tasks cleanly" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  slow_doc = joinpath(dir, "slow_open.md")
+  media_doc = joinpath(dir, "slow_media_ui.md")
+  png_path = make_test_png(joinpath(dir, "close_pic.png"), 200, 100, 11)
+  write(warm, "# Warmup\n\n```ui\nText(\"Warm\")\n```\n")
+  write(slow_doc, "# Slow File\n\nLoaded after close.\n")
+  write(media_doc, """
+    # Media and UI
+
+    ![ClosePic](close_pic.png)
+
+    ```ui
+    sleep(0.12)
+    Text("UI finished after close")
+    ```
+    """)
+
+  was_async = K.PAGE_ASYNC[]
+  was_reader = K.PAGE_READER[]
+  was_decoder = K.PIC_DECODER[]
+  reader_done = Threads.Atomic{Bool}(false)
+  decoder_done = Threads.Atomic{Bool}(false)
+  try
+    K.PAGE_ASYNC[] = true
+    forget_image!(png_path)
+
+    # Window 1: slow PAGE_READER[] in flight when closed
+    e1 = K.build_editor(warm)
+    w1 = Window(e1, size=(900px, 600px))
+    Base.invokelatest(frame, w1)
+    K.PAGE_READER[] = p -> begin
+      if p == slow_doc
+        sleep(0.12)
+        b = K.load(p)
+        reader_done[] = true
+        return b
+      end
+      K.load(p)
+    end
+    K.open!(e1, slow_doc)
+    @test K.page_pending(e1)
+    Base.invokelatest(frame, w1)
+    close(w1)
+    @test get(e1.nodes, :closed, false) == true
+
+    # Window 2: slow PIC_DECODER[] + slow ui block in flight when closed
+    e2 = K.build_editor(warm)
+    w2 = Window(e2, size=(900px, 600px))
+    @test K.wait_page_load!(e2, () -> Base.invokelatest(frame, w2); timeout=5.0)
+    K.PAGE_READER[] = was_reader
+    K.PIC_DECODER[] = (path, side, is_mac) -> begin
+      if path == png_path
+        sleep(0.12)
+        res = K.decode_imageio_bgra(path, side; is_mac=is_mac)
+        decoder_done[] = true
+        return res
+      end
+      K.decode_imageio_bgra(path, side; is_mac=is_mac)
+    end
+    K.open!(e2, media_doc)
+    Base.invokelatest(frame, w2)
+    @test K.pictures_busy()
+    @test K.calcs_run(e2)
+    close(w2)
+    @test get(e2.nodes, :closed, false) == true
+
+    # Let all in-flight background workers complete after close(w)
+    sleep(0.25)
+    deadline = time() + 2.0
+    while (!reader_done[] || !decoder_done[]) && time() < deadline
+      sleep(0.01)
+    end
+    @test reader_done[]
+    @test decoder_done[]
+    @test get(e1.nodes, :closed, false) == true
+    @test get(e2.nodes, :closed, false) == true
+    @test isempty(e1.buffers)
+    @test isempty(e2.buffers)
+    @test isempty(e1.layout)
+    @test isempty(e2.layout)
+    @test length(e1.nodes) <= 2
+    @test length(e2.nodes) <= 2
+  finally
+    K.PAGE_READER[] = was_reader
+    K.PIC_DECODER[] = was_decoder
+    K.PAGE_ASYNC[] = was_async
+    forget_image!(png_path)
+    rm(dir; recursive=true, force=true)
+  end
+end

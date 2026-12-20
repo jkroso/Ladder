@@ -103,16 +103,20 @@ default_app!(e) = begin
 end
 
 "Run again the live blocks that asked for `setting`"
-rerun!(e, setting::Symbol) = foreach(pop!(e.nodes, (:readers, setting), ())) do key
-  # What the block made before is kept until it runs again, so that what it makes then can
-  # carry on from it, like a chooser whose choice was clicked sliding to it
-  old = pop!(e.nodes, key, nothing)
-  old === nothing || (e.nodes[(:replaced, key)] = old)
-  if key isa Tuple && length(key) == 3 && key[1] === :live
-    slot = get(e.nodes, (:live_async, key[2], key[3]), nothing)
-    slot isa CalcSlot && calc_reset!(slot)
-    gkey = (:live_gen, key[2], key[3])
-    e.nodes[gkey] = get(e.nodes, gkey, 0)::Int + 1
+rerun!(e, setting::Symbol) = begin
+  gens = get!(() -> Dict{Symbol,Int}(), e.nodes, :setting_gens)::Dict{Symbol,Int}
+  gens[setting] = get(gens, setting, 0) + 1
+  foreach(pop!(e.nodes, (:readers, setting), ())) do key
+    # What the block made before is kept until it runs again, so that what it makes then can
+    # carry on from it, like a chooser whose choice was clicked sliding to it
+    old = pop!(e.nodes, key, nothing)
+    old === nothing || (e.nodes[(:replaced, key)] = old)
+    if key isa Tuple && length(key) == 3 && key[1] === :live
+      slot = get(e.nodes, (:live_async, key[2], key[3]), nothing)
+      slot isa CalcSlot && calc_reset!(slot)
+      gkey = (:live_gen, key[2], key[3])
+      e.nodes[gkey] = get(e.nodes, gkey, 0)::Int + 1
+    end
   end
 end
 
@@ -260,16 +264,29 @@ evaluate_async(e, code::String, key) = begin
     return (Shown(value=note(words, colours.accent), of=nothing), true)
   end
   slot = calc_slot!(e, (:live_async, path, code))
-  gen = get(e.nodes, (:live_gen, path, code), 0)::Int
-  calc_key = (code, objectid(m), gen)
-  prev_run = LAST_RUN[]
-  res, fresh = calc_run!(slot, calc_key, () -> begin
-    prev_run === nothing || try wait(prev_run) catch end
-    evaluate_async_worker(m, code, run_path, dir, key)
-  end, e; fallback=() -> nothing)
-  fresh || return (nothing, false)
-  for s in res.readers
-    push!(get!(() -> Set{Any}(), e.nodes, (:readers, s)), key)
+  gkey = (:live_gen, path, code)
+  gens = get!(() -> Dict{Symbol,Int}(), e.nodes, :setting_gens)::Dict{Symbol,Int}
+  res = nothing
+  while true
+    gen = get(e.nodes, gkey, 0)::Int
+    calc_key = (code, objectid(m), gen)
+    start_gens = copy(gens)
+    prev_run = LAST_RUN[]
+    r, fresh = calc_run!(slot, calc_key, () -> begin
+      prev_run === nothing || try wait(prev_run) catch end
+      merge(evaluate_async_worker(m, code, run_path, dir, key), (; start_gens))
+    end, e; fallback=() -> nothing)
+    fresh || return (nothing, false)
+    for s in r.readers
+      push!(get!(() -> Set{Any}(), e.nodes, (:readers, s)), key)
+    end
+    if any(s -> get(gens, s, 0) != get(r.start_gens, s, 0), r.readers)
+      e.nodes[gkey] = gen + 1
+      calc_reset!(slot)
+      continue
+    end
+    res = r
+    break
   end
   one_more_frame!(e)
   CODE_RUNS[] += 1
