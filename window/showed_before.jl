@@ -10,7 +10,7 @@
 @use "../blocks/takeoff_view" exports...
 @use "../agent/window" agent_shows
 
-export __init__, full_takeoff, go_back!, go_forward!, in_tab!, InTab, go_place!, hidden!, ignore!, ignored_changed!,
+export full_takeoff, go_back!, go_forward!, in_tab!, InTab, go_place!, hidden!, ignore!, ignored_changed!,
        ignored_tick!, jump_list, last_shown, place_back, place_now, showable, step_back!,
        step_words, takeoff_over, Unpreviewed, unpreviewed!, Jumps, IgnoredSeen, note_place!,
        ignored_shown, input
