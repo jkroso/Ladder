@@ -15,7 +15,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw ui show_tooltip! register_font
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw ui show_tooltip! register_font SemanticUI
 @use "github.com/jkroso/UI.jl/Interface/objc" sel
 @use "../files/pictures" natural
 @use "../markdown" Kind MATH
@@ -36,7 +36,7 @@ export SPREAD_Y, gridrows, cellnames, spreadgrid, spreadsheet, ring, spreadop!, 
        exprpieces, chip_w, result_x, sheet_case, sheetgrid, row_top, expr_x, cellflow, cellunder, rowunder,
        place, sheetseg, sheetlines, next_row!, sheet_tab!, erase_row!, isnamechar, offered,
        suggesting, suggestion, suggest_key!, suggestbox, LinkNotes, Suggesting, enter,
-       JustTyped, typed_here!, just_typed, symbols_offered
+       JustTyped, typed_here!, just_typed, symbols_offered, ValueChip, value_chip, result_chip
 
 const SPREAD_Y = 5px   # above and below the text of a cell
 
@@ -543,17 +543,11 @@ describe(e::Editor, it::Item, s::Sheet) = begin
   ink = Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false)
   # While the page's run works the sheet out again, its results are the ones it had, in grey: see code/page_run.jl
   grey = page_runs(e) && sheet_waits(e, block_place(b, SHEET, it.first))
-  # The chip that shows what row `r` comes to, `w` wide
+  # The chip that shows what row `r` comes to, `w` wide. A value that the chip shows only a part of opens in a card.
   result(r, w) = begin
     res = s.results[r]
     res.failed && return own!(node!(Document, e, :document), Trouble(message=res.text, size=s.size))
-    # A value that the sheet worked out backwards, from an answer under it, has a line round it in the accent colour
-    Row(fixed(w), height(lh - 2px), Alignment.Center, padding(RESULT_X, 0px), radius(6px), background(colours.chip),
-        (res.solved ? (border(1px, :solid, colours.accent),) : ())...,
-      # Menlo's raised signs sit lower than Source Code Pro's raised digits, so they go up a little
-      [Box(padding(0px, 0px, f.family == SHEET_FONT ? 0px : s.size * RAISE, 0px),
-         Text(t, size=s.size, family=f.family, subfamily=f.style, color=grey ? colours.dim : res.solved ? colours.accent : colours.ink, wrap=WrapMode.none))
-       for (t, f) in runs(res.text, ink)]...)
+    res.value === nothing ? result_chip(res, w, s.size, grey) : value_chip(e, s, r, grey)
   end
   rows = map(1:n) do r
     above, below = (r == 1 ? SHEET_Y : 0px), (r == n ? SHEET_Y : 0px)
@@ -583,6 +577,61 @@ describe(e::Editor, it::Item, s::Sheet) = begin
   end
   Box(width(grow=grow), padding(0px, SHEET_GAP),
     Row(width(grow=grow), Alignment.Start, sheet, Column(fixed(s.right), Alignment.Start, padding(1px, 0px, 0px, 0px), outside...)))
+end
+
+"""
+The chip that shows what a row came to, `res`, `w` wide, in text of `size`.
+With `grey`, its text is grey, as it is while the page's run works the sheet
+out again.
+"""
+result_chip(res::Result, w::px, size::px, grey::Bool) = begin
+  ink = Face(SHEET_FONT, SHEET_WEIGHT, size, colours.ink, false)
+  # A value that the sheet worked out backwards, from an answer under it, has a line round it in the accent colour
+  Row(fixed(w), height(size * 1.7 - 2px), Alignment.Center, padding(RESULT_X, 0px), radius(6px), background(colours.chip),
+      (res.solved ? (border(1px, :solid, colours.accent),) : ())...,
+    # Menlo's raised signs sit lower than Source Code Pro's raised digits, so they go up a little
+    [Box(padding(0px, 0px, f.family == SHEET_FONT ? 0px : size * RAISE, 0px),
+       Text(t, size=size, family=f.family, subfamily=f.style, color=grey ? colours.dim : res.solved ? colours.accent : colours.ink, wrap=WrapMode.none))
+     for (t, f) in runs(res.text, ink)]...)
+end
+
+"""
+The chip of a row of a sheet whose value has more to it than the chip shows,
+like a named tuple or a long list. A click on it shows all of the value in a
+card under it: see page/value_card.jl. It's kept in `e.nodes` from frame to
+frame, so the card stays under it while the page is laid out again.
+"""
+@def mutable struct ValueChip <: SemanticUI
+  result::Result = NONE   # what the row came to, with the value that the card shows
+  line::String = ""       # the row's line, as it was when the chip was made
+  size::px = 14px         # of the sheet's text
+  grey::Bool = false      # true while the page's run works the sheet out again
+  zoom::Float64 = 1.0     # of the page
+end
+
+describe(c::ValueChip) = result_chip(c.result, chip_w(Face(SHEET_FONT, SHEET_WEIGHT, c.size, colours.ink, false), c.result), c.size, c.grey)
+
+"""
+The chip of row `r` of the sheet `s`, whose value opens in a card. It's the
+same node from frame to frame while the row's line stays the same. When a new
+one is made, the chips of lines that have changed since are forgotten.
+"""
+value_chip(e, s::Sheet, r::Int, grey::Bool) = begin
+  b = e.buf
+  i = s.rows[r]
+  key = (:value_chip, b.path, i)
+  c = get(e.nodes, key, nothing)
+  if !(c isa ValueChip && c.line == b.lines[i])
+    for k in collect(keys(e.nodes))
+      (k isa Tuple && length(k) == 3 && k[1] === :value_chip && k[2] == b.path) || continue
+      (k[3] <= length(b.lines) && b.lines[k[3]] == e.nodes[k].line) || delete!(e.nodes, k)
+    end
+    c = e.nodes[key] = ValueChip(line=b.lines[i])
+    # It can reach the document, and so the editor, and it isn't one of the document's children
+    setfield!(c, :parent, node!(Document, e, :document))
+  end
+  c.result, c.size, c.grey, c.zoom = s.results[r], s.size, grey, e.zoom
+  c
 end
 
 """

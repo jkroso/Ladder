@@ -244,14 +244,21 @@ nudged(text::AbstractString, steps::Int) = begin
   places == 0 ? string(round(Int, x)) : Base.Ryu.writefixed(x, places)
 end
 
-"What a row came to. `text` is its value as the row shows it, or what went wrong. `solved` is true for a row that the sheet worked out backwards, from the answer that a row under it must come to."
+"""
+What a row came to. `text` is its value as the row shows it, or what went
+wrong. `solved` is true for a row that the sheet worked out backwards, from the
+answer that a row under it must come to. `value` is the value itself when the
+row's chip can't show all of it, and nothing for any other row: see `opens_card`.
+"""
 struct Result
   text::String
   failed::Bool
   solved::Bool
+  value::Any
 end
 
-Result(text, failed) = Result(text, failed, false)
+Result(text, failed) = Result(text, failed, false, nothing)
+Result(text, failed, solved) = Result(text, failed, solved, nothing)
 
 const NONE = Result("", false)
 
@@ -355,6 +362,22 @@ const LONGEST = 48   # characters of a value or an error that a row shows
 brief(s::AbstractString) = begin
   s = replace(first(split(s, '\n')), r"\s+" => " ")
   length(s) > LONGEST ? first(s, LONGEST - 1) * "…" : String(s)
+end
+
+"True when `brief` shows only a part of `s`"
+cut_short(s::AbstractString) = length(s) > LONGEST || occursin('\n', s)
+
+"""
+True when a click on the chip of a row that came to `v`, which shows as `s`,
+shows all of `v` in a card: when the chip shows only a part of it, and for a
+named tuple, whose fields the card shows one under the other.
+"""
+opens_card(@nospecialize(v), s::AbstractString) = cut_short(s) || (v isa NamedTuple && !isempty(v))
+
+"What a row that came to `v` shows. It keeps `v` when its chip shows only a part of it: see `opens_card`."
+result_of_value(@nospecialize(v), solved=false) = begin
+  s = Base.invokelatest(shown, v)
+  Result(brief(s), false, solved, opens_card(v, s) ? v : nothing)
 end
 
 "What went wrong, in a few words"
@@ -621,7 +644,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
     filter!(p -> p.first != id, named)
     push!(named, id => value)
   end
-  show_val(@nospecialize(v), solved=false) = format ? Result(brief(Base.invokelatest(shown, v)), false, solved) : NONE
+  show_val(@nospecialize(v), solved=false) = format ? result_of_value(v, solved) : NONE
   result_of(i, name, expr) = begin
     prior === nothing || i > prior.n || return prior.results[i]
     if expr isa Given
@@ -819,7 +842,7 @@ tally(rows; given=(), at=nothing, cache=KEPT) = begin
     if at !== nothing || over == 0
       results = work(all; at=something(at, 0), over, prior)[1]
       # The row over a range shows that it's at one place of the range
-      at !== nothing && over > 0 && !results[over].failed && (results[over] = Result(results[over].text, false, true))
+      at !== nothing && over > 0 && !results[over].failed && (results[over] = Result(results[over].text, false, true, results[over].value))
       return mine(results)
     end
     map(mine(work(all; over, prior)[1]), mine(work(all; at=1, over, prior)[1])) do lo, hi
@@ -914,5 +937,5 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
   run_row(mod, g === nothing ? ex : g[1])
 end
 
-export SHEET, Result, NONE, Given, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
+export SHEET, Result, NONE, opens_card, result_of_value, Given, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
        sheet_module, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE
