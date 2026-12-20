@@ -13,6 +13,7 @@
 @use "../shared" StagedSyncDict in_latest
 @use "../markdown" Kind words
 @use "./sheet" parts
+@use "./calc_async" CALC_GEN
 @use Colors: RGBA
 @use "../host" editor scrub_deferring
 @use "../folder_page" own! node!
@@ -297,10 +298,11 @@ end
 "Measure the height of a block view `v` for page layout"
 measure_block!(e, v) = begin
   top_y, vis_from, vis_to = LAYOUT_AT[]
+  cg = CALC_GEN[]
   if hosted(e) === nothing
     cached = get(e.flows, (:block_h, v), nothing)
     if cached !== nothing && cached[2] == e.width && cached[3] == e.zoom && cached[4] == theme_shown(e) &&
-       cached[5] == e.look && cached[6] == table_reads[] &&
+       cached[5] == e.look && cached[6] == table_reads[] && cached[7] == cg &&
        (scrub_deferring(e) || top_y + cached[1] < vis_from || top_y > vis_to)
       return cached[1]::px
     end
@@ -308,7 +310,7 @@ measure_block!(e, v) = begin
   concrete = in_latest(describe, Column(fixed(e.width), Alignment.Start, in_latest(geometry, v)), (e.width, 9999px))
   h = concrete.height
   in_latest(can_fill, v) && (v.tall = h)
-  e.flows[(:block_h, v)] = (h, e.width, e.zoom, theme_shown(e), e.look, table_reads[])
+  e.flows[(:block_h, v)] = (h, e.width, e.zoom, theme_shown(e), e.look, table_reads[], cg)
   h
 end
 

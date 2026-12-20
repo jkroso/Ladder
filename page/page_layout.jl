@@ -397,6 +397,7 @@ mutable struct ProgressiveLayout
   wide_spans::Vector{CodeSpan}
   dyn_stamp::Tuple{Int,Int,Int,Int,Int,Int}
   pic_epoch::Int
+  calc_gen::Int
 end
 
 prog_base_key(e, b, room) =
@@ -421,6 +422,20 @@ invalidate_prog_pictures!(prog::ProgressiveLayout, b::Buffer) = begin
     it = prog.items[k]
     it.content isa Live && it.content.node isa Picture && continue
     if (it.content isa Live && it.content.node isa LoadingBox) || item_has_picture_syntax(b, it)
+      prog.real[k] = false
+      prog.est_count += 1
+      prog.scan_cursor = min(prog.scan_cursor, k)
+    end
+  end
+  nothing
+end
+
+"Mark realized non-picture `Live` items (blocks, transclusions) dirty in `prog` when async calculations finish."
+invalidate_prog_calcs!(prog::ProgressiveLayout) = begin
+  @inbounds for k in eachindex(prog.items)
+    prog.real[k] || continue
+    it = prog.items[k]
+    if it.content isa Live && !(it.content.node isa Picture)
       prog.real[k] = false
       prog.est_count += 1
       prog.scan_cursor = min(prog.scan_cursor, k)
@@ -1213,7 +1228,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         if !has_reusable_chunks && (n >= 80 || has_heavy_content(b, ks, runs))
           est_items, est_real, est_ords = estimate_items(e, b, ks, runs, room)
           prog = ProgressiveLayout(pkey, b.caret, b.anchor, picked(b), est_items, est_real, est_ords,
-                                   length(est_items), 1, CodeSpan[], current_dyn_stamp(e), PICTURES_EPOCH[])
+                                   length(est_items), 1, CodeSpan[], current_dyn_stamp(e), PICTURES_EPOCH[], CALC_GEN[])
           pc.prog_layout = prog
           ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
                           vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
@@ -1223,6 +1238,10 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         if prog.pic_epoch != PICTURES_EPOCH[]
           invalidate_prog_pictures!(prog, b)
           prog.pic_epoch = PICTURES_EPOCH[]
+        end
+        if prog.calc_gen != CALC_GEN[]
+          invalidate_prog_calcs!(prog)
+          prog.calc_gen = CALC_GEN[]
         end
         ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
                         vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)

@@ -35,14 +35,18 @@
 @use "./repeats" => Repeats
 @use "./find" => Searches
 @use "../folders/folders" => Folders
+@use "./calc_async" calc_slot! calc_run!
+@use "../page/page_async" page_async LoadingBox
 @use "../base" exports...
 @use "./takeoff_view" exports...
 @use "./schedule_view" exports...
 
 export FIND, FIND_MOST, FIND_PAGES, FIND_EVERY, FIND_BUDGET, FIND_BAR, FIND_MENU, SearchPage,
        SearchRow, SearchTick, search_input, search_folders, look_in!, list_kind!, choice_words,
-       choice_rows, open_choices!, pages_under, PAGE_TEXTS, search_folder, page_name, tick_found!,
-       forget_ticked!, search_words, find_html, choice_matches, mark_words, word_marks, laid_texts, marked_html
+       choice_rows, open_choices!, pages_under, PAGE_TEXTS, FOLDER_SCAN_LOCK, PAGE_TEXTS_LOCK,
+       FOLDER_SCAN_READER, forget_folder_pages!, folder_scan_gen, buffers_hash, open_buffers_snapshot,
+       search_folder, page_name, tick_found!, forget_ticked!, search_words, find_html,
+       choice_matches, mark_words, word_marks, laid_texts, marked_html
 
 const FIND = Searches.FIND
 const FIND_MOST = 200     # the most lines that a list shows
@@ -285,6 +289,52 @@ onkey(m::ChoiceMenu, ev::KeyPress{Keys.up}) = unmodified(ev) ? (v = m.of; v.pick
 # Return in the field gives the keyboard back to the page
 onkey(v::SearchView, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (focus(editor(v)); handled) : nothing
 
+const FOLDER_SCAN_LOCK = ReentrantLock()
+const PAGE_TEXTS_LOCK = ReentrantLock()
+const FOLDER_GEN_SEQ = Ref(0)
+const FOLDER_PENDING_GEN = Dict{String,Int}()
+"Optional testable hook `(folder; ignored) -> (pages, whole)` replacing `pages_under` inside `folder_pages`."
+const FOLDER_SCAN_READER = Ref{Any}(nothing)
+
+"Clear cached folder page listings and invalidate any in-flight scan generation tokens."
+forget_folder_pages!() = lock(FOLDER_SCAN_LOCK) do
+  empty!(FOLDER_PAGES)
+  empty!(FOLDER_PENDING_GEN)
+  nothing
+end
+
+"Non-blocking generation token for `folder` in `FOLDER_PAGES` (never walks disk)."
+folder_scan_gen(folder::AbstractString) = lock(FOLDER_SCAN_LOCK) do
+  kept = get(FOLDER_PAGES, folder, nothing)
+  kept !== nothing && time() < kept.next && return get(kept, :gen, 0)::Int
+  g = get(FOLDER_PENDING_GEN, folder, 0)
+  if g == 0
+    g = (FOLDER_GEN_SEQ[] += 1)
+    FOLDER_PENDING_GEN[String(folder)] = g
+  end
+  g
+end
+
+"Order-independent version hash over all open buffers in `e`."
+buffers_hash(e) = begin
+  bh = UInt(0)
+  for (p, b) in e.buffers
+    bh ⊻= hash((p, b.version))
+  end
+  bh
+end
+
+"Snapshot open writable buffers on the main thread for worker-safe scanning, returning `(open_bufs, bh)`."
+open_buffers_snapshot(e) = begin
+  bh = UInt(0)
+  snap = Dict{String,Tuple{Int,Vector{String}}}()
+  for (p, b) in e.buffers
+    bh ⊻= hash((p, b.version))
+    (!isempty(p) && !readonly(b)) && (snap[p] = (b.version, copy(b.lines)))
+  end
+  (snap, bh)
+end
+
 """
 The Markdown files in `folder`, then those of each folder in it, in the order
 of their names, and whether that's all of them. A folder whose name starts
@@ -292,9 +342,8 @@ with a dot is left out, and so is a file or a folder that you ignore. A folder
 with a great many files in it, like a whole disk, is read for a part of a
 second only, so that the window doesn't stop.
 """
-pages_under(folder; budget=FIND_BUDGET) = begin
+pages_under(folder; budget=FIND_BUDGET, ignored=Folders.ignored()) = begin
   out, whole, started = String[], true, time()
-  ignored = Folders.ignored()
   for (root, dirs, files) in walkdir(folder, onerror=_ -> nothing)
     filter!(d -> !left_out(joinpath(root, d), ignored) && d != "node_modules", dirs)
     sort!(dirs, by=lowercase)
@@ -308,17 +357,50 @@ end
 The pages of `folder`, with when the file of each last changed. The folder is
 read again after a few seconds, and after longer when reading it takes long.
 """
-folder_pages(folder) = begin
-  kept = get(FOLDER_PAGES, folder, nothing)
-  kept !== nothing && time() < kept.next && return kept
+folder_pages(folder, ignored=Folders.ignored(); gen::Int=0) = begin
+  kept = lock(FOLDER_SCAN_LOCK) do
+    k = get(FOLDER_PAGES, folder, nothing)
+    k !== nothing && time() < k.next ? k : nothing
+  end
+  kept !== nothing && return kept
   started = time()
-  pages, whole = pages_under(folder)
+  reader = FOLDER_SCAN_READER[]
+  pages, whole = try
+    reader === nothing ? pages_under(folder; ignored) : Base.invokelatest(reader, folder; ignored)
+  catch
+    lock(FOLDER_SCAN_LOCK) do
+      gen > 0 && get(FOLDER_PENDING_GEN, folder, 0) == gen && delete!(FOLDER_PENDING_GEN, folder)
+    end
+    rethrow()
+  end
   found = [(path, mtime(path)) for path in pages]
-  FOLDER_PAGES[folder] = (next=time() + max(FIND_EVERY, 20 * (time() - started)), read=started, pages=found, whole=whole)
+  lock(FOLDER_SCAN_LOCK) do
+    g = gen > 0 ? gen : something(pop!(FOLDER_PENDING_GEN, folder, nothing), (FOLDER_GEN_SEQ[] += 1))
+    get(FOLDER_PENDING_GEN, folder, 0) == g && delete!(FOLDER_PENDING_GEN, folder)
+    entry = (next=time() + max(FIND_EVERY, 20 * (time() - started)), read=started, pages=found, whole=whole, gen=g)
+    old = get(FOLDER_PAGES, folder, nothing)
+    (old === nothing || get(old, :gen, 0) <= g || time() >= old.next) && (FOLDER_PAGES[folder] = entry)
+    entry
+  end
 end
 
 # The text of each page that a list has read, with when the file last changed, so a file is read again only when it changes
 const PAGE_TEXTS = Dict{String,Tuple{Float64,Vector{String},Vector{Line}}}()
+
+page_text_disk(path, at) = begin
+  kept = lock(PAGE_TEXTS_LOCK) do
+    k = get(PAGE_TEXTS, path, nothing)
+    k !== nothing && k[1] == at ? k : nothing
+  end
+  kept !== nothing && return kept[2], kept[3], at
+  lines = filesize(path) > 2_000_000 ? String[] : try text(path) catch; String[] end
+  ks = classify(lines)
+  lock(PAGE_TEXTS_LOCK) do
+    length(PAGE_TEXTS) > 2FIND_PAGES && empty!(PAGE_TEXTS)
+    PAGE_TEXTS[path] = (at, lines, ks)
+  end
+  lines, ks, at
+end
 
 """
 The lines of the page at `path`, what each line is, and a mark that changes
@@ -328,16 +410,47 @@ with the changes that aren't saved. `at` is when the page's file last changed.
 page_text(e, path, at) = begin
   b = get(e.buffers, path, nothing)
   b !== nothing && !readonly(b) && return b.lines, kinds(b), (:open, b.version)
-  kept = get(PAGE_TEXTS, path, nothing)
-  kept !== nothing && kept[1] == at && return kept[2], kept[3], at
-  lines = filesize(path) > 2_000_000 ? String[] : try text(path) catch; String[] end
-  length(PAGE_TEXTS) > 2FIND_PAGES && empty!(PAGE_TEXTS)
-  PAGE_TEXTS[path] = (at, lines, classify(lines))
-  lines, PAGE_TEXTS[path][3], at
+  page_text_disk(path, at)
+end
+
+"Worker-safe `page_text` using a thread-1 snapshot of open writable buffers."
+page_text(open_bufs::Dict{String,Tuple{Int,Vector{String}}}, path, at) = begin
+  entry = get(open_bufs, path, nothing)
+  if entry !== nothing
+    ver, lines = entry
+    return lines, classify(lines), (:open, ver)
+  end
+  page_text_disk(path, at)
 end
 
 "The folder that the list looks in"
 search_folder(e, q::Searches.Query) = isempty(q.folder) ? docdir(e) : abspath(joinpath(docdir(e), expanduser(q.folder)))
+
+"Pure worker-safe folder scan for a `find` block using a thread-1 buffer snapshot."
+scan_find_matches(folder::String, q::Searches.Query, kept_in::Vector{Searches.Match},
+                  open_bufs::Dict{String,Tuple{Int,Vector{String}}}, ignored, fgen::Int) = begin
+  listed = folder_pages(folder, ignored; gen=fgen)
+  every, kept = Searches.Match[], Searches.Match[]
+  words, said = lowercase.(q.with), Dict{Tuple{String,Int},String}()
+  for (path, at) in listed.pages
+    lines, ks, _ = page_text(open_bufs, path, at)
+    ms = Searches.matches(q, path, lines, ks)
+    for k in kept_in
+      k.path == path || continue
+      i = Searches.locate(k, lines, ks)
+      i === nothing && continue
+      push!(kept, Searches.Match(path, i, k.text, k.kind))
+      any(m -> m.line == i, ms) || (ms = sort!([ms; kept[end]], by=m -> m.line))
+    end
+    for m in ms
+      (Searches.isblock(m.kind) && !isempty(words) && !all(w -> occursin(w, lowercase(m.text)), words)) || continue
+      j = Searches.block_line(lines, ks, m.line, words)
+      j === nothing || (said[(path, m.line)] = String(strip(lines[j])))
+    end
+    append!(every, ms)
+  end
+  (matches=every, whole=listed.whole, problem="", lines=said, kept=kept, loading=false)
+end
 
 """
 What the list shows: the lines that match, page by page, whether every page of
@@ -349,15 +462,41 @@ found!(v::SearchView) = begin
   e = editor(v)
   q = v.data
   folder = search_folder(e, q)
+  if page_async(e)
+    if !isdir(folder)
+      res = (matches=Searches.Match[], whole=true, problem="There's no folder called “$(q.folder)” beside this page.",
+             lines=Dict{Tuple{String,Int},String}(), kept=Searches.Match[], loading=false)
+      v.shown = ((:missing, v.lines, folder), res)
+      return res
+    end
+    fgen = folder_scan_gen(folder)
+    bh = buffers_hash(e)
+    key = (v.lines, bh, fgen, folder, v.kept)
+    v.shown !== nothing && v.shown[1] == key && return v.shown[2]
+    open_bufs, bh = open_buffers_snapshot(e)
+    ignored = Folders.ignored()
+    q_snap = Searches.Query(q.what, copy(q.with), q.folder, copy(q.other))
+    kept_snap = copy(v.kept)
+    folder_str = String(folder)
+    key_snap = (copy(v.lines), bh, fgen, folder_str, kept_snap)
+    slot = calc_slot!(e, (:find_async, objectid(v)))
+    val, fresh = calc_run!(slot, key_snap, () -> scan_find_matches(folder_str, q_snap, kept_snap, open_bufs, ignored, fgen), e;
+      fallback=() -> (matches=Searches.Match[], whole=true, problem="", lines=Dict{Tuple{String,Int},String}(), kept=Searches.Match[], loading=true),
+      sync=false)
+    if fresh
+      v.kept = copy(val.kept)
+      v.shown = ((key_snap[1:4]..., copy(v.kept)), val)
+    else
+      v.shown = (nothing, val)
+    end
+    return val
+  end
   listed = isdir(folder) ? folder_pages(folder) : nothing
   # ⌘Z gives a page the version that it had before, so the version of each open page is looked at, not only the newest one
-  bh = UInt(0)
-  for b in values(e.buffers)
-    bh = hash(b.version, bh)
-  end
+  bh = buffers_hash(e)
   key = (v.lines, bh, listed === nothing ? 0.0 : listed.read, folder, length(v.kept))
   v.shown !== nothing && v.shown[1] == key && return v.shown[2]
-  listed === nothing && return (v.shown = (key, (matches=Searches.Match[], whole=true, problem="There's no folder called “$(q.folder)” beside this page.", lines=Dict{Tuple{String,Int},String}())))[2]
+  listed === nothing && return (v.shown = (key, (matches=Searches.Match[], whole=true, problem="There's no folder called “$(q.folder)” beside this page.", lines=Dict{Tuple{String,Int},String}(), loading=false)))[2]
   every, kept = Searches.Match[], Searches.Match[]
   # A block shows as the heading over it. When the words are in the block's own lines, its row shows the line that has them too.
   words, said = lowercase.(q.with), Dict{Tuple{String,Int},String}()
@@ -382,7 +521,7 @@ found!(v::SearchView) = begin
   end
   v.kept = kept
   key = (key[1:4]..., length(v.kept))
-  (v.shown = (key, (matches=every, whole=listed.whole, problem="", lines=said)))[2]
+  (v.shown = (key, (matches=every, whole=listed.whole, problem="", lines=said, loading=false)))[2]
 end
 
 "The name of the page at `path` as the list shows it: where it is in the list's folder, without the end of its file's name"
@@ -548,7 +687,7 @@ tick_page!(e, m::Searches.Match, done::Bool) = begin
     splice!(lines, i:z, new)
     # A file that can't be written, like one of the pages that come with the app, stays as it is
     try write(m.path, join(lines, "\n")) catch; return false end
-    empty!(FOLDER_PAGES)   # the folder is read again, so that a list has the file as it is now
+    forget_folder_pages!()   # the folder is read again, so that a list has the file as it is now
   end
   true
 end
@@ -586,9 +725,9 @@ What the top of the list says: what it lists, how many lines match and where
 it looks. An item that was ticked here stays in the list, but it no longer
 matches, so it isn't counted.
 """
-search_words(v::SearchView) = begin
+search_words(v::SearchView, found=found!(v)) = begin
   q = v.data
-  own = [m for m in found!(v).matches if Searches.counted(q, m)]
+  own = [m for m in found.matches if Searches.counted(q, m)]
   Searches.summary(q, length(own), length(unique(m.path for m in own)))
 end
 
@@ -612,7 +751,9 @@ describe(v::SearchView) = begin
     bars = editor(v).width < FIND_BAR ?
            (block_bar(field), block_bar(menus[1], gap(), menus[2:end]..., Box(width(grow=grow)))) :
            (block_bar(field, gap(), menus[1], gap(), menus[2:end]...),)
-    total = Row(width(grow=grow), padding(9px, 12px, 3px, 12px), Alignment.Start, Box(label(search_words(v), 12px, color=colours.dim)), Box(width(grow=grow)))
+    get(found, :loading, false) && return Column(block_look()..., clip=true, name="Found", bars...,
+      Box(width(grow=grow), padding(12px), LoadingBox(label="Searching…", tall=64px)))
+    total = Row(width(grow=grow), padding(9px, 12px, 3px, 12px), Alignment.Start, Box(label(search_words(v, found), 12px, color=colours.dim)), Box(width(grow=grow)))
     isempty(found.problem) || return Column(block_look()..., clip=true, name="Found", bars..., block_note(found.problem))
     rows = Any[total]
     pages = 0

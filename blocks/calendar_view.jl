@@ -41,6 +41,8 @@
 @use "./sheet_view" exports...
 @use "./schedule_view" exports...
 @use "./board_view" exports...
+@use "../page/page_async" LoadingBox
+@use "./find_view" forget_folder_pages!
 
 export CALENDAR, DAY_ROWS, DAY_HEAD, THING_H, THING_GAP, DAY_TIGHT, calendar_day, CalendarView,
        CalendarDay, CalendarThing, CalendarTick, CalendarMore, CalendarDrag, month_shown,
@@ -182,7 +184,7 @@ stamp_page!(e, m::Searches.Match, from::Date, to::Date) = begin
     at === nothing && return nothing
     lines[i] = first(lines[i], at[1]) * string(to) * join(Iterators.drop(lines[i], at[2]))
     try write(m.path, join(lines, "\n")) catch; return nothing end
-    empty!(FOLDER_PAGES)   # the folder is read again, so that the calendar has the file as it is now
+    forget_folder_pages!()   # the folder is read again, so that the calendar has the file as it is now
     i
   end
 end
@@ -457,6 +459,11 @@ describe(v::CalendarView) = begin
   end
   calendar_input(v).color = colours.ink
   with_theme(component_theme(e.zoom)) do
+    folder = calendar_folder(v)
+    if folder !== nothing && get(folder_todos(e, folder), :loading, false)
+      return Column(block_look()..., clip=true, name="Calendar",
+        Box(width(grow=grow), padding(12px), LoadingBox(label="Loading folder…", tall=64px)))
+    end
     month = month_shown(v)
     weeks = Calendars.weeks(month)
     v.wide = (e.width - 2px) / 7   # each day is as wide as the next

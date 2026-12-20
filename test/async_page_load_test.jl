@@ -775,3 +775,254 @@ end
     rm(dir; recursive=true, force=true)
   end
 end
+
+@testset "Async folder-scanning blocks (board, calendar, find, gallery)" begin
+  dir = mktempdir()
+  notes = joinpath(dir, "notes")
+  photos = joinpath(dir, "photos")
+  mkpath(notes)
+  mkpath(photos)
+  warm = joinpath(dir, "warm.md")
+  write(warm, "# Warmup\n")
+  for i in 1:40
+    day = lpad(mod1(i, 28), 2, '0')
+    write(joinpath(notes, "note_$(lpad(i, 2, '0')).md"),
+          "# Note $i\n\n- [ ] Task $i on 2026-06-$day\n- [x] Finished $i\n")
+  end
+  for i in 1:6
+    make_test_png(joinpath(photos, "photo_$i.png"), 64, 64, i)
+  end
+  dashboard = joinpath(dir, "dashboard.md")
+  write(dashboard, """
+    # Folder Dashboard
+
+    ```board
+    in: notes
+    ```
+
+    ```calendar
+    month: 2026-06
+    in: notes
+    ```
+
+    ```find
+    what: to-do items
+    in: notes
+    ```
+
+    ```gallery
+    in: photos
+    ```
+    """)
+
+  find_live(e, T) = begin
+    idx = findfirst(it -> it.content isa K.Live && it.content.node isa T, e.layout)
+    idx === nothing ? nothing : (e.layout[idx].content.node, e.layout[idx].tall)
+  end
+
+  was_async = K.PAGE_ASYNC[]
+  was_day = K.calendar_day[]
+  was_freader = K.FOLDER_SCAN_READER[]
+  was_greader = K.GALLERY_SCAN_READER[]
+  K.calendar_day[] = K.Dates.Date(2026, 6, 1)
+  try
+    K.forget_folder_pages!()
+    empty!(K.PAGE_TEXTS)
+
+    # 1. Synchronous reference
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(1000px, 1600px))
+    sync_ref = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, dashboard)
+      Base.invokelatest(frame, w_sync)
+      bv, bh = find_live(e_sync, K.BoardView)
+      cv, ch = find_live(e_sync, K.CalendarView)
+      fv, fh = find_live(e_sync, K.SearchView)
+      gv, gh = find_live(e_sync, K.GalleryView)
+      (board_cols=[[t.key for t in col] for col in K.columns!(bv)], board_h=bh,
+       cal_days=Dict(d => [(t.kind, t.key, t.words) for t in list] for (d, list) in K.things!(cv)), cal_h=ch,
+       find_matches=[(m.path, m.line, m.text, m.kind) for m in K.found!(fv).matches], find_h=fh,
+       gal_paths=[p.path for p in K.found!(gv).items], gal_h=gh)
+    finally
+      close(w_sync)
+    end
+    @test sum(length, sync_ref.board_cols) == 80
+    @test sum(length, values(sync_ref.cal_days)) == 40
+    @test length(sync_ref.find_matches) == 40
+    @test length(sync_ref.gal_paths) == 6
+
+    # 2. Asynchronous run (warm up async paths, then measure non-blocking frame 1 with a 120ms scan)
+    K.forget_folder_pages!()
+    empty!(K.PAGE_TEXTS)
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(warm)
+    w = Window(e, size=(1000px, 1600px))
+    try
+      Base.invokelatest(frame, w)
+      K.open!(e, dashboard)
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+      Base.invokelatest(frame, w)
+
+      # Reset editor & caches, inject 120ms slow folder + gallery scans to verify non-blocking frame 1
+      K.open!(e, warm)
+      Base.invokelatest(frame, w)
+      K.forget_folder_pages!()
+      empty!(K.PAGE_TEXTS)
+      for k in collect(keys(e.nodes))
+        k isa Tuple && !isempty(k) && k[1] in (:folder_todos_async, :find_async, :gallery_async) && delete!(e.nodes, k)
+      end
+      delete!(e.nodes, :calc_slots)
+      empty!(e.flows)
+      for n in values(e.nodes)
+        (n isa K.SearchView || n isa K.GalleryView || n isa K.BoardView || n isa K.CalendarView) && (n.shown = nothing)
+      end
+
+      K.FOLDER_SCAN_READER[] = (folder; ignored) -> (sleep(0.12); K.pages_under(folder; ignored))
+      K.GALLERY_SCAN_READER[] = (data, dir; pictures, skip) -> (sleep(0.12); K.Galleries.items(data, dir; pictures, skip))
+
+      K.open!(e, dashboard)
+      t0 = time()
+      Base.invokelatest(frame, w)
+      dt1 = time() - t0
+
+      @test dt1 < 0.08
+      @test K.calcs_run(e)
+      @test has_loading_box(w)
+
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+      @test !K.page_loading(e)
+      @test !K.calcs_run(e)
+      Base.invokelatest(frame, w)
+      @test !has_loading_box(w)
+
+      bv, bh = find_live(e, K.BoardView)
+      cv, ch = find_live(e, K.CalendarView)
+      fv, fh = find_live(e, K.SearchView)
+      gv, gh = find_live(e, K.GalleryView)
+
+      @test [[t.key for t in col] for col in K.columns!(bv)] == sync_ref.board_cols
+      @test bh == sync_ref.board_h
+      @test Dict(d => [(t.kind, t.key, t.words) for t in list] for (d, list) in K.things!(cv)) == sync_ref.cal_days
+      @test ch == sync_ref.cal_h
+      @test [(m.path, m.line, m.text, m.kind) for m in K.found!(fv).matches] == sync_ref.find_matches
+      @test fh == sync_ref.find_h
+      @test [p.path for p in K.found!(gv).items] == sync_ref.gal_paths
+      @test gh == sync_ref.gal_h
+    finally
+      close(w)
+    end
+  finally
+    K.FOLDER_SCAN_READER[] = was_freader
+    K.GALLERY_SCAN_READER[] = was_greader
+    K.calendar_day[] = was_day
+    K.PAGE_ASYNC[] = was_async
+    K.forget_folder_pages!()
+    empty!(K.PAGE_TEXTS)
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Async transclusion (![[other#Section]])" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  other = joinpath(dir, "other.md")
+  host = joinpath(dir, "host.md")
+  write(warm, "# Warmup\n")
+  write(other, """
+    # Intro
+
+    Unrelated top text.
+
+    ## Target Section
+
+    First line of the transcluded section.
+    Second line with **bold** and `code`.
+
+    - [ ] Transcluded task item
+
+    ## Another Section
+
+    Not included.
+    """)
+  write(host, """
+    # Host Page
+
+    Before transclusion.
+
+    ![[other#Target Section]]
+
+    After transclusion.
+    """)
+
+  find_trans(e) = begin
+    idx = findfirst(it -> it.content isa K.Live && it.content.node isa K.Transclusion, e.layout)
+    idx === nothing ? nothing : (e.layout[idx].content.node, e.layout[idx].tall)
+  end
+
+  was_async = K.PAGE_ASYNC[]
+  was_reader = K.PAGE_READER[]
+  try
+    # 1. Sync reference
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(900px, 700px))
+    sync_ref = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, host)
+      Base.invokelatest(frame, w_sync)
+      tv, th = find_trans(e_sync)
+      (path=tv.path, note=tv.note, tall=tv.tall, item_tall=th,
+       lines=copy(tv.sub.buf.lines), sub_len=length(tv.sub.layout))
+    finally
+      close(w_sync)
+    end
+    @test sync_ref.path == other
+    @test isempty(sync_ref.note)
+    @test sync_ref.tall > 56px
+
+    # 2. Async transclusion with 120ms simulated read delay on other.md
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(warm)
+    w = Window(e, size=(900px, 700px))
+    try
+      Base.invokelatest(frame, w)
+      K.PAGE_READER[] = p -> (p == other && sleep(0.12); K.load(p))
+
+      K.open!(e, host)
+      t0 = time()
+      Base.invokelatest(frame, w)
+      dt1 = time() - t0
+
+      @test dt1 < 0.08
+      @test !haskey(e.buffers, other)
+      @test K.calcs_run(e)
+      @test has_loading_box(w)
+      tv1, _ = find_trans(e)
+      @test tv1.loading
+
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      @test !K.page_loading(e)
+      @test !K.calcs_run(e)
+      Base.invokelatest(frame, w)
+      @test !has_loading_box(w)
+      @test haskey(e.buffers, other)
+
+      tv, th = find_trans(e)
+      @test !tv.loading
+      @test tv.path == sync_ref.path
+      @test tv.note == sync_ref.note
+      @test tv.tall == sync_ref.tall
+      @test th == sync_ref.item_tall
+      @test tv.sub.buf.lines == sync_ref.lines
+      @test length(tv.sub.layout) == sync_ref.sub_len
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_READER[] = was_reader
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end

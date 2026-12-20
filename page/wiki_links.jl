@@ -13,7 +13,7 @@
 @use "../code/levels_view" exports...
 @use "../blocks/sheet_view" LinkNotes
 
-export PROJECT_MARKS, find_named, project_root, wiki_file, wiki_names, WikiOffer
+export PROJECT_MARKS, find_named, project_root, wiki_file, wiki_resolve, wiki_names, WikiOffer
 
 # --- wiki links ---------------------------------------------------------------------------
 #
@@ -45,11 +45,10 @@ comes before one in a folder deeper down. Hidden folders, the ones that you
 ignore and `node_modules` are left out, and the look stops after a part of a
 second, as the `find` block's does.
 """
-find_named(root, names; budget=FIND_BUDGET) = begin
+find_named(root, names; budget=FIND_BUDGET, ignored=Folders.ignored()) = begin
   ends = ["/" * lowercase(n) for n in names]
   started = time()
   level = [root]
-  ignored = Folders.ignored()
   while !isempty(level) && time() - started < budget
     deeper = String[]
     for dir in level
@@ -70,14 +69,22 @@ find_named(root, names; budget=FIND_BUDGET) = begin
 end
 
 "The file that the wiki link to `name`, in a page in the folder `dir`, names, as `wiki_path` finds it, or nothing when no file has the name"
-wiki_file(dir, name) = begin
+wiki_file(dir, name; root=project_root(dir), ignored=Folders.ignored()) = begin
   names = ismarkdown(name) ? [name] : [name * ".md", name]
-  root = project_root(dir)
   for top in unique([dir, root]), n in names
     path = abspath(top, expanduser(n))
     isfile(path) && return path
   end
-  find_named(root, names)
+  find_named(root, names; ignored)
+end
+
+"Pure thread-safe equivalent of `wiki_path` given `dir`, `root`, and `ignored`."
+wiki_resolve(dir, name; root=project_root(dir), ignored=Folders.ignored()) = begin
+  found = wiki_file(dir, name; root, ignored)
+  found === nothing || return found
+  names = ismarkdown(name) ? [name] : [name * ".md", name]
+  new = abspath(dir, names[1])
+  isdir(dirname(new)) ? new : joinpath(dir, basename(new))
 end
 
 """
@@ -88,15 +95,7 @@ The file that the wiki link to `name` names. `name` is a page's name, like
 project (see `project_root`), then through the whole project. When no file
 has the name, it's the path of a new page in the page's own folder.
 """
-wiki_path(e, name) = begin
-  dir = docdir(e)
-  found = wiki_file(dir, name)
-  found === nothing || return found
-  names = ismarkdown(name) ? [name] : [name * ".md", name]
-  new = abspath(dir, names[1])
-  # A name with folders that aren't there yet makes its page in the page's own folder
-  isdir(dirname(new)) ? new : joinpath(dir, basename(new))
-end
+wiki_path(e, name) = wiki_resolve(docdir(e), name)
 
 """
 Follow a wiki link to `target`: show the page that it names. `Ideas#Plans` goes

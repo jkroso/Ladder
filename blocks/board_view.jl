@@ -26,6 +26,10 @@
 @use "./schedule" => Schedules
 @use "./board" => Boards
 @use "./find" => Searches
+@use "../folders/folders" => Folders
+@use "./calc_async" calc_slot! calc_run!
+@use "../page/page_async" page_async LoadingBox
+@use "./find_view" folder_scan_gen open_buffers_snapshot buffers_hash
 @use Colors: RGBA
 @use Dates: Dates
 @use "../base" exports...
@@ -93,6 +97,26 @@ board_folder(v::BoardView) = begin
   name === nothing ? nothing : abspath(joinpath(docdir(editor(v)), expanduser(name)))
 end
 
+"Pure worker-safe scan of to-do items across all Markdown pages in `folder`."
+compute_folder_todos(folder::String, open_bufs::Dict{String,Tuple{Int,Vector{String}}}, ignored, fgen::Int, key) = begin
+  listed = folder_pages(folder, ignored; gen=fgen)
+  open_q, done_q = Searches.Query(:todo, String[], "", String[]), Searches.Query(:done, String[], "", String[])
+  items, found = Schedules.Todo[], Dict{String,Searches.Match}()
+  for (path, at) in listed.pages
+    lines, ks, _ = page_text(open_bufs, path, at)
+    ms = sort!([Searches.matches(open_q, path, lines, ks); Searches.matches(done_q, path, lines, ks)], by=m -> m.line)
+    page = splitext(relpath(path, folder))[1]
+    seen = Dict{String,Int}()
+    for m in ms
+      n = seen[m.text] = get(seen, m.text, 0) + 1
+      name = "$page: $(m.text)" * (n == 1 ? "" : " #$n")
+      push!(items, Schedules.Todo(m.line, m.text, name, 0, m.kind == :done))
+      found[name] = m
+    end
+  end
+  (key=key, items=items, found=found, loading=false)
+end
+
 """
 The to-do items of every page of `folder`, and then of the folders in it, in
 the order of the pages' names, for a board or a calendar of a folder.
@@ -103,12 +127,26 @@ and its text. They're found again when a page changes in Ladder, and when
 the folder is read again. A folder that isn't there has none.
 """
 folder_todos(e, folder::AbstractString) = begin
-  isdir(folder) || return get!(() -> (key=nothing, items=Schedules.Todo[], found=Dict{String,Searches.Match}()), e.flows, (:no_folder_todos, folder))
-  listed = folder_pages(folder)
-  bh = UInt(0)
-  for b in values(e.buffers)
-    bh = hash(b.version, bh)
+  isdir(folder) || return get!(() -> (key=nothing, items=Schedules.Todo[], found=Dict{String,Searches.Match}(), loading=false), e.flows, (:no_folder_todos, folder))
+  if page_async(e)
+    folder_str = String(folder)
+    fgen = folder_scan_gen(folder_str)
+    bh = buffers_hash(e)
+    key = (folder_str, bh, fgen)
+    kept = get(e.flows, (:folder_todos, folder_str), nothing)
+    kept !== nothing && kept.key == key && !get(kept, :loading, false) && return kept
+    open_bufs, bh = open_buffers_snapshot(e)
+    ignored = Folders.ignored()
+    key = (folder_str, bh, fgen)
+    slot = calc_slot!(e, (:folder_todos_async, folder_str))
+    val, fresh = calc_run!(slot, key, () -> compute_folder_todos(folder_str, open_bufs, ignored, fgen, key), e;
+      fallback=() -> (key=key, items=Schedules.Todo[], found=Dict{String,Searches.Match}(), loading=true),
+      sync=false)
+    fresh && (e.flows[(:folder_todos, folder_str)] = val)
+    return val
   end
+  listed = folder_pages(folder)
+  bh = buffers_hash(e)
   key = (bh, listed.read)
   kept = get(e.flows, (:folder_todos, folder), nothing)
   kept !== nothing && kept.key == key && return kept
@@ -130,7 +168,7 @@ folder_todos(e, folder::AbstractString) = begin
       found[name] = m
     end
   end
-  e.flows[(:folder_todos, folder)] = (key=key, items=items, found=found)
+  e.flows[(:folder_todos, folder)] = (key=key, items=items, found=found, loading=false)
 end
 
 "The to-do items that the board shows: those of its page, or those of every page of its folder, as `folder_todos` gives them"
@@ -278,10 +316,13 @@ describe(v::BoardView) = begin
     v.grab = (g[1], g[2], g[3], true)
   end
   # The cards of items that the page had once are forgotten
-  items = board_items(v)
   folder = board_folder(v)
+  ft = folder === nothing ? nothing : folder_todos(e, folder)
+  items = ft === nothing ? page_todos(e) : ft.items
   length(v.parts) > 2length(items) + 40 && filter!(p -> !(p[1] isa Tuple && p[1][1] == :card) || card_todo(v, p[1][2]) !== nothing, v.parts)
   with_theme(component_theme(e.zoom)) do
+    ft !== nothing && get(ft, :loading, false) && return Column(block_look()..., clip=true, name="Board",
+      Box(width(grow=grow), padding(12px), LoadingBox(label="Loading folder…", tall=64px)))
     isempty(items) && return Column(block_look()..., clip=true, name="Board",
       block_note(folder === nothing ? "This page has no to-do items yet. Start a line with - [ ] to make a card." :
                  isdir(folder) ? "No page of the folder “$(basename(folder))” has a to-do item yet." :

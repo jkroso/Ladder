@@ -40,6 +40,8 @@
 @use "../markdown" words
 @use "./gallery" => Galleries
 @use "../folders/folders" => Folders
+@use "./calc_async" calc_slot! calc_run!
+@use "../page/page_async" page_async LoadingBox
 @use Colors: RGBA
 @use "../base" exports...
 @use "../window/fill_view" exports...
@@ -49,7 +51,7 @@
 @use "./schedule_view" exports...
 
 export GALLERY, GALLERY_KINDS, GALLERY_EVERY, GALLERY_BUDGET, GALLERY_TOP, GALLERY_PAD, GALLERY_ROUND,
-       GALLERY_EDGE, GALLERY_NEAR, GALLERY_NAME, GALLERY_INSET, GALLERY_LABEL, GALLERY_SIZES, GalleryThumb,
+       GALLERY_EDGE, GALLERY_NEAR, GALLERY_NAME, GALLERY_INSET, GALLERY_LABEL, GALLERY_SIZES, GALLERY_SCAN_READER, GalleryThumb,
        item_at, small_mark, small, fills_square, small!, make_small!, rows_in_view, fills_window, item_fill,
        open_item!, show_item!, gallery_place, place_words, can_step, GalleryEdge, gallery_at, add_files!,
        gallery_html
@@ -68,6 +70,8 @@ const GALLERY_INSET = 6px      # between the edge of a square and the picture an
 const GALLERY_LABEL = 14px     # how tall the name under such a picture is
 "For each size of square: the icon of the button that changes the size, and what the button says"
 const GALLERY_SIZES = (small=("grid-3x3-gap", "Small"), medium=("grid", "Medium"), large=("square", "Large"))
+"Optional testable hook `(data, dir; pictures, skip) -> found` replacing `Galleries.items` in async `found!(v::GalleryView)`."
+const GALLERY_SCAN_READER = Ref{Any}(nothing)
 push!(BLOCK_ICONS, "images", "image", "grid-3x3-gap", "grid", "square")
 
 "A square of a gallery: one file or folder"
@@ -98,13 +102,37 @@ found!(v::GalleryView) = begin
   dir = docdir(e)
   key = (v.lines, dir)
   s = v.shown
-  s !== nothing && s.key == key && time() < s.next && return s.found
-  started = time()
-  # The page itself isn't in its gallery, and nor is what you ignore
+  s !== nothing && s.key == key && !get(s, :refreshing, false) && time() < s.next && return s.found
+  if !page_async(e) || on_paper(e)
+    started = time()
+    # The page itself isn't in its gallery, and nor is what you ignore
+    own, ignored = abspath(e.buf.path), Folders.ignored()
+    found = Galleries.items(v.data, dir, pictures=GALLERY_KINDS, skip=path -> path == own || Folders.isignored(path, ignored))
+    v.shown = (key=key, next=time() + max(GALLERY_EVERY, 20 * (time() - started)), found=found, refreshing=false)
+    return found
+  end
+  if s !== nothing && s.key == key && !get(s, :refreshing, false) && time() >= s.next
+    v.parts[:gallery_gen] = get(v.parts, :gallery_gen, 1) + 1
+    v.shown = (key=s.key, next=s.next, found=s.found, refreshing=true)
+  end
+  gen = get(v.parts, :gallery_gen, 1)::Int
+  dir_str = String(dir)
+  run_key = (copy(v.lines), dir_str, gen)
+  data_snap = Galleries.Gallery(v.data.folder, v.data.sort, v.data.size, copy(v.data.listed), copy(v.data.other))
   own, ignored = abspath(e.buf.path), Folders.ignored()
-  found = Galleries.items(v.data, dir, pictures=GALLERY_KINDS, skip=path -> path == own || Folders.isignored(path, ignored))
-  v.shown = (key=key, next=time() + max(GALLERY_EVERY, 20 * (time() - started)), found=found)
-  found
+  slot = calc_slot!(e, (:gallery_async, objectid(v)))
+  reader = GALLERY_SCAN_READER[]
+  val, fresh = calc_run!(slot, run_key, () -> begin
+    started = time()
+    skip = path -> path == own || Folders.isignored(path, ignored)
+    res = reader === nothing ? Galleries.items(data_snap, dir_str, pictures=GALLERY_KINDS, skip=skip) :
+                               Base.invokelatest(reader, data_snap, dir_str; pictures=GALLERY_KINDS, skip=skip)
+    (found=res, elapsed=time() - started, loading=false)
+  end, e;
+    fallback=() -> (found=(items=Galleries.Item[], lost=String[], problem="", loading=true), elapsed=0.0, loading=true),
+    sync=false)
+  fresh && (v.shown = (key=key, next=time() + max(GALLERY_EVERY, 20 * val.elapsed), found=val.found, refreshing=false))
+  val.found
 end
 
 "Square `i` of the gallery: a file or a folder, or nothing when it has no such square"
@@ -435,6 +463,8 @@ describe(v::GalleryView) = begin
   items = found.items
   paper = on_paper(e)
   with_theme(component_theme(e.zoom)) do
+    get(found, :loading, false) && return Column(block_look()..., clip=true, name="Gallery",
+      Box(width(grow=grow), padding(12px), LoadingBox(label="Loading gallery…", tall=80px)))
     lost = Galleries.lost_words(found.lost)
     isempty(items) && return Column(block_look()..., clip=true, name="Gallery", block_note(isempty(lost) ? found.problem : lost))
     icon, words = GALLERY_SIZES[v.data.size]
@@ -500,6 +530,7 @@ add_files!(v::GalleryView, paths) = begin
     list_files!(e)   # the sidebar lists the new files too
   end
   v.shown = nothing
+  v.parts[:gallery_gen] = get(v.parts, :gallery_gen, 1) + 1
   true
 end
 

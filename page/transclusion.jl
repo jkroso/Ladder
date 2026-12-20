@@ -6,6 +6,10 @@
 @use "../markdown" Kind words front_matter block_id only_id
 @use "../blocks/sheet" shown
 @use "../blocks/spreadsheet" moved
+@use "../blocks/calc_async" calc_slot! calc_run!
+@use "../folders/folders" => Folders
+@use "./page_async" page_async LoadingBox PAGE_READER
+@use "./wiki_links" wiki_resolve project_root
 @use InteractiveUtils: clipboard
 @use "../base" exports...
 @use "../additions" exports...
@@ -90,6 +94,7 @@ const FOLDED_H = 24px
   note::String = ""        # what shows in place of a part that isn't there
   tall::px = 0px
   folded::Bool = false     # collapsed to one line with the page's name: its link says so
+  loading::Bool = false    # true while resolving/reading the transcluded file off-thread
   parts::Dict{Any,Any} = Dict{Any,Any}()   # the buttons beside its top right corner
 end
 
@@ -235,7 +240,7 @@ transclusion_item(e, i, n) = begin
 end
 
 "How tall a part of another page is on the page that shows it, with the room over it for its button"
-part_tall(v::Transclusion) = isempty(v.note) ? PART_TAB + v.tall : v.tall
+part_tall(v::Transclusion) = (isempty(v.note) && !v.loading) ? PART_TAB + v.tall : v.tall
 
 """
 Find the part that `target`, like "Ideas#Plans", names, and lay out its lines
@@ -253,14 +258,50 @@ show_part!(v::Transclusion, e, target::String) = begin
     pslot = (:part_path, e.buf.path, name)
     phit = get(e.flows, pslot, nothing)
     now = time()
-    if phit isa Tuple && (phit[2] == e.buf.version && (now - phit[3] < 2.0 || (!isempty(phit[1]) && isfile(phit[1]))))
+    cached_path = if phit isa Tuple && (phit[2] == e.buf.version && (now - phit[3] < 2.0 || (!isempty(phit[1]) && isfile(phit[1]))))
       phit[1]::String
+    else
+      nothing
+    end
+    if cached_path !== nothing && (!page_async(e) || haskey(e.buffers, cached_path))
+      cached_path
+    elseif page_async(e)
+      dir = docdir(e)
+      root = project_root(dir)
+      ignored = Folders.ignored()
+      reader = PAGE_READER[]
+      slot = calc_slot!(e, (:transclude_async, e.buf.path, name))
+      key = (e.buf.path, name, dir, root)
+      val, _ = calc_run!(slot, key, () -> begin
+        p = wiki_resolve(dir, name; root, ignored)
+        buf = if isfile(p) && ismarkdown(p)
+          b = reader(p)
+          b isa Buffer && kinds(b)
+          b
+        else
+          nothing
+        end
+        (p, buf)
+      end, e; fallback=() -> :loading, sync=false)
+      if val === :loading
+        v.loading = true
+        v.note = ""
+        v.tall = 56px
+        return v
+      end
+      p, buf = val::Tuple{String,Any}
+      e.flows[pslot] = (p, e.buf.version, now)
+      if buf isa Buffer && !haskey(e.buffers, p)
+        e.buffers[p] = buf
+      end
+      p
     else
       p = wiki_path(e, name)
       e.flows[pslot] = (p, e.buf.version, now)
       p
     end
   end
+  v.loading = false
   shown = isempty(name) ? title(path) : name
   note(words) = (v.note = words; v.tall = PART_NOTE_H; v)
   isfile(path) || return note("There's no page called $shown")
@@ -373,6 +414,11 @@ reveal_part!(e) = begin
 end
 
 describe(v::Transclusion) = begin
+  if v.loading
+    name = occursin('#', v.target) ? strip(split(v.target, '#', limit=2)[1]) : strip(v.target)
+    shown = isempty(name) ? title(v.path) : String(name)
+    return Box(width(grow=grow), height(v.tall), LoadingBox(label="Loading $shown…", tall=v.tall))
+  end
   isempty(v.note) || return Row(width(grow=grow), height(v.tall), Alignment.Center, child_gap=6px,
     Icon("link-45deg", size=14px, color=colours.faint), Box(label(v.note, 13px, color=colours.dim)))
   v.folded && return Box(width(grow=grow), height(part_tall(v)), Alignment.Start, padding(PART_TAB, 0px, 0px, 0px), folded_row(v))
@@ -426,7 +472,7 @@ fold_part!(v::Transclusion, folded::Bool) = begin
 end
 
 # The buttons beside the part's top right corner: one opens the other page at the part, one collapses the part
-corner_buttons(v::Transclusion) = isempty(v.note) ? (
+corner_buttons(v::Transclusion) = isempty(v.note) && !v.loading ? (
   corner_button!(v, :open, :open, icon="arrow-up-right", tip="Open $(title(v.path))"),
   corner_button!(v, :fold, :fold, icon=v.folded ? "chevron-down" : "chevron-up",
                  tip=v.folded ? "Show all of the part" : "Collapse to one line")) : ()
@@ -439,7 +485,7 @@ end
 
 # The buttons go beside the line round the part, not over it
 corner_room(v::Transclusion, r) = begin
-  isempty(v.note) || return r
+  (isempty(v.note) && !v.loading) || return r
   x, y, wide, high = ring_room(num(r.left), num(r.top), num(r.width), num(r.height))
   (left=convert(px, x), top=convert(px, y), width=convert(px, wide), height=convert(px, high))
 end
@@ -452,11 +498,11 @@ under it, so that its text has room inside the line.
 ring_room(x, y, w, h) = (x - RING_OUT, y + num(PART_TAB) - num(LIVE_GAP) + 2, w + 2RING_OUT, h - num(PART_TAB) + 2num(LIVE_GAP) - 4)
 
 # While the part is selected, the marks at its corners go on the corners of that line
-pick_room(v::Transclusion, room) = isempty(v.note) && (r = rect(v)) !== nothing ? ring_room(num(r.left), num(r.top), num(r.width), num(r.height)) : room
+pick_room(v::Transclusion, room) = isempty(v.note) && !v.loading && (r = rect(v)) !== nothing ? ring_room(num(r.left), num(r.top), num(r.width), num(r.height)) : room
 
 "Draw a line round a part of another page while the mouse is over it or over its buttons, while it has the keyboard, and always while it's collapsed"
 draw(ctx, size, ui::ConcreteRect, v::Transclusion) = begin
-  isempty(v.note) || return
+  (isempty(v.note) && !v.loading) || return
   w = window_of(v)
   on = w !== nothing && w.focus === v.sub
   (on || v.folded || ishovered(v) || any(ishovered, values(v.parts))) || return
@@ -468,7 +514,7 @@ end
 # like one on the room round its text, puts this page's caret on the part as a whole.
 # A collapsed part has no text, so a click on it is this page's.
 onkey(v::Transclusion, ev::KeyPress{Keys.mouse_left}) =
-  (w = ev.window; !v.folded && v.sub !== nothing && (w.focus === v.sub || only_held(w, Keys.opt)) ? handled : click_page!(v, ev))
+  (w = ev.window; !v.loading && !v.folded && v.sub !== nothing && (w.focus === v.sub || only_held(w, Keys.opt)) ? handled : click_page!(v, ev))
 # A key that the part's editor had is done with: it isn't for this page too
 onkey(::Transclusion, ::KeyPress) = handled
 onmouse(::Transclusion, ::MouseMove) = handled
@@ -498,7 +544,7 @@ collapsed shows all of itself instead, and the keyboard stays where it is.
 """
 enter_shown!(v::Transclusion, at=nothing) = begin
   sub = v.sub
-  (sub === nothing || !isempty(v.note)) && return nothing
+  (sub === nothing || !isempty(v.note) || v.loading) && return nothing
   v.folded && return (fold_part!(v, false); nothing)
   b = sub.buf
   s, t = shown_span(sub)
