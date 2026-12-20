@@ -2033,7 +2033,8 @@ open_ladder(args) = begin
   # The window opens the files that macOS asks for: one you double-clicked to start the app, and any after that
   Opened.listen()
   inbox[] = Opened.files
-  Opened.wake[] = Libdl.dlsym(Libdl.dlopen(GLFW.libglfw), :glfwPostEmptyEvent)
+  # MiniFB's wake says that the window has something new, so it draws all of itself, not just its turning rings
+  Opened.wake[] = @cfunction(MiniFB.wake!, Cvoid, ())
   STARTUP_WAKE[] = Opened.wake[]
   open_editor(args)
 end

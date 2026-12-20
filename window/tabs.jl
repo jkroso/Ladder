@@ -1550,7 +1550,6 @@ tab_marks(e, path; @nospecialize(marks=missing)) = begin
   state = tab_agent_state(t === nothing ? nothing : t.agent, talk)
   v = remote ? nothing : get(e.nodes, (:term, path), nothing)
   working = state == :working || (v !== nothing && Terms.busy(v))
-  working && redraw_in!(e, SPIN_FRAME)   # the ring turns
   mark = working ? ("Working", Spinner(size=11px)) :
          state == :asking ? ("Asking", Icon("question-circle", size=12px, color=colours.accent)) :
          state == :done ? ("Done", Icon("check-lg", size=13px, color=colours.string)) : nothing

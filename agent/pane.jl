@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! popups with_clip image_aspect Icon stop! click_starts! click_ends! paint_key paint_bounds paint_dirty
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! wake_in! outdated popups with_clip image_aspect Icon stop! click_starts! click_ends! paint_key paint_bounds paint_dirty
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" thumbnail
 @use "../merge" unified
@@ -1885,9 +1885,22 @@ close_agent!(e) = begin
 end
 
 """
+True when an agent of the window of `e` has said something since the window
+last drew it. The tasks that read the agents change their sessions between
+frames, and the window wakes to give them their turns: see `pane_tick!`.
+UI.jl asks this when the window wakes only to turn its rings.
+"""
+outdated(e::Editor) = begin
+  news(p) = p isa AgentPane && p.session !== nothing && p.session.version != p.seen
+  top = top_editor(e)
+  any(t -> news(t.agent), all_tabs(top)) || news(state_of(top, AgentMode).pane) || any(news, chats(e))
+end
+
+"""
 Give the tasks that read what each tab's agent prints their turn, and draw the
 window again when any session of the window of `e` has something new. While an
-agent works, that's twenty times a second. Also releases focus and menus from
+agent works, the window wakes twenty times a second, and draws only when its
+agent has said something: see `outdated`. Also releases focus and menus from
 hidden tabs' panes.
 """
 session_tick!(e) = begin
@@ -1933,8 +1946,9 @@ pane_tick!(p::AgentPane, e; visible::Bool=true) = begin
   s = p.session
   s === nothing && return nothing
   if s.busy || s.loading || s.looking || s.beside > 0
+    # The window wakes for the task's turn, and draws again when the session has something new: see `outdated`
     yield()
-    redraw_in!(e, 0.05)
+    wake_in!(e, 0.05)
   elseif !isempty(s.helpers)
     # The agent takes up its turn again by itself when one of its helpers reports back, so the task that reads it needs turns
     yield()
@@ -3760,6 +3774,7 @@ chat_tick!(e) = begin
       if s !== nothing && !s.busy && isempty(s.helpers) && isempty(s.waiting) && !has_tab(e, p.file) && !is_companion(p)
         running(s) && close!(s)
         s.version != p.kept && keep_talk!(p)
+        p.seen = s.version   # nothing shows it, so what it says isn't news to the window: see `outdated`
         # Drop cached per-reply sub-editors while hidden and untabbed; they rebuild on reopen
         any(k -> k isa Tuple && first(k) == :reply, keys(p.parts)) &&
           filter!(kv -> !(kv.first isa Tuple && first(kv.first) == :reply), p.parts)

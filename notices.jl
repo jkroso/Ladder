@@ -25,7 +25,7 @@
 # block of Ladder's, and `block` makes that.
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
-@use GLFW
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use Libdl
 
 const FRAMEWORK = "/System/Library/Frameworks/UserNotifications.framework/UserNotifications"
@@ -106,7 +106,7 @@ call(b::Ptr{Cvoid}, o::UInt) = b == C_NULL || ccall(unsafe_load(Ptr{Ptr{Cvoid}}(
 "Wake Ladder's loop, from any thread"
 wake!() = begin
   f = wake[]
-  f === nothing ? (GLFW.is_initialized() && GLFW.PostEmptyEvent()) : f()
+  f === nothing ? MiniFB.wake!() : f()
   nothing
 end
 

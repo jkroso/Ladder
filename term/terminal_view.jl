@@ -31,8 +31,8 @@
 # Ladder's own files, never in the terminal's file.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus redraw_in!
 @use "../blocks/sheet" shown
 @use "./view" => Terms
@@ -152,7 +152,7 @@ term_part(e) = begin
   term_look!(v, e)
   w = window_of(e)
   # The shell's output is read on another thread, which wakes the window to show it. A window that isn't on a screen has nothing to wake.
-  v.wake = () -> (w === nothing || isempty(w.glfw) || GLFW.PostEmptyEvent(); nothing)
+  v.wake = () -> (w === nothing || isempty(w.glfw) || MiniFB.wake!(); nothing)
   if w !== nothing
     (w.focus === e || w.focus === nothing) && e.popup == :none && focus(v)
     w.focus === v && e.popup != :none && focus(e)   # what floats over the page, like the command palette, has the keys

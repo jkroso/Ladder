@@ -69,7 +69,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode describe reuse! handled draw ui ishovered cursor redraw_in! MouseScroll Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode describe reuse! handled draw ui ishovered cursor redraw_in! repaint_in! MouseScroll Icon
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "./highlight" tokens
@@ -1216,8 +1216,10 @@ end
 
 describe(s::Spinner) = Box(fixed(s.size), height(s.size), name="Spinner")
 
-# A faint ring, with a quarter of it darker. The quarter goes round once in `SPIN_TURN` seconds.
+# A faint ring, with a quarter of it darker. The quarter goes round once in `SPIN_TURN` seconds. It paints itself again
+# while the window shows it, and the window doesn't describe or lay out anything for that: see `repaint_in!`.
 draw(ctx, size, ui::ConcreteRect, s::Spinner) = begin
+  repaint_in!(s, SPIN_FRAME)
   wide = max(num(s.size) / 7, 1.5)
   r = Float32((min(num(ui.width), num(ui.height)) - wide) / 2)
   x, y = Float32(num(ui.left) + num(ui.width) / 2), Float32(num(ui.top) + num(ui.height) / 2)

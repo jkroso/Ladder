@@ -1356,7 +1356,7 @@ repl!(s::AgentSession) = begin
   s.repl = Repls.Repl(s.agent, s.dir; ask=(action, code) -> code_asks!(s, action, code))
 end
 
-Offer.WAKE_MAIN[] = () -> (MiniFB.looping[] && GLFW.PostEmptyEvent(); nothing)
+Offer.WAKE_MAIN[] = () -> (MiniFB.looping[] && MiniFB.wake!(); nothing)
 Offer.LOOKS[] = () -> agent_looks()
 
 """
