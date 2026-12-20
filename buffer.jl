@@ -799,12 +799,22 @@ restore!(b::Buffer, (lines, caret, anchor, version, rest, reading)) = begin
   b.typed = 0.0
 end
 
-"Replace the text from `lo` to `hi` with `new`, and put the caret after it"
-edit!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false) = begin
+"""
+Replace the text from `lo` to `hi` with `new`, and put the caret after it.
+With `keep_caret`, the caret and the selection stay with the text they were
+in. A control of the page, like a slider or a button of a `ui` block, changes
+the text that way: the person didn't click in the text, so the page doesn't go
+to the change. ⌘Z puts the caret back where it was before the change.
+"""
+edit!(b::Buffer, lo::Pos, hi::Pos, new::AbstractString; typing=false, keep_caret=false) = begin
   (readonly(b) || b.fixed) && return b   # nothing changes a file that's only shown, an email, or a file that's read-only
   # No key types in the lines of a CSV file while its table shows. The table changes them with `table_edit!`.
   b.view == :file && return b
+  keep_caret || return replace_text!(b, lo, hi, new; typing)
+  caret, anchor = b.caret, b.anchor
   replace_text!(b, lo, hi, new; typing)
+  b.caret, b.anchor = moved(caret, lo, hi, b.caret), moved(anchor, lo, hi, b.caret)
+  b
 end
 
 """

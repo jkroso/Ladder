@@ -498,7 +498,8 @@ end
 Propagate a new value or expression back up to the sheet row or inline named sum
 above `upto` that defines `name`. Preserves existing sheet alignment and trailing
 units when `expr` is a bare number, and records a normal undoable buffer edit.
-Returns `true` when an edit was applied.
+Returns `true` when an edit was applied. A control calls it, like a slider of
+a `ui` block, so the caret and the page stay where they are.
 """
 set_page_given!(e, name::AbstractString, expr::AbstractString; upto::Int=typemax(Int)) = begin
   spot = find_page_given(e, name; upto=upto)
@@ -506,8 +507,7 @@ set_page_given!(e, name::AbstractString, expr::AbstractString; upto::Int=typemax
   new_expr = keep_given_unit(spot.expr, expr)
   isempty(new_expr) && return false
   new_expr == strip(spot.expr) && return false
-  edit!(e.buf, (spot.line, spot.lo), (spot.line, spot.hi), new_expr)
-  touch!(e)
+  edit!(e.buf, (spot.line, spot.lo), (spot.line, spot.hi), new_expr; keep_caret=true)
   window_of(e) !== nothing && redraw_in!(e, 0)
   true
 end
