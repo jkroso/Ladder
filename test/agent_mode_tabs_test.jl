@@ -386,6 +386,35 @@ try
     @test !K.agent_mode(e) && w.size[1] == 900px
   end
 
+  @testset "The tabs stay where they are as a tab in agent mode shows, then a tab that isn't" begin
+    # Agent mode's top bar is lower than a page's, but the list of tabs under it starts as far down the window
+    e.panel || K.toggle_panel!(e)
+    @test until(() -> K.opened(e) == 1)
+    K.choose_tab!(e, alpha); frames(w, 2)
+    K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
+    K.choose_tab!(e, eta); frames(w, 2)
+    K.agent_mode(e) && (K.agent_mode!(e); frames(w, 3))
+    tops() = [K.rect(item).top for item in K.tab_tree(e).children]
+    out = tops()
+    K.choose_tab!(e, alpha); frames(w, 3)
+    @test K.agent_shows(e) && K.bar_height(e) < K.TOPBAR_H
+    @test length(out) > 1 && tops() == out
+    # A top bar that hides keeps no room over the tabs, in agent mode or out of it
+    was = e.hide_bar
+    e.hide_bar = :always
+    frames(w, 3)
+    hidden = tops()
+    K.choose_tab!(e, eta); frames(w, 3)
+    @test !K.agent_shows(e) && tops() == hidden && hidden != out
+    e.hide_bar = was
+    frames(w, 3)
+    @test tops() == out
+    K.choose_tab!(e, alpha); frames(w, 2)
+    K.agent_mode!(e); frames(w, 3)
+    K.toggle_panel!(e)
+    @test until(() -> K.opened(e) == 0) && !K.agent_mode(e)
+  end
+
   @testset "⌘T New Tab promotes its Tab, agent mode and session when a file is chosen, and closes if dismissed" begin
     # ⌘T on a file opens its folder in a new tab (see tabs_test). A window with no file, or a web page, gets an
     # empty New Tab, with no folder in it.

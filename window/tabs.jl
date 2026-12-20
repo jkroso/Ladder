@@ -1666,6 +1666,16 @@ const TABS_MOST = 0.45
 const TAB_LIST_X = 8px   # between the sidebar's edges and its tabs' rows
 
 """
+How much room the top bar keeps over the sidebar's list: as much as it keeps
+over a page that isn't in agent mode. Agent mode's bar is lower, but the tabs
+stay where they are while its page shows, so they don't jump as you go between
+a tab in agent mode and one that isn't. A bar that hides keeps none. (In agent
+mode, the bar keeps its own height over the page while it shows, and a little
+less while it hides.)
+"""
+side_top(e) = agent_shows(e) ? (above_page(e) == bar_height(e) ? TOPBAR_H : 0px) : above_page(e)
+
+"""
 The list of the tabs, with room at its sides for the edge of a tab's card (see
 `TAB_CARD_EDGE`), over the cutout's colour (see "the cutout slides")
 """
@@ -1703,7 +1713,7 @@ tab_list(e) = begin
                               redraw_in!(e, 0)
     end
     if !ts.files && files_open(e) == 0 && !files_sliding(e) && length(rows) > 16
-      view_h = scroll.viewport > 0px ? scroll.viewport : window_size(e)[2] - above_page(e)
+      view_h = scroll.viewport > 0px ? scroll.viewport : window_size(e)[2] - side_top(e)
       lo = clamp(floor(Int, (num(scroll.offset) - num(pad)) / num(high)) - 1, 1, length(rows))
       hi = clamp(ceil(Int, (num(scroll.offset) + num(view_h) - num(pad)) / num(high)) + 2, lo, length(rows))
       ts.visible_range = lo:hi
@@ -1715,7 +1725,7 @@ tab_list(e) = begin
   end
   delete!(e.nodes, :files_in)
   needs = high * length(rows) + 2pad + 1px   # with the line under the tabs, which takes room in their box
-  room = max(high + 2pad, (window_size(e)[2] - above_page(e)) * TABS_MOST)
+  room = max(high + 2pad, (window_size(e)[2] - side_top(e)) * TABS_MOST)
   at = findfirst(==(e.buf.path), rows)
   if needs > room && at !== nothing && state_of(e, TabsState).shown != e.buf.path
     # The scroll knows how tall it is once it has been laid out, so a scroll that's new waits a frame
@@ -2071,7 +2081,8 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
     Column(fixed(wide), height(grow=grow), Alignment.Start, background(dark ? clear : colours.panel), name="Files",
            offset_x=shows - wide,
       (dark ? (PaneColours(on=true, across=true),) : ())...,   # it's drawn with the panes' colours too: see `PaneColours`
-      Box(width(grow=grow), height(max(above_page(e), SIDE_GAP) - (dark ? 1px : 0px))),   # under the top bar
+      # Under the top bar. In agent mode, the mark over this takes 1px.
+      Box(width(grow=grow), height(max(side_top(e), SIDE_GAP) - (dark ? 1px : 0px))),
       tabs...,
       folder...,
       (dark ? (PaneColours(on=false, across=true),) : ())...))
