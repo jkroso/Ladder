@@ -98,9 +98,9 @@ end
   K.reread!(v, ["light.sc"])
   @test v.zoom == Tracer.NO_ZOOM
   @test RV.zoom_of("300%") == (3.0, 0.0, 0.0)
-  # No further out than all of the part, no further in than MOST_ZOOM, and no further to a side than the picture that fits all
+  # No further out than all of the part, no further in than MOST_RENDER_ZOOM, and no further to a side than the picture that fits all
   @test RV.zoom_of("50%") == Tracer.NO_ZOOM
-  @test RV.zoom_of("5000%")[1] == RV.MOST_ZOOM
+  @test RV.zoom_of("5000%")[1] == RV.MOST_RENDER_ZOOM
   @test RV.zoom_of("200% at 90%, −90%") == (2.0, 0.5, -0.5)
   @test RV.zoom_of("200%, 10%") === nothing
   @test RV.zoom_line(Tracer.NO_ZOOM) === nothing && RV.zoom_line((1.001, 0.0, 0.0)) === nothing

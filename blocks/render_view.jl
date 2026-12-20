@@ -92,7 +92,7 @@ const PICTURE_WIDE = 1600
 const TURN = 0.4
 
 "The most that the picture zooms in, as times the picture that fits all of the part. It zooms out no further than that picture."
-const MOST_ZOOM = 20.0
+const MOST_RENDER_ZOOM = 20.0
 
 "How many seconds the wheel rests before the block's line `zoom:` says where it zoomed to"
 const ZOOM_REST = 0.4
@@ -222,12 +222,12 @@ view_line(view) = begin
 end
 
 """
-`zoom` as far as it can go: no further in than `MOST_ZOOM`, no further out
+`zoom` as far as it can go: no further in than `MOST_RENDER_ZOOM`, no further out
 than the picture that fits all of the part, and only as far to a side as
 that picture goes.
 """
 fit_zoom((z, x, y)) = begin
-  z = clamp(Float64(z), 1.0, MOST_ZOOM)
+  z = clamp(Float64(z), 1.0, MOST_RENDER_ZOOM)
   room = 1 - 1 / z
   (z, clamp(Float64(x), -room, room), clamp(Float64(y), -room, room))
 end
@@ -702,7 +702,7 @@ zoom_round!(v::RenderView, s::RenderShot, by, mouse) = begin
   z, mx, my = something(v.zooming, v.zoom)
   # The same place in the picture that fits all of the part
   ax, ay = mx + x / z, my + y / z
-  z = clamp(z * by, 1.0, MOST_ZOOM)
+  z = clamp(z * by, 1.0, MOST_RENDER_ZOOM)
   v.zooming = fit_zoom((z, ax - x / z, ay - y / z))
   v.zoomed = time()
   redraw_in!(v, 0)
