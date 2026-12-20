@@ -1,0 +1,145 @@
+# Core non-blocking progressive page loading primitives, generation cancellation,
+# and shared loading placeholders (LoadRing, LoadingBox).
+
+@use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/UI.jl" px Box Row Text Alignment WrapMode padding radius border background width height SemanticUI ConcreteRect describe draw redraw_in!
+@use Skia
+@use Colors: RGBA
+@use "../look" colours SANS grow num
+@use "../strokes" ink
+@use "../shared" STARTUP_WAKE
+@use "../editor_type" hosted state_of
+@use "../folder_page" on_screen
+@use "../buffer" RUN_WAIT
+@use "../blocks/calc_async" calcs_run
+
+export PAGE_ASYNC, page_async, LAYOUT_BUDGET, OPEN_INLINE_WAIT,
+       PageLoadState, page_load_state, page_load_gen!, page_load_current,
+       page_pending, page_loading, PAGE_LOADING_HOOKS, wake_page!, wait_page_load!,
+       LoadRing, LoadingBox
+
+"""
+Whether page opening, progressive layout, image decoding, and heavy blocks run
+asynchronously off the main thread.
+- `nothing` (default): active only in live GUI windows (not headless tests, printing, or hosted sub-editors).
+- `true`: enable for async tests (still disabled for hosted sub-editors).
+- `false`: force synchronous loading.
+"""
+const PAGE_ASYNC = Ref{Union{Nothing,Bool}}(nothing)
+
+"Frame time budget (seconds) for progressive Markdown layout."
+const LAYOUT_BUDGET = Ref(0.012)
+
+"Inline fast-path wait (seconds) in `open!` / `list_files!` before showing a loading state."
+const OPEN_INLINE_WAIT = Ref(0.015)
+
+"True when page loading for editor `e` should run asynchronously."
+page_async(e) = begin
+  mode = PAGE_ASYNC[]
+  mode isa Bool && return mode && Threads.nthreads(:default) >= 1 && hosted(e) === nothing
+  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && hosted(e) === nothing && on_screen(e) && e.buf.caret[1] != 0
+end
+
+"Per-editor state for generation-based cancellation and pending async page work."
+@def mutable struct PageLoadState
+  gen::Int = 0
+  pending_path::String = ""
+  pending_task::Any = nothing
+  pending_gen::Int = 0
+  pending_list_folder::String = ""
+  pending_list_task::Any = nothing
+  pending_list_gen::Int = 0
+  layout_incomplete::Bool = false
+end
+
+"Per-editor `PageLoadState`."
+page_load_state(e) = state_of(e, PageLoadState)
+
+"Advance and return the page load generation for editor `e`."
+page_load_gen!(e) = (st = page_load_state(e); st.gen += 1)
+
+"True when `(path, gen)` still matches the active, open buffer of editor `e`."
+page_load_current(e, path, gen) =
+  !get(e.nodes, :closed, false) && e.buf.path == path && page_load_state(e).gen == gen
+
+"True while editor `e`'s current buffer path is waiting for an async file read."
+page_pending(e) = begin
+  st = get(e.states, PageLoadState, nothing)
+  st isa PageLoadState && !isempty(st.pending_path) && st.pending_path == e.buf.path && st.pending_task !== nothing
+end
+
+"Optional predicates `(e) -> Bool` registered by higher modules for additional async loaders."
+const PAGE_LOADING_HOOKS = Any[]
+
+"True while editor `e` has any pending async page load, folder listing, progressive layout, or registered loader."
+page_loading(e) = begin
+  st = get(e.states, PageLoadState, nothing)
+  if st isa PageLoadState
+    (page_pending(e) || st.layout_incomplete || st.pending_list_task !== nothing) && return true
+  end
+  isempty(PAGE_LOADING_HOOKS) && return false
+  for f in PAGE_LOADING_HOOKS
+    Base.invokelatest(f, e) && return true
+  end
+  false
+end
+
+"Wake the GUI event loop from a background page-loading thread."
+wake_page!() = (f = STARTUP_WAKE[]; f == C_NULL || ccall(f, Cvoid, ()); nothing)
+
+"Pump `step_fn()` until async page loading and calculations for `e` settle, or `timeout` seconds elapse."
+wait_page_load!(e, step_fn; timeout::Real=10.0) = begin
+  deadline = time() + timeout
+  while true
+    step_fn()
+    !page_loading(e) && !calcs_run(e) && return true
+    time() >= deadline && return false
+    sleep(0.005)
+  end
+end
+
+# --- shared loading UI ----------------------------------------------------------------------------
+
+"How long a `LoadRing` takes to complete one full turn, in seconds."
+const RING_TURN = 0.9
+
+"Subtle spinning ring matching `blocks/sleep.jl`'s `LoadingRing` aesthetic."
+@def mutable struct LoadRing <: SemanticUI
+  size::px = 14px
+end
+
+describe(r::LoadRing) = Box(width(r.size), height(r.size))
+
+draw(ctx, size, ui::ConcreteRect, ring_ui::LoadRing) = begin
+  redraw_in!(ring_ui, 1 / 30)
+  wide = 2.0
+  r = Float32((min(num(ui.width), num(ui.height)) - wide) / 2)
+  r > 0f0 || return
+  x, y = Float32(num(ui.left) + num(ui.width) / 2), Float32(num(ui.top) + num(ui.height) / 2)
+  ring = ink(RGBA(colours.dim, 0.3), wide)
+  Skia.sk_canvas_draw_circle(ctx, x, y, r, ring)
+  Skia.sk_paint_delete(ring)
+  oval = Ref(Skia.sk_rect_t(x - r, y - r, x + r, y + r))
+  arc = ink(colours.accent, wide)
+  Skia.sk_canvas_draw_arc(ctx, oval, Float32(360 * mod(time(), RING_TURN) / RING_TURN), 90f0, false, arc)
+  Skia.sk_paint_delete(arc)
+end
+
+"Subtle rounded card placeholder with a centered `LoadRing` and optional dim label."
+@def mutable struct LoadingBox <: SemanticUI
+  label::String = ""
+  tall::px = 64px
+  wide::Union{Nothing,px} = nothing
+end
+
+LoadingBox(label::AbstractString, tall::px=64px, wide::Union{Nothing,px}=nothing) =
+  LoadingBox(label=String(label), tall=tall, wide=wide)
+
+describe(b::LoadingBox) = begin
+  w = b.wide === nothing ? width(grow=grow) : width(b.wide)
+  inner = isempty(b.label) ? LoadRing() :
+    Row(Alignment.Center, child_gap=8px, LoadRing(),
+        Box(Text(b.label, size=13px, family=SANS, color=colours.dim, wrap=WrapMode.none)))
+  Box(w, height(b.tall), Alignment.Center, padding(12px, 8px), radius(6px),
+      border(1px, :solid, colours.line), background(colours.block), inner)
+end
