@@ -4,7 +4,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
-@use "github.com/jkroso/UI.jl" RadioGroup Dropdown
+@use "github.com/jkroso/UI.jl" RadioGroup Dropdown Checkbox
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -102,6 +102,25 @@ try
     K.evaluate(e, first(ui_blocks(K.settings_page("settings.md"))))
     pick!(ext_dd, findfirst(==("Once a week"), ext_dd.options))
     @test e.extension_days == 7.0
+
+    # The sound of each kind of notification: a Dropdown for each, and the sound plays as you choose it
+    played = String[]
+    K.Notices.player[] = name -> push!(played, name)
+    sound_dds = [d for d in drops if "Mac default" in d.options]
+    @test length(sound_dds) == length(K.Notices.KINDS) >= 2
+    @test all(d -> d.options == K.Notices.sound_choices() && d.selected == 1, sound_dds)
+    pick!(sound_dds[1], findfirst(==("Glass"), sound_dds[1].options))
+    pick!(sound_dds[2], findfirst(==("None"), sound_dds[2].options))
+    @test K.Notices.SOUNDS == Dict(first(K.Notices.KINDS[1]) => "Glass", first(K.Notices.KINDS[2]) => "None") && played == ["Glass", "None"]
+    # ... and a box that says whether they play while Ladder is in front
+    front = only(b for b in reduce(vcat, (find_all(Checkbox, n) for n in nodes)) if occursin("in front", b.label))
+    @test front.checked
+    front.checked = false; front.onchange(front)
+    @test !K.Notices.FRONT_SOUNDS[]
+    # The block shows what you chose when it runs again
+    again = K.evaluate(e, only(c for c in ui_blocks(K.settings_page("settings.md")) if occursin("notice_kinds", c)))
+    @test [d.options[d.selected] for d in find_all(Dropdown, again)][1:2] == ["Glass", "None"]
+    K.Notices.player[] = nothing
   end
 
   @testset "code-editor.md, terminal.md, key-bindings.md, and components.md controls work after full page eval" begin
@@ -151,6 +170,9 @@ try
   end
 finally
   K.FRONT_WINDOW[] = FRONT_WAS
+  empty!(K.Notices.SOUNDS)
+  K.Notices.FRONT_SOUNDS[] = true
+  K.Notices.player[] = nothing
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_WAS)
   K.Update.own().auto, K.Update.extensions().every = AUTO_WAS
 end

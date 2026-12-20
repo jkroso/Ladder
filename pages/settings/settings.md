@@ -132,6 +132,32 @@ Row(Alignment.Center, child_gap=18px,
 
 These boxes say which agents Ladder lists for you to choose from: in the menu above, in the menu of the agent's name in agent mode, and for the command Switch Agent. Take the tick from an agent that you don't use, like one that isn't on this Mac. The agent that's chosen now is always listed.
 
+## Notifications
+
+```ui
+say(text) = Text(text, size=page_text_size() * 1px)
+names = notice_sounds()
+Column(Alignment.Start, child_gap=10px,
+       [Row(Alignment.Center, child_gap=12px, Box(width(190px), say(label)),
+            Box(width(200px), Dropdown(options=names, selected=something(findfirst(==(notice_sound(kind)), names), 1),
+                                       onchange=dropdown -> notice_sound!(kind, dropdown.options[dropdown.selected]))))
+        for (kind, label) in notice_kinds()]...)
+```
+
+Ladder shows a notification at the top right of the screen when an agent in a tab that you can't see finishes, or asks you something. An extension can show its own, as Mail does for a new email. Choose the sound that each kind plays. Ladder plays the sound as you choose it.
+
+- Mac default is the sound that your Mac plays for most apps' notifications.
+- None shows the notification with no sound.
+- To add a sound of your own, put its file in the Sounds folder of your Library: `~/Library/Sounds`. An AIFF, CAF or WAV file can be a choice. Open this page again to see it in the lists.
+
+```ui
+Checkbox(label="Play sounds while Ladder is in front", checked=front_sounds(), onchange=box -> front_sounds!(box.checked))
+```
+
+With this off, you see the notification, but you hear nothing while you work in Ladder. You still hear the sound while another app is in front.
+
+The Mac can turn off Ladder's notifications, or their sounds, for all kinds. In System Settings, click Notifications, then Ladder. Focus and Do Not Disturb also silence them.
+
 ## News
 
 ```ui

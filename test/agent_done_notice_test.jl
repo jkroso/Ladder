@@ -54,7 +54,7 @@ ends!(s, text) = (push!(s.items, K.AgentReply(text=text, whole=true)); s.busy = 
   @test isempty(posted)   # it still works
   ends!(s, "# Done\n\nThe bends have a **radius** of 3 mm now. See [the drawing](bends.md).\n")
   frames(w, 1)
-  @test posted == [(:agent, alpha, "Claude has finished", "alpha.md", "Done. The bends have a radius of 3 mm now. See the drawing.", "agents")]
+  @test posted == [(:agent, alpha, "Claude has finished", "alpha.md", "Done. The bends have a radius of 3 mm now. See the drawing.", "agents", :agent_done)]
   # It tells you once
   frames(w, 2)
   @test length(posted) == 1
@@ -82,7 +82,7 @@ end
   frames(w, 1)
   ends!(s, "Done again.")
   K.agents_done_tick!(e, false)
-  @test posted == [(:agent, beta, "Claude has finished", "beta.md", "Done again.", "agents")]
+  @test posted == [(:agent, beta, "Claude has finished", "beta.md", "Done again.", "agents", :agent_done)]
   tab(beta).agent = nothing
   empty!(posted)
 end
@@ -93,7 +93,7 @@ end
   push!(s.items, wants)
   frames(w, 1)
   @test K.agent_state(s) == :asking
-  @test posted == [(:agent, alpha, "Claude asks to do this", "alpha.md", "Run the tests\nnpm test", "agents")]
+  @test posted == [(:agent, alpha, "Claude asks to do this", "alpha.md", "Run the tests\nnpm test", "agents", :agent_asks)]
   # It tells you once
   frames(w, 2)
   @test length(posted) == 1
@@ -109,13 +109,13 @@ end
   push!(s.items, K.AgentWants(id="w3", tool="AskUserQuestion", words="using AskUserQuestion",
                               input=K.agent_json("""{"questions":[{"question":"Which **database**?","header":"Database","options":[]}]}""")))
   frames(w, 1)
-  @test posted[3][3:5] == ("Claude has a question", "alpha.md", "Which database?")
+  @test posted[3][3:5] == ("Claude has a question", "alpha.md", "Which database?") && posted[3][7] == :agent_asks
   s.items[end].answer = :allowed
   frames(w, 1)
   @test length(posted) == 3
   ends!(s, "Which way?\n\n```ask\nWhich **database**?\n( ) SQLite\n( ) Postgres\n```\n")
   frames(w, 1)
-  @test posted[4] == (:agent, alpha, "Claude has a question", "alpha.md", "Which way? Which database?", "agents")
+  @test posted[4] == (:agent, alpha, "Claude has a question", "alpha.md", "Which way? Which database?", "agents", :agent_asks)
   tab(alpha).agent = nothing
   empty!(posted)
 end
@@ -140,7 +140,7 @@ end
   push!(s.items, K.SessionNote(words="Claude stopped: the network went down", bad=true))
   s.busy = false
   frames(w, 1)
-  @test posted == [(:agent, alpha, "Claude stopped", "alpha.md", "The network went down", "agents")]
+  @test posted == [(:agent, alpha, "Claude stopped", "alpha.md", "The network went down", "agents", :agent_done)]
   empty!(posted)
   # You stop it
   push!(s.items, K.YouSaid(words="Try again"))
@@ -194,6 +194,10 @@ end
   cut = W.plain_start(long)
   @test endswith(cut, "word…") && length(cut) <= 181
   @test W.plain_start("") == "" && W.plain_start("```ask\n( ) A\n( ) B\n```") == ""
+end
+
+@testset "the settings page lists the two kinds of an agent's notification, to choose their sounds" begin
+  @test K.Notices.KINDS[1:2] == [:agent_done => "An agent finished", :agent_asks => "An agent asks you"]
 end
 
 K.Notices.poster[] = nothing

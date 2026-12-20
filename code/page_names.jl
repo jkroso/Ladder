@@ -12,7 +12,8 @@
 @use "../window/markdown_app" app_path
 @use "../window/commands" BUNDLES KeyList PAGE_NAMES bundle!
 @use "../window/app_updates" update_act! extensions_news extensions_act! update_news EXTENSION_CHECKS
-@use "../window/settings" Setting SETTINGS HIDINGS
+@use "../window/settings" Setting SETTINGS HIDINGS notice_sound! front_sounds!
+@use "../notices" => Notices
 @use "../window/bar_hides" hiding_name
 @use "../blocks/sleep" BLOCK_STARTS
 @use "../window/feedback" feedback_news send_feedback!
@@ -133,6 +134,16 @@ sandbox(e) = begin
   Core.eval(m, :(const news_agents! = $(when -> (News.agents!(Symbol(when)); nothing))))
   Core.eval(m, :(const news_companion = $(() -> (reads!(e, :news); News.companion()))))
   Core.eval(m, :(const news_companion! = $(on -> (News.companion!(Bool(on)); nothing))))
+  # ... and the sounds of the notifications of the Mac. `notice_kinds()` gives each kind that the settings page lists, as
+  # its name => its words, like "agent_done" => "An agent finished". `notice_sounds()` gives the sounds that a kind can
+  # play, by name, `notice_sound(kind)` the one that it plays, and `notice_sound!(kind, name)` chooses one and plays it.
+  # `front_sounds()` is true when they play while Ladder is the app in front. See "the sound of each kind of notification".
+  Core.eval(m, :(const notice_kinds = $(() -> (reads!(e, :notices); [string(kind) => label for (kind, label) in Notices.KINDS]))))
+  Core.eval(m, :(const notice_sounds = $(() -> (reads!(e, :notices); Notices.sound_choices()))))
+  Core.eval(m, :(const notice_sound = $(kind -> (reads!(e, :notices); Notices.sound_of(Symbol(kind))))))
+  Core.eval(m, :(const notice_sound! = $((kind, name) -> (notice_sound!(e, kind, name); nothing))))
+  Core.eval(m, :(const front_sounds = $(() -> (reads!(e, :notices); Notices.FRONT_SOUNDS[]))))
+  Core.eval(m, :(const front_sounds! = $(on -> (front_sounds!(e, Bool(on)); nothing))))
   # ... and a page of feedback, whose Send button is code of the page: `feedback_news()` says that the page that
   # shows is on its way to Ladder's makers, or when it went, or "" while it has still to go. `send_feedback!()` sends it.
   Core.eval(m, :(const feedback_news = $(() -> feedback_news(e))))

@@ -198,7 +198,7 @@ end
   K.Notices.poster[] = (args...) -> push!(shown, args)
   two = joinpath(notes, "two.md")
   K.notice!(:notes, two, "A note", "Two", "The second note.", group="notes")
-  @test shown == [(:notes, two, "A note", "Two", "The second note.", "notes")]
+  @test shown == [(:notes, two, "A note", "Two", "The second note.", "notes", :notes)]
   # A click on it does what the table has for its kind, in the window in front
   clicked = []
   K.NOTICE_CLICKS[:notes] = (o, id) -> (push!(clicked, (o, id)); K.open!(o, id))

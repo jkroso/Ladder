@@ -80,7 +80,7 @@
 @use "./app_updates" update_tick!
 
 export WELCOME, STD_FRAME_TICKS, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
-       window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks, notice!, notices_tick!, agents_done_tick!
+       window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks, notice!, notice_kind!, notices_tick!, agents_done_tick!
 
 # --- the app -------------------------------------------------------------------------
 
@@ -785,6 +785,7 @@ window_front(win) = isempty(win.glfw) || GLFW.GetWindowAttrib(win.glfw[1], GLFW.
 #
 #     Ladder.notice!(:email, path, "Sam Lee", "Roof quote", "Hi Jake, the quote is attached.")
 #     Ladder.NOTICE_CLICKS[:email] = (e, path) -> show_email!(e, path)
+#     Ladder.notice_kind!(:email, "New email")   # its line on the settings page, where you choose its sound
 
 """
 Show a notification of the Mac that says `title`, `subtitle` and `text`. A
@@ -792,7 +793,14 @@ click on it does what `NOTICE_CLICKS` has for `kind`, with `id`. Another
 notification with the same kind and id takes its place. The notifications
 with the same `group` stack together in the Notification Centre.
 """
-notice!(kind::Symbol, id, title, subtitle="", text=""; group="") = Notices.post!(kind, id, title, subtitle, text; group=group)
+notice!(kind::Symbol, id, title, subtitle="", text=""; group="", sound::Symbol=kind) =
+  Notices.post!(kind, id, title, subtitle, text; group=group, sound=sound)
+
+"""
+Give the kind of notification `kind` a line on the settings page, where you
+choose the sound that it plays. `label` is the line's words, like "New email".
+"""
+notice_kind!(kind::Symbol, label) = Notices.kind!(kind, label)
 
 """
 Do what the notifications that you clicked ask, in the window in front. When
@@ -835,6 +843,13 @@ end
 # question for you, or that a fault stopped, tells you too, and so does each
 # step that the agent asks you to allow while it works. A turn that you
 # stopped tells you nothing.
+#
+# The settings page has a sound for each of two kinds: an agent that finished,
+# or stopped, and an agent that asks you something, by a question or a step
+# to allow.
+
+notice_kind!(:agent_done, "An agent finished")
+notice_kind!(:agent_asks, "An agent asks you")
 
 "What the window saw of its agents in the last frame: see `agents_done_tick!`"
 @def mutable struct AgentsWorking
@@ -914,7 +929,7 @@ A tool that asks you a question gives its question.
 agent_asks!(s, it, path) = begin
   name = isempty(s.agent) ? "The agent" : s.agent
   title, text = it.tool in ASKS_YOU ? ("$name has a question", question_of(it.input)) : ("$name asks to do this", asked_step(it))
-  notice!(:agent, path, title, isempty(path) ? "" : tab_name(path), text; group="agents")
+  notice!(:agent, path, title, isempty(path) ? "" : tab_name(path), text; group="agents", sound=:agent_asks)
 end
 
 "What the step `it` that an agent asks to take does, as its pane says it, with the first line of its command under that"
@@ -939,7 +954,8 @@ question, or `:none` when a fault stopped its program. `path` is its tab's.
 agent_done!(s, state, path) = begin
   name = isempty(s.agent) ? "The agent" : s.agent
   title = state == :asking ? "$name has a question" : state == :none ? "$name stopped" : "$name has finished"
-  notice!(:agent, path, title, isempty(path) ? "" : tab_name(path), said_last(s, name); group="agents")
+  notice!(:agent, path, title, isempty(path) ? "" : tab_name(path), said_last(s, name); group="agents",
+          sound=state == :asking ? :agent_asks : :agent_done)
 end
 
 "What the agent of the session `s`, called `name`, said last in its turn, in plain words: its last reply, or the fault that stopped it"

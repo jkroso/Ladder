@@ -7,7 +7,7 @@
 # notification, and what's kept of a click. test/extend_test.jl has what a
 # window does with a click.
 
-@use Test: @test, @testset
+@use Test: @test, @testset, @test_throws
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg jstring with_pool
 @use "../notices" => Notices
 
@@ -42,6 +42,12 @@ end
         l, sel("userNotificationCenter:willPresentNotification:withCompletionHandler:"), C_NULL, C_NULL, then)
   # While Ladder is in front, a notification shows as it shows while another app is
   @test shown[] == Notices.BANNER | Notices.LIST | Notices.SOUND
+  # ... with no sound, when you chose that sounds don't play while Ladder is in front
+  Notices.FRONT_SOUNDS[] = false
+  ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}),
+        l, sel("userNotificationCenter:willPresentNotification:withCompletionHandler:"), C_NULL, C_NULL, then)
+  @test shown[] == Notices.BANNER | Notices.LIST
+  Notices.FRONT_SOUNDS[] = true
   # A second object, as after Ladder reloads this file, has the class of the first
   @test msg(Notices.make_listener(), "class") == msg(l, "class") == cls(Notices.CLASS)
   # The Mac asks the object whether it has each method, by its name
@@ -58,7 +64,74 @@ end
     @test (jstring(msg(c, "title")), jstring(msg(c, "subtitle")), jstring(msg(c, "body"))) == ("Sam Lee", "Roof quote", "Hi Jake, the quote")
     @test jstring(msg(c, "threadIdentifier")) == "you@example.com" && msg(c, "sound") != C_NULL
     @test msg(r, "trigger") == C_NULL   # it shows at once
+    # It plays the Mac's own sound, which has no file. `toneFileName` is the Mac's own name for the file, not one that it documents.
+    @test jstring(msg(msg(c, "sound"), "toneFileName")) == ""
+    # A sound of the Mac's Sounds folders, by the name of its file
+    tone(sound) = (s = msg(msg(Notices.request("x:1", "T", "", "", "", sound), "content"), "sound"); s == C_NULL ? nothing : jstring(msg(s, "toneFileName")))
+    @test tone("Glass") == "Glass.aiff" && tone("Submarine") == "Submarine.aiff"
+    @test tone("None") === nothing   # no sound
+    @test tone("No Such Sound") == ""   # a sound whose file is gone plays the Mac's own
   end
+end
+
+@testset "the sound of each kind of notification" begin
+  # The choices: the Mac's own, none, and each sound of the Mac's Sounds folders, in order
+  choices = Notices.sound_choices()
+  @test choices[1:2] == ["Mac default", "None"]
+  @test issubset(["Basso", "Glass", "Ping", "Submarine", "Tink"], choices) && allunique(choices)
+  @test issorted(choices[3:end], by=lowercase)
+  @test Notices.sound_file("Glass") == "/System/Library/Sounds/Glass.aiff"
+  @test Notices.sound_file("Mac default") == Notices.sound_file("None") == Notices.sound_file("No Such Sound") == ""
+  # A sound file of your own is a choice too, and comes before the Mac's of the same name
+  home = mktempdir()
+  withenv("HOME" => home) do
+    mkpath(joinpath(home, "Library", "Sounds"))
+    write(joinpath(home, "Library", "Sounds", "Chime.wav"), "")
+    write(joinpath(home, "Library", "Sounds", "Glass.caf"), "")
+    write(joinpath(home, "Library", "Sounds", "notes.txt"), "")
+    write(joinpath(home, "Library", "Sounds", ".hidden.wav"), "")
+    write(joinpath(home, "Library", "Sounds", "None.aiff"), "")   # its name is a choice already
+    @test "Chime" in Notices.sound_choices() && count(==("Glass"), Notices.sound_choices()) == 1
+    @test count(==("None"), Notices.sound_choices()) == 1
+    @test !("notes" in Notices.sound_choices()) && !(".hidden" in Notices.sound_choices())
+    @test Notices.sound_file("Glass") == joinpath(home, "Library", "Sounds", "Glass.caf")
+  end
+  # Each kind plays the Mac's own until you choose
+  empty!(Notices.SOUNDS)
+  @test Notices.sound_of(:email) == "Mac default"
+  Notices.choose_sound!(:email, "Glass")
+  Notices.choose_sound!(:agent_done, "None")
+  @test Notices.sound_of(:email) == "Glass" && Notices.sound_of(:agent_done) == "None" && Notices.sound_of(:agent_asks) == "Mac default"
+  @test_throws ErrorException Notices.choose_sound!(:email, "No Such Sound")
+  @test Notices.sound_of(:email) == "Glass"
+  # The settings file keeps each kind that you chose a sound for
+  @test Notices.sounds_text() == "frontsounds=true\nsound.agent_done=None\nsound.email=Glass\n"
+  # Choosing the Mac's own again takes the kind's line away
+  Notices.choose_sound!(:email, "Mac default")
+  @test Notices.sounds_text() == "frontsounds=true\nsound.agent_done=None\n"
+  # ... and reading the file gives the choices back
+  empty!(Notices.SOUNDS)
+  @test Notices.read_sound!("sound.agent_asks", "Ping") && Notices.read_sound!("frontsounds", "false")
+  @test Notices.read_sound!("sound.email", "Gone Away")   # a sound whose file is gone stays, and plays the Mac's own
+  @test Notices.read_sound!("sound.agent_asks", "Mac default") && !haskey(Notices.SOUNDS, :agent_asks)
+  @test Notices.read_sound!("sound.agent_done", "") && !haskey(Notices.SOUNDS, :agent_done)
+  @test !Notices.read_sound!("sound.", "Ping") && !Notices.read_sound!("sounds", "Ping") && !Notices.read_sound!("theme", "night")
+  @test Notices.SOUNDS == Dict(:email => "Gone Away") && !Notices.FRONT_SOUNDS[]
+  @test Notices.sounds_text() == "frontsounds=false\nsound.email=Gone Away\n"
+  Notices.read_sound!("frontsounds", "true")
+  empty!(Notices.SOUNDS)
+  # A sound plays as you choose it. The Mac's own and none play nothing.
+  played = String[]
+  Notices.player[] = name -> push!(played, name)
+  Notices.play!("Glass")
+  @test played == ["Glass"]
+  Notices.player[] = nothing
+  # The settings page lists each kind that code gave a line, once, with the words that it gave last
+  was = copy(Notices.KINDS)
+  Notices.kind!(:email, "Email")
+  Notices.kind!(:email, "New email")
+  @test count(k -> first(k) == :email, Notices.KINDS) == 1 && Notices.KINDS[end] == (:email => "New email")
+  empty!(Notices.KINDS); append!(Notices.KINDS, was)
 end
 
 @testset "a click waits for the window in front" begin
@@ -87,6 +160,9 @@ end
   posted = []
   Notices.poster[] = (args...) -> push!(posted, args)
   Notices.post!(:email, "/Mail/Inbox/a.eml", "Sam Lee", "Roof quote", "Hi Jake", group="you@example.com")
-  @test posted == [(:email, "/Mail/Inbox/a.eml", "Sam Lee", "Roof quote", "Hi Jake", "you@example.com")]
+  # The last is the kind whose sound it plays: its own kind, unless the code says another
+  @test posted == [(:email, "/Mail/Inbox/a.eml", "Sam Lee", "Roof quote", "Hi Jake", "you@example.com", :email)]
+  Notices.post!(:agent, "a.md", "Claude has finished", sound=:agent_done)
+  @test posted[2] == (:agent, "a.md", "Claude has finished", "", "", "", :agent_done)
   @test !Notices.start!() && Notices.centre[] == C_NULL && isempty(Notices.held)
 end
