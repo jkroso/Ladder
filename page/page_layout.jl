@@ -395,7 +395,7 @@ mutable struct ProgressiveLayout
   est_count::Int
   scan_cursor::Int
   wide_spans::Vector{CodeSpan}
-  dyn_stamp::Tuple{Int,Int,Int,Int,Int,Int}
+  dyn_stamp::Tuple{Int,Int,Int,Int,UInt,Int}
   pic_epoch::Int
   calc_gen::Int
 end

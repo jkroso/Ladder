@@ -1809,3 +1809,44 @@ end
     rm(dir; recursive=true, force=true)
   end
 end
+
+@def mutable struct HighBitDynBlock <: SemanticUI
+  n::Int = 0
+  first::Int = 0
+  last::Int = 0
+  lines::Vector{String} = String[]
+  parts::Dict{Any,Any} = Dict{Any,Any}()
+end
+
+K.reread!(v::HighBitDynBlock, lines) = (v.lines = String.(lines); v)
+describe(v::HighBitDynBlock) = Box(width(grow=K.grow), height(24px))
+
+const HIGH_BIT_DYN_VER = first(u for u in UInt(1):UInt(1000) if hash(("highbit_dyn", 1, u), UInt(0)) > UInt(typemax(Int)))
+K.block_names_version(::Type{HighBitDynBlock}, e, n::Int) = HIGH_BIT_DYN_VER
+
+@testset "ProgressiveLayout accepts high-bit UInt block_names_ver" begin
+  dir = mktempdir()
+  path = joinpath(dir, "highbit.md")
+  write(path, join(vcat(
+    ["# High-bit dyn_stamp", "", "```highbit_dyn", "x = 1", "```", ""],
+    ["Paragraph line $i." for i in 1:90]
+  ), "\n"))
+  was_async = K.PAGE_ASYNC[]
+  K.BLOCKS["highbit_dyn"] = HighBitDynBlock
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(path)
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.block_names_ver(e) > UInt(typemax(Int))
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      @test !K.page_load_state(e).layout_incomplete
+    finally
+      close(w)
+    end
+  finally
+    delete!(K.BLOCKS, "highbit_dyn")
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
