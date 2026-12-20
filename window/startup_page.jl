@@ -1,7 +1,7 @@
 # The startup page, which is yours from the start, and the commands that a page's own code makes
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of popup! close_popup! redraw_in! Bubble
+@use "github.com/jkroso/UI.jl" epoch padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of popup! close_popup! redraw_in! Bubble
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "../markdown" words
 @use "../code/guard" => Guard
@@ -1095,6 +1095,8 @@ finish_installed!() = begin
   choice === nothing && return nothing
   INSTALL_READY[] = nothing
   finish_install_extension!(choice)
+  epoch[] += 1
+  nothing
 end
 
 # --- a page's own commands ---
@@ -1158,6 +1160,7 @@ startup_tick!(e) = begin
       flush_icons!()
       flush_commands!()
       flush_staged!(BLOCKS)
+      epoch[] += 1
       refresh_after_startup!()
     end
     # The task that loads wakes a built app when it has something to show. But while that task
@@ -1173,6 +1176,7 @@ startup_tick!(e) = begin
     isempty(words) ? untoast!(:startup) : toast!(:startup, "The startup page stopped", words)
     STARTUP_BUILDING[] = STARTUP_TASK[]
     STARTUP_TASK[] = nothing
+    epoch[] += 1
     refresh_after_startup!()
   end
   building_tick!(e)

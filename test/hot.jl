@@ -82,18 +82,21 @@ const saved = Ref(false)
 restart!() = (restart[] = true)
 
 "Load every change since the last look. A struct with new fields makes its file and the files that use it run again."
-reload_all!() =
+reload_all!() = begin
   for _ in 1:20
     restart[] = false
     reload!()
     restart[] || break
   end
+  isdefined(@__MODULE__, :UIAbstract) && (UIAbstract.epoch[] += 1)
+end
 
 # Ladder is loaded before the first test, so that its Refs are known, with their values, before
 # a test sets them. Then the first test's Refs go back too.
 @use "../main" => Ladder
 # UI.jl's tables of what it keeps for each window: see `forget_windows!` in put_back.jl
 @use "github.com/jkroso/UI.jl/Interface/draw" => Draw
+@use "github.com/jkroso/UI.jl/Interface/abstract" => UIAbstract
 track!()
 
 "What a test file's own `exit()` throws here, so that the process stays open"

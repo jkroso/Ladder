@@ -37,7 +37,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border px Box Column Row Text width height GrowType Alignment radius SemanticUI ConcreteRect WrapMode describe draw handled rect ishovered cursor show_tooltip! hide_tooltip! Icon click_starts! click_ends! redraw_in!
+@use "github.com/jkroso/UI.jl" inputs paint_key window_of padding background border px Box Column Row Text width height GrowType Alignment radius SemanticUI ConcreteRect WrapMode describe draw handled rect ishovered cursor show_tooltip! hide_tooltip! Icon click_starts! click_ends! redraw_in!
 @use Printf: @sprintf
 @use Colors: RGBA
 @use "../markdown" Kind fence_settings
@@ -306,6 +306,21 @@ end
 "How much of the foot of the page's space the bar covers, with the room under it: none while it doesn't show"
 kpi_room(e) = (st = get(e.nodes, (:kpi_numbers, e.buf.path), nothing); st isa KpiState && st.shown ? st.high + KPI_GAP : 0px)
 
+inputs(b::KpiBar) = begin
+  ishovered(b) && return nothing
+  e = editor(b)
+  w = window_of(e)
+  if w !== nothing
+    r = rect(b)
+    r !== nothing && r.left <= w.mouse[1] < r.left + r.width && r.top <= w.mouse[2] < r.top + r.height && return nothing
+  end
+  st = kpi_state(e)
+  run = kpi_sheet(e)
+  grey = run !== nothing && kpi_grey(e, run)
+  (b.room, st.open, st.rows, st.before, st.open ? st.past : nothing, grey,
+   e.theme, e.look, colours.float, colours.line, colours.ink, colours.dim, colours.hover)
+end
+
 describe(b::KpiBar) = begin
   e = editor(b)
   st = kpi_state(e)
@@ -374,6 +389,13 @@ kpi_value(r::KpiRow, grey::Bool) = begin
   Box(label(r.text, 13px, color=grey ? colours.dim : colours.ink, weight="Medium"))
 end
 
+inputs(n::KpiNumber) = begin
+  ishovered(n) && return nothing
+  (n.row, n.change, n.grey, n.card, n.value_w,
+   n.card ? get(kpi_state(editor(n)).past, n.row.label, nothing) : nothing,
+   colours.ink, colours.dim, colours.hover)
+end
+
 describe(n::KpiNumber) = begin
   r = n.row
   back = background(ishovered(n) ? colours.hover : clear)
@@ -411,6 +433,8 @@ go_to_kpi!(e, r::KpiRow) = begin
   go_to_giver!(e, something(place, ((r.line, 0), (r.line, length(b.lines[r.line])))))
 end
 
+inputs(o::KpiOpen) = (ishovered(o), kpi_state(editor(o)).open, colours.dim, colours.hover)
+
 describe(o::KpiOpen) = (st = kpi_state(editor(o));
   Box(fixed(28px), height(28px), radius(14px), background(ishovered(o) ? colours.hover : clear),
     Icon(st.open ? "chevron-down" : "chevron-up", size=12px, color=colours.dim)))
@@ -435,6 +459,8 @@ onmouse(o::KpiOpen, ev::MouseMove) = begin
 end
 
 describe(l::KpiLine) = Box(fixed(KPI_LINE[1]), height(KPI_LINE[2]), name="KpiLine")
+
+paint_key(l::KpiLine, ui::ConcreteRect) = (l.values, colours.ink, ui.width, ui.height)
 
 draw(ctx, size, ui::ConcreteRect, l::KpiLine) = begin
   x0, y0, wide, tall = num(ui.left), num(ui.top), num(ui.width), num(ui.height)

@@ -69,7 +69,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode describe reuse! handled draw ui ishovered cursor redraw_in! repaint_in! MouseScroll Icon
+@use "github.com/jkroso/UI.jl" inputs epoch padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode describe reuse! handled draw ui ishovered cursor redraw_in! repaint_in! MouseScroll Icon
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "./highlight" tokens
@@ -399,6 +399,7 @@ code of a thing").
 """
 code_ran!(path) = begin
   CODE_RUNS[] += 1
+  epoch[] += 1
   # The page's `result` blocks run again, since the code could have made a name that they use
   isempty(path) || (key = page_key(path); PAGE_RUNS[key] = get(PAGE_RUNS, key, 0) + 1)
   loaded_module(page_key(path)) === nothing || redraw_windows!()
@@ -1214,6 +1215,7 @@ end
   size::px = 12px
 end
 
+inputs(s::Spinner) = (s.size,)
 describe(s::Spinner) = Box(fixed(s.size), height(s.size), name="Spinner")
 
 # A faint ring, with a quarter of it darker. The quarter goes round once in `SPIN_TURN` seconds. It paints itself again

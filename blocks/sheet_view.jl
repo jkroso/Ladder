@@ -15,14 +15,14 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw ui show_tooltip! register_font SemanticUI
+@use "github.com/jkroso/UI.jl" inputs paint_key padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw ui show_tooltip! register_font SemanticUI
 @use "github.com/jkroso/UI.jl/Interface/objc" sel
 @use "../files/pictures" natural
 @use "../markdown" Kind MATH
 @use "../page/symbols" symbol_start symbols_for
 @use "../code/highlight" tokens
 @use "./sheet" SHEET Result NONE compile_names add_compiled! sheetcells parts uses tally known ident cases properties_at SHEET_PAGE
-@use "./calc_async" async_calc calc_slot! calc_run! safe_same
+@use "./calc_async" async_calc calc_slot! calc_run! safe_same CALC_GEN
 @use "./spreadsheet" SPREADSHEET spreadcells spreadtexts isformula letters answers moved
 @use "../html" escape
 @use "../html_runtime" wrap_live
@@ -337,20 +337,45 @@ end
 chip_w(face::Face, r::Result) =
   isempty(r.text) ? 0px : r.failed ? measure(face, "!") + 2RESULT_X : sum(measure(f, t) for (t, f) in runs(r.text, face)) + 2RESULT_X
 
+"True when any expression in `pairs` contains the word `to` and could therefore be a sheet range."
+has_range_word(pairs) = any(p -> p[2] isa AbstractString && occursin("to", p[2]), pairs)
+
+"Compute the range table of a sheet, reusing cached results or running on a background worker thread."
+sheet_cases(e, slot_key, texts, given) = begin
+  (has_range_word(texts) || has_range_word(given)) || return nothing
+  key = (:cases, texts, given)
+  haskey(e.flows, key) && return e.flows[key]
+  if !async_calc(e) || sandboxed(e.buf.path)
+    over = sheet_work(() -> cases(texts; given, cache=e.flows), e)
+    e.flows[key] = over
+    return over
+  end
+  slot = calc_slot!(e, (:sheet_cases, e.buf.path, slot_key))
+  local_texts = copy(texts)
+  local_given = copy(given)
+  file = String(e.buf.path)
+  over, fresh = calc_run!(slot, (local_texts, local_given),
+                          () -> Base.ScopedValues.with(() -> cases(local_texts; given=local_given, cache=Dict{Any,Any}()), SHEET_PAGE => file),
+                          e; fallback=() -> nothing)
+  fresh && (e.flows[key] = over)
+  over
+end
+
 """
 Where a sheet with a row over a range shows itself: at the value of that row
 that the mouse is on, in a chart of the sheet or in any other part of the
 page, as a number from 0 at the first value to 1 at the last. It's nothing
 while the mouse is on no such value: the sheet then shows both ends.
 """
-sheet_case(e, texts, given) = begin
+sheet_case(e, slot_key, texts, given) = begin
   name = pointed(e)
   name === nothing && return nothing
-  over = get!(() -> sheet_work(() -> cases(texts; given, cache=e.flows), e), e.flows, (:cases, texts, given))
+  over = sheet_cases(e, slot_key, texts, given)
   over === nothing && return nothing
   k = findfirst(row -> plain_name(row[1]) == name, view(over.table, 2:length(over.table)))
   k === nothing ? nothing : over.places[k]
 end
+sheet_case(e, texts, given) = sheet_case(e, 0, texts, given)
 
 "Evaluate the rows of a sheet, reusing cached results or running on a background worker thread."
 sheet_results(e, slot_key, texts, given, at) = begin
@@ -398,7 +423,8 @@ sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
   # While the mouse is on one value of a chart of a sheet with a row over a range, the sheet shows itself at that value
   lines_slice = b.lines[from+1:to-1]
   texts = [parts(l) for l in lines_slice]
-  at = sheet_case(e, texts, given)
+  slot_key = n > 0 ? n : from
+  at = sheet_case(e, slot_key, texts, given)
   # A page that runs from the top down works out its sheets in that run: see code/page_run.jl. What the run gave is
   # in the key, as it can change while the lines and the names over them stay the same: a design over the sheet that
   # takes a number from under it runs after the sheet, and in its place again when the page no longer gives it that number
@@ -407,7 +433,6 @@ sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
   sheet = get(e.flows, cache_key, nothing)
   if sheet === nothing
     rows = collect(from+1:to-1)
-    slot_key = n > 0 ? n : from
     ran = page_runs(e) && n > 0 ? something(got, (fill(NONE, length(texts)), false)) : nothing
     if ran === nothing
       results, ready = sheet_results(e, slot_key, texts, given, at)
@@ -449,15 +474,37 @@ sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
       most = maximum(chips, init=0px)
       right = room > e.width && most > 0px && SHEET_X + most <= (room - e.width) / 2 ? SHEET_X + most : 0px
       compiled = compile_names(known(texts, 1, given))
-      exprs = map(enumerate(rows)) do (r, i)
-        c = cells[r][end]
+      # Reuse untouched row flows from the previous layout of this sheet when geometry and upstream names match
+      prev_s = get(e.flows, (:sheet_prev, slot_key), nothing)
+      can_reuse = prev_s isa Tuple && length(prev_s[1]) == length(rows) &&
+                  prev_s[3] == name_w && prev_s[4] == space && prev_s[5] == right &&
+                  prev_s[6] === size && safe_same(prev_s[7], given)
+      prev_lines = can_reuse ? prev_s[1] : nothing
+      prev_texts = can_reuse ? prev_s[2] : nothing
+      prev_chips = can_reuse ? prev_s[8] : nothing
+      prev_caret = can_reuse ? prev_s[9] : nothing
+      prev_nflows = can_reuse ? prev_s[10] : nothing
+      prev_eflows = can_reuse ? prev_s[11] : nothing
+      names_same = can_reuse
+      exprs = Vector{Flow}(undef, length(rows))
+      nameflows = Vector{Flow}(undef, length(rows))
+      @inbounds for (r, i) in enumerate(rows)
+        line_same = can_reuse && lines_slice[r] == prev_lines[r]
+        caret_same = can_reuse && (caret === nothing || caret[1] != i) && (prev_caret === nothing || prev_caret[1] != i)
+        nameflows[r] = line_same && caret_same ? prev_nflows[r] : wrap(names[r], name_w; lh, size)
         chip = right > 0px ? 0px : chips[r]
-        flow = wrap(exprpieces(b.lines[i], c.lo, upto(i, c), compiled, ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size)
-        isempty(ident(texts[r][1])) || add_compiled!(compiled, strip(texts[r][1]))
-        flow
+        if names_same && line_same && caret_same && chips[r] == prev_chips[r]
+          exprs[r] = prev_eflows[r]
+        else
+          c = cells[r][end]
+          exprs[r] = wrap(exprpieces(b.lines[i], c.lo, upto(i, c), compiled, ink), max(80px, space - chip - (chip > 0px ? SHEET_X : 0px)); lh, size)
+        end
+        id_now = ident(texts[r][1])
+        names_same && (names_same = (id_now == ident(prev_texts[r][1])))
+        isempty(id_now) || add_compiled!(compiled, strip(texts[r][1]))
       end
-      nameflows = [wrap(ps, name_w; lh, size) for ps in names]
       heights = [max(tall(n), tall(x)) for (n, x) in zip(nameflows, exprs)]
+      e.flows[(:sheet_prev, slot_key)] = (lines_slice, texts, name_w, space, right, size, given, chips, caret, nameflows, exprs)
       sheet = Sheet(rows, cells, nameflows, exprs, results, heights, name_w, size, left, right)
       if fresh
         e.flows[cache_key] = sheet
@@ -534,46 +581,107 @@ sheetlines(f::Flow) =
   [Row(width(grow=grow), height(f.lh), Alignment.Center, padding(0px, 0px, 0px, vl.x), clip=true,
        [sheetseg(seg, f.lh) for seg in vl.segs]...) for vl in f.lines]
 
+"One row of a sheet, memoized so editing one row reuses the geometry and SnapCache of untouched rows."
+@def mutable struct SheetRow <: SemanticUI
+  row_idx::Int = 1
+  name::Any = nothing
+  expr::Any = nothing
+  result::Result = NONE
+  height::px = 0px
+  name_w::px = 0px
+  size::px = 14px
+  right::px = 0px
+  first::Bool = false
+  last::Bool = false
+  typing::Bool = false
+  grey::Bool = false
+  trouble::Any = nothing
+  chip_node::Any = nothing
+end
+
+inputs(r::SheetRow) =
+  (r.row_idx, objectid(r.name), objectid(r.expr), r.result, r.height, r.name_w, r.size, r.right,
+   r.first, r.last, r.typing, r.grey, objectid(r.chip_node),
+   colours.ink, colours.dim, colours.faint, colours.line, colours.chip, colours.chip_line, colours.accent)
+
+sheet_trouble!(e, row::SheetRow, msg::String, sz::px) = begin
+  t = row.trouble
+  if !(t isa Trouble)
+    t = Trouble(message=msg, size=sz)
+    setfield!(t, :parent, node!(Document, e, :document))
+    row.trouble = t
+  else
+    t.message, t.size = msg, sz
+  end
+  t
+end
+
+describe(row::SheetRow) = begin
+  e = editor(row)
+  lh = row.size * 1.7
+  bare(f) = isempty(f.lines[1].segs)
+  hint(text) = Row(height(lh), Text(text, size=row.size, family=SHEET_FONT, subfamily=SHEET_WEIGHT, color=colours.faint, wrap=WrapMode.none))
+  ink = Face(SHEET_FONT, SHEET_WEIGHT, row.size, colours.ink, false)
+  above, below = (row.first ? SHEET_Y : 0px), (row.last ? SHEET_Y : 0px)
+  pad = padding(above, SHEET_X, below, SHEET_X)
+  w = chip_w(ink, row.result)
+  chip = w == 0px || row.right > 0px ? () :
+    (Column(fixed(w + SHEET_X), height(grow=grow), Alignment.Start, padding(above + 1px, SHEET_X, 0px, 0px),
+            row.result.failed ? sheet_trouble!(e, row, row.result.text, row.size) :
+            row.chip_node !== nothing ? row.chip_node : result_chip(row.result, w, row.size, row.grey)),)
+  Row(width(grow=grow), height(row.height + above + below), Alignment.Start,
+    Column(fixed(row.name_w + 2SHEET_X + 1px), height(grow=grow), Alignment.Start, pad, border(1px, :solid, colours.line)[:right],
+      (bare(row.name) ? (hint(string(row.row_idx)),) : sheetlines(row.name))...),
+    Column(width(grow=grow), height(grow=grow), Alignment.Start, pad,
+      (bare(row.expr) && row.typing ? (hint("expression"),) : sheetlines(row.expr))...),
+    chip...)
+end
+
 describe(e::Editor, it::Item, s::Sheet) = begin
   b = e.buf
-  lh = s.size * 1.7
   n = length(s.rows)
-  bare(f) = isempty(f.lines[1].segs)
-  hint(text) = Row(height(lh), Text(text, size=s.size, family=SHEET_FONT, subfamily=SHEET_WEIGHT, color=colours.faint, wrap=WrapMode.none))
   ink = Face(SHEET_FONT, SHEET_WEIGHT, s.size, colours.ink, false)
   # While the page's run works the sheet out again, its results are the ones it had, in grey: see code/page_run.jl
-  grey = page_runs(e) && sheet_waits(e, block_place(b, SHEET, it.first))
-  # The chip that shows what row `r` comes to, `w` wide. A value that the chip shows only a part of opens in a card.
-  result(r, w) = begin
-    res = s.results[r]
-    res.failed && return own!(node!(Document, e, :document), Trouble(message=res.text, size=s.size))
-    res.value === nothing ? result_chip(res, w, s.size, grey) : value_chip(e, s, r, grey)
+  place_n = block_place(b, SHEET, it.first)
+  grey = page_runs(e) && sheet_waits(e, place_n)
+  doc = node!(Document, e, :document)
+  row_pool = get!(() -> SheetRow[], e.nodes, (:sheet_rows, b.path, place_n > 0 ? place_n : it.first))::Vector{SheetRow}
+  while length(row_pool) < n
+    sr = SheetRow()
+    setfield!(sr, :parent, doc)
+    push!(row_pool, sr)
   end
-  rows = map(1:n) do r
-    above, below = (r == 1 ? SHEET_Y : 0px), (r == n ? SHEET_Y : 0px)
-    pad = padding(above, SHEET_X, below, SHEET_X)
-    # The caret is in this row's expression
-    typing = b.caret[1] == b.anchor[1] == s.rows[r] && nearest(s.cells[r], b.caret[2]) == length(s.cells[r])
-    w = chip_w(ink, s.results[r])
-    # A sheet whose results are in the margin has them past its right edge: see `outside` below
-    chip = w == 0px || s.right > 0px ? () :
-      (Column(fixed(w + SHEET_X), height(grow=grow), Alignment.Start, padding(above + 1px, SHEET_X, 0px, 0px), result(r, w)),)
-    Row(width(grow=grow), height(s.heights[r] + above + below), Alignment.Start,
-      # A row without a name shows its number
-      Column(fixed(s.name_w + 2SHEET_X + 1px), height(grow=grow), Alignment.Start, pad, border(1px, :solid, colours.line)[:right],
-        (bare(s.names[r]) ? (hint(string(r)),) : sheetlines(s.names[r]))...),
-      Column(width(grow=grow), height(grow=grow), Alignment.Start, pad,
-        (bare(s.exprs[r]) && typing ? (hint("expression"),) : sheetlines(s.exprs[r]))...),
-      chip...)
+  rows = Vector{SheetRow}(undef, n)
+  for r in 1:n
+    sr = row_pool[r]
+    res = s.results[r]
+    sr.row_idx = r
+    sr.name = s.names[r]
+    sr.expr = s.exprs[r]
+    sr.result = res
+    sr.height = s.heights[r]
+    sr.name_w = s.name_w
+    sr.size = s.size
+    sr.right = s.right
+    sr.first = r == 1
+    sr.last = r == n
+    sr.typing = b.caret[1] == b.anchor[1] == s.rows[r] && nearest(s.cells[r], b.caret[2]) == length(s.cells[r])
+    sr.grey = grey
+    sr.chip_node = !res.failed && res.value !== nothing ? value_chip(e, s, r, grey) : nothing
+    rows[r] = sr
   end
   sheet = Column(width(grow=grow), Alignment.Start, radius(6px), background(colours.float), border(1px, :solid, colours.line), name="Sheet", rows...)
   s.right > 0px || return Box(width(grow=grow), padding(0px, SHEET_GAP), sheet)
   # In the margin at the right of the text, each result is level with the first line of its row, after the sheet's right edge
   outside = map(1:n) do r
+    sr = rows[r]
+    res = sr.result
     above, below = (r == 1 ? SHEET_Y : 0px), (r == n ? SHEET_Y : 0px)
-    w = chip_w(ink, s.results[r])
-    Column(fixed(s.right), height(s.heights[r] + above + below), Alignment.Start, padding(above + 1px, 0px, 0px, SHEET_X),
-      (w == 0px ? () : (result(r, w),))...)
+    w = chip_w(ink, res)
+    chip = w == 0px ? () :
+      (res.failed ? sheet_trouble!(e, sr, res.text, s.size) :
+       sr.chip_node !== nothing ? sr.chip_node : result_chip(res, w, s.size, grey),)
+    Column(fixed(s.right), height(s.heights[r] + above + below), Alignment.Start, padding(above + 1px, 0px, 0px, SHEET_X), chip...)
   end
   Box(width(grow=grow), padding(0px, SHEET_GAP),
     Row(width(grow=grow), Alignment.Start, sheet, Column(fixed(s.right), Alignment.Start, padding(1px, 0px, 0px, 0px), outside...)))
@@ -608,6 +716,8 @@ frame, so the card stays under it while the page is laid out again.
   grey::Bool = false      # true while the page's run works the sheet out again
   zoom::Float64 = 1.0     # of the page
 end
+
+inputs(c::ValueChip) = (c.result, c.size, c.grey, c.zoom, colours.chip, colours.accent, colours.ink, colours.dim)
 
 describe(c::ValueChip) = result_chip(c.result, chip_w(Face(SHEET_FONT, SHEET_WEIGHT, c.size, colours.ink, false), c.result), c.size, c.grey)
 
@@ -644,11 +754,15 @@ result_x(s::Sheet, r::Int, wide::px) = begin
   s.right > 0px ? wide + SHEET_X : wide - SHEET_X - w
 end
 
+inputs(t::Trouble) = (t.message, t.size, colours.chip, colours.accent)
+
 describe(t::Trouble) = begin
   w = measure(Face(SHEET_FONT, SHEET_WEIGHT, t.size, colours.accent, false), "!") + 2RESULT_X
   Box(fixed(w), height(t.size * 1.7 - 2px), padding(RESULT_X, 0px), radius(6px), background(colours.chip),
     Text("!", size=t.size, family=MONO, subfamily="Bold", color=colours.accent, wrap=WrapMode.none))
 end
+
+paint_key(t::Trouble, ui::ConcreteRect) = (t.rect = (ui.left, ui.top, ui.width, ui.height); :none)
 
 draw(ctx, size, ui::ConcreteRect, t::Trouble) = (t.rect = (ui.left, ui.top, ui.width, ui.height); nothing)
 
@@ -1149,6 +1263,17 @@ suggestbox(e) = begin
   (Row(width(grow=grow), height(grow=grow), Alignment.Start, padding(top, 0px, 0px, left), list),)
 end
 
+inputs(b::SheetBlock) = begin
+  e = editor(b)
+  buf = e.buf
+  s = b.items[1].content::Sheet
+  grey = page_runs(e) && sheet_waits(e, block_place(buf, SHEET, b.first))
+  in_caret = b.first < buf.caret[1] < b.last ? (buf.caret, buf.anchor) : nothing
+  (objectid(s), grey, in_caret, e.width, e.theme, e.look, e.zoom,
+   colours.bg, colours.ink, colours.dim, colours.faint, colours.float,
+   colours.line, colours.chip, colours.chip_line, colours.accent)
+end
+
 BLOCKS[SHEET] = SheetBlock
 block_name(::Type{SheetBlock}) = "Sheet"
 block_icon(::Type{SheetBlock}) = "calculator"
@@ -1164,13 +1289,20 @@ block_tables!(::Type{SheetBlock}, e, i::Int, t::Int, under::AbstractString, out)
   b = e.buf
   texts = [parts(b.lines[r]) for r in i+1:t-1]
   given = sheet_given(e, i)
+  n = block_place(b, SHEET, i)
+  slot_key = n > 0 ? n : i
   # A sheet with a row over a range is a table with a row for each value of that row
-  over = get!(() -> sheet_work(() -> cases(texts; given, cache=e.flows), e), e.flows, (:cases, texts, given))
+  over = sheet_cases(e, slot_key, texts, given)
   if over !== nothing
     push!(out, (first=i, last=t, under=under, rows=over.table, headed=true, ranged=true))
     return
   end
-  results = get!(() -> sheet_work(() -> tally(texts; given, cache=e.flows), e), e.flows, (:sheetrun, texts, given, nothing))
+  results = if page_runs(e) && n > 0
+    got = run_sheet(e, n, texts)
+    got === nothing ? fill(NONE, length(texts)) : got[1]
+  else
+    sheet_results(e, slot_key, texts, given, nothing)[1]
+  end
   rows = [String[strip(name), results[r].failed ? "" : results[r].text] for (r, (name, _)) in enumerate(texts)]
   push!(out, (first=i, last=t, under=under, rows=rows, headed=false, ranged=false))
 end

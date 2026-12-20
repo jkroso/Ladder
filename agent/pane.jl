@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! wake_in! outdated popups with_clip image_aspect Icon stop! click_starts! click_ends! paint_key paint_bounds paint_dirty
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus handled draw draw_enter draw_exit refresh_enter refresh_exit rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! wake_in! outdated popups with_clip image_aspect Icon stop! click_starts! click_ends! paint_key paint_bounds paint_dirty
 @use "github.com/jkroso/UI.jl/Interface/media" picture_size
 @use "../files/pictures" thumbnail
 @use "../merge" unified
@@ -140,8 +140,18 @@ as `room`. Each line keeps the colours that it was laid out in, so lines
 that have the page's colours are laid out again in the pane's.
 """
 pane_layout!(sub, room) = begin
+  b = sub.buf
+  lines_sig = (objectid(b.lines), length(b.lines), length(b.lines) <= 4 ? hash(b.lines) : UInt(0))
+  key = (b.version, lines_sig, room, sub.zoom, sub.theme, sub.look, sub.plain,
+         sub.plain ? (b.caret, b.anchor) : nothing, sub.spelling,
+         colours.bg, colours.ink, colours.dim, colours.accent, end_room(sub))
+  hit = get(sub.flows, :pane_laid, nothing)
+  if hit isa Tuple && hit[1] === sub.layout && hit[2] == key && !isempty(sub.layout)
+    return sub
+  end
   layout!(sub, room)
   page_inked(sub) && (empty!(sub.flows); layout!(sub, room))
+  sub.flows[:pane_laid] = (sub.layout, key)
   sub
 end
 
@@ -2062,18 +2072,56 @@ pane_button(p::AgentPane, action::Symbol, what=nothing) =
 "The face of the words of the agent's pane, in `colour`"
 pane_face(e, colour=colours.ink; size=REPLY_SIZE) = Face(SANS, "", size * talk_zoom(e), colour, false)
 
+inputs(p::AgentPane) = begin
+  (on_page(p) || p.field === nothing) && return nothing
+  e = editor(p)
+  w = window_of(e)
+  (w === nothing || !isempty(popups(w))) && return nothing
+  # Bypass while the user is typing in the prompt field or interacting with an agent reply
+  (w.focus === p.field || (w.focus isa Editor && w.focus !== e)) && return nothing
+  # Bypass while the mouse is inside the pane (so button hover, send_opens! and reply tooltips stay live)
+  ishovered(p) && return nothing
+  r = rect(p)
+  r === nothing && return nothing
+  x, y = w.mouse
+  ((x != 0px || y != 0px) && r.left <= x < r.left + r.width && r.top <= y < r.top + r.height) && return nothing
+  # Bypass while the send button is open or animating shut
+  kept = get(p.parts, :send_open, (false, 0.0, ""))
+  (kept[1] || time() - kept[2] < SEND_GROWS) && return nothing
+  # Bypass when follow! needs to adjust scroll offset to the new bottom
+  sc = p.scroll
+  bottom = max(0px, sc.content_height - sc.viewport)
+  (p.follow && sc.offset != bottom) && return nothing
+  s = p.session
+  s_hash = s === nothing ? UInt(0) :
+    hash((objectid(s), s.version, s.busy, s.loading, s.looking, s.beside,
+          s.agent, s.model, s.running, s.mode, length(s.items), length(s.waiting),
+          length(s.helpers), s.suggestion, s.held))
+  h = hash((s_hash, p.error, length(p.open), hash(p.open), p.follow, sc.offset, sc.viewport, sc.content_height))
+  fb = p.field.buf
+  h = hash((fb.version, objectid(fb.lines), length(fb.lines),
+            length(fb.lines) <= 4 ? hash(fb.lines) : UInt(0),
+            length(attached(p)), pane_agent(p, e), pane_model(p, e),
+            has_modes(p, e) ? mode_words(p, e) : ""), h)
+  h = hash((agent_wide(e), above_page(e), window_size(e)[2], talk_zoom(e), page_symbols(e), e.spelling), h)
+  hash((e.theme, e.look, glass(e)), h)
+end
+
+refresh_enter(p::AgentPane) = on_page(p) ? nothing : Some(over_colours!(PANE_COLOURS))
+refresh_exit(p::AgentPane, saved::Some) = (over_colours!(something(saved)); nothing)
+draw_enter(ctx, ui::ConcreteRect, p::AgentPane) = on_page(p) ? nothing : Some(over_colours!(PANE_COLOURS))
+draw_exit(ctx, ui::ConcreteRect, p::AgentPane, saved::Some) = (over_colours!(something(saved)); nothing)
+
 describe(p::AgentPane) = on_page(p) ? talk_page(p) : with_pane_colours() do
   e = editor(p)
   p.field === nothing && pane_field!(p)
   follow!(p)
   room = agent_wide(e) - PANE_LEFT - PANE_X
   Column(width(grow=grow), height(grow=grow), Alignment.Start, name="Agent",
-    PaneColours(on=true, across=true),
-    Box(width(grow=grow), height(max(above_page(e), SIDE_GAP) - 1px)),   # under the top bar, which has the pane's heading: see `pane_head`
+    Box(width(grow=grow), height(max(above_page(e), SIDE_GAP))),   # under the top bar, which has the pane's heading: see `pane_head`
     reuse!(p.scroll, pane_talk(p, e, room)),
     pane_waiting(p, e)...,
-    pane_foot(p, e, room),
-    PaneColours(on=false, across=true))
+    pane_foot(p, e, room))
 end
 
 cursor(::AgentPane) = :arrow
@@ -2462,7 +2510,37 @@ one_line(sub, line) = begin
   f isa Flow && length(f.lines) > 1 ? it.top + f.above + f.lines[1].high + f.below : it.top + it.tall
 end
 
-describe(b::PaneButton) = begin
+inputs(b::PaneButton) = begin
+  ishovered(b) && return nothing
+  p, e = b.of, editor(b.of)
+  w = window_of(e)
+  (w !== nothing && !isempty(popups(w))) && return nothing
+  a = b.action
+  extra = if a == :send
+    kept = get(p.parts, :send_open, (false, 0.0, ""))
+    (kept[1] || time() - kept[2] < SEND_GROWS) && return nothing
+    ready = (p.field !== nothing && p.field.buf.lines != [""]) || (p.session !== nothing && !isempty(changed_replies(p.session)))
+    (ready, get(p.parts, :send_wide, (0px, "")))
+  elseif a == :agent
+    pane_agent(p, e)
+  elseif a == :model
+    pane_model(p, e)
+  elseif a == :mode
+    mode_words(p, e)
+  elseif a == :steps
+    (b.what, talk_zoom(e))
+  elseif a in (:stop, :new, :unattach, :now, :unwait, :allow, :refuse)
+    nothing
+  else
+    return nothing
+  end
+  inks = on_page(p) ? (colours.bg, colours.ink, colours.dim, colours.faint, colours.accent) : :pane
+  (a, extra, e.theme, e.look, glass(e), inks)
+end
+
+describe(b::PaneButton) = on_page(b.of) ? describe_pane_button(b) : with_pane_colours(() -> describe_pane_button(b))
+
+describe_pane_button(b::PaneButton) = begin
   p, e = b.of, editor(b.of)
   over = ishovered(b)
   if b.action == :send
@@ -2956,6 +3034,11 @@ inputs(o::OutlinePane) = begin
    colours.ink, colours.dim, colours.string)
 end
 
+refresh_enter(o::OutlinePane) = agent_shows(editor(o)) ? Some(over_colours!(PANE_COLOURS)) : nothing
+refresh_exit(o::OutlinePane, saved::Some) = (over_colours!(something(saved)); nothing)
+draw_enter(ctx, ui::ConcreteRect, o::OutlinePane) = agent_shows(editor(o)) ? Some(over_colours!(PANE_COLOURS)) : nothing
+draw_exit(ctx, ui::ConcreteRect, o::OutlinePane, saved::Some) = (over_colours!(something(saved)); nothing)
+
 describe(o::OutlinePane) = (e = editor(o); with_pane_colours(() -> outline_view(o, e), agent_shows(e)))
 
 # The heading tree changes on edits and folds. Its reading indicator and
@@ -3034,15 +3117,12 @@ outline_view(o, e) = begin
     (clock === nothing ? () : (Row(Alignment.Center, child_gap=4px, name="Time left",
        (clock[2] ? (Icon("check", size=12px, color=colours.string),) : ())...,
        label(clock[1], 12px, color=clock[2] ? colours.ink : colours.dim)),))...)
-  # On the window's glass, it has the panes' colours
-  agent = agent_shows(e)
+  # On the window's glass, it has the panes' colours (applied via `draw_enter`/`draw_exit` on `OutlinePane`)
   Column(width(grow=grow), height(grow=grow), Alignment.Start, name="Outline",
-    (agent ? (PaneColours(on=true, across=true),) : ())...,
     Column(width(grow=grow), height(44px), Alignment.Start, padding(PANE_X, 0px), child_gap=2px, justify=Alignment.Center,   # across, down
       Row(height(18px), Alignment.Center, label(shortened(face, named, wide - 2PANE_X), 14px, weight="Semibold")),
       counts),
-    reuse!(o.scroll, Column(width(grow=grow), Alignment.Start, l)),
-    (agent ? (PaneColours(on=false, across=true),) : ())...)
+    reuse!(o.scroll, Column(width(grow=grow), Alignment.Start, l)))
 end
 
 """

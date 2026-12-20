@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw draw_enter draw_exit refresh_enter refresh_exit register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds
 @use Colors: RGB, RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close! agent_state
@@ -2059,6 +2059,11 @@ inputs(s::Sidebar) = begin
   key
 end
 
+refresh_enter(s::Sidebar) = agent_shows(editor(s)) ? Some(over_colours!(PANE_COLOURS)) : nothing
+refresh_exit(s::Sidebar, saved::Some) = (over_colours!(something(saved)); nothing)
+draw_enter(ctx, ui::ConcreteRect, s::Sidebar) = agent_shows(editor(s)) ? Some(over_colours!(PANE_COLOURS)) : nothing
+draw_exit(ctx, ui::ConcreteRect, s::Sidebar, saved::Some) = (over_colours!(something(saved)); nothing)
+
 describe(s::Sidebar) = (dark = agent_shows(editor(s)); with_pane_colours(() -> sidebar_view(s, dark), dark))
 
 sidebar_view(s::Sidebar, dark::Bool) = begin
@@ -2080,12 +2085,10 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
     # The sidebar draws the line at its right edge, so the line can go round the tab of the file that shows
     Column(fixed(wide), height(grow=grow), Alignment.Start, background(dark ? clear : colours.panel), name="Files",
            offset_x=shows - wide,
-      (dark ? (PaneColours(on=true, across=true),) : ())...,   # it's drawn with the panes' colours too: see `PaneColours`
-      # Under the top bar. In agent mode, the mark over this takes 1px.
-      Box(width(grow=grow), height(max(side_top(e), SIDE_GAP) - (dark ? 1px : 0px))),
+      # Under the top bar.
+      Box(width(grow=grow), height(max(side_top(e), SIDE_GAP))),
       tabs...,
-      folder...,
-      (dark ? (PaneColours(on=false, across=true),) : ())...))
+      folder...))
 end
 
 """

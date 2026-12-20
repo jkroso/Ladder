@@ -10,7 +10,10 @@
 @use "../buffer" RUN_WAIT
 @use "../host" page_busy settle_page!
 
-export CALC_ASYNC, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same
+export CALC_ASYNC, CALC_GEN, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same
+
+"Monotonic counter incremented whenever an async calculation slot finishes a job."
+const CALC_GEN = Threads.Atomic{Int}(0)
 
 """
 Whether page calculations run asynchronously on a worker thread.
@@ -135,6 +138,7 @@ calc_run!(slot::CalcSlot, key, run_fn, e; fallback, sync::Bool=false) = begin
               slot.has_done = true
               slot.done_count += 1
             end
+            Threads.atomic_add!(CALC_GEN, 1)
             wake_ui!()
           end
         end

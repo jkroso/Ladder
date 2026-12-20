@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use GLFW
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput popups paint_key
+@use "github.com/jkroso/UI.jl" inputs epoch track_world padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput popups paint_key
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
 @use "../blocks/spreadsheet" moved
@@ -729,23 +729,26 @@ inputs(e::Editor) = begin
   hash((pal_key, window_size(e), win.mouse, win.keys, win.focus === e, window_front(win)), h)
 end
 
+__init__() = (track_world[] = false; nothing)
+
 describe(e::Editor) = begin
   get(e.nodes, :closed, false) && return Box()
+  before_epoch = epoch[]
   behind_tick!(e)   # the pages behind draw first, as each frame sets colours that the next frame sets again
   look_starting!(e)
   scene = describe_window(e)
   behind_of(e) === nothing || return scene   # what follows is the window's, not a page's
   # A folder's page that waits runs when the frame is made, so that no part of a frame meets code that's
   # newer than the frame. The next frame is drawn with what the page loaded.
-  isempty(FOLDER_PAGES_DUE) || run_folder_pages!()
+  isempty(FOLDER_PAGES_DUE) || (run_folder_pages!(); epoch[] += 1)
   # A web folder's page runs then too, once its site may run code. See "a web folder's own page".
-  isempty(WEB_PAGES_DUE) || run_web_folder_pages!()
+  isempty(WEB_PAGES_DUE) || (run_web_folder_pages!(); epoch[] += 1)
   # An extension that finished cloning loads after the frame is made, so this frame never meets newer methods.
   finish_installed!()
   ask_sandbox!(e)
   ask_reload!(e)   # when a page came changed from its server over changes of your own
-  # If background code defined new methods during this frame, redraw once in the new world for draw/cursor/popups.
-  Base.tls_world_age() < Base.get_world_counter() && redraw_in!(e, 0)
+  # If background code defined new UI/extension methods during this frame, redraw once in the new world for draw/cursor/popups.
+  epoch[] != before_epoch && redraw_in!(e, 0)
   scene
 end
 

@@ -248,9 +248,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
     bar_space(e).title = min(named, free)
     head = (head[1], Box(height(grow=grow), crumb), head[2:end]...)
   end
-  # Each part is described and drawn with its own colours. With none but the page's, the bar needs no marks.
-  marked = any(!isnothing, inks)
-  mark(p) = marked ? (ColourMark(palette=p),) : ()
+  # Each part is described and drawn with its own scoped colours (safe under partial dirty-rect clips).
   ends = with_colours(inks[1]) do
     # The close, minimise and zoom buttons sit over the first 84px. In full screen they're hidden, and the buttons slide left.
     Row(fixed(over), height(grow=grow), padding(0px, 8px, 0px, mac_buttons_room(e)), child_gap=2px,
@@ -263,13 +261,12 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # While a web page's card runs up to the window's top, the bar is in two pieces: the left end, over the agent's pane,
   # and the right end, a BarEnd over the panel at the right. The page between them takes the clicks. See `card_high`.
   if on_pane && card_high(e)
-    part == :right && return Row(height(bh), name="Bar end", mark(inks[3])...,
-                                 Row(height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...),
-                                 mark(nothing)...)
-    return Row(fixed(over), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., ends, mark(nothing)...)
+    part == :right && return Row(height(bh), name="Bar end",
+                                 colour_scope(inks[3], Row(height(grow=grow), justify=Alignment.End, padding(card_top, 10px, 0px, 0px), bar_ends(side)...)))
+    return Row(fixed(over), height(bh), name="TopBar", offset_y=bar_top(e), colour_scope(inks[1], ends))
   end
   part == :right && return Box()   # the bar is in one piece, so its right end is in the TopBar
-  inpage && return Row(fixed(left + room), height(bh), name="TopBar", offset_y=bar_top(e), mark(inks[1])..., start, mark(nothing)...)
+  inpage && return Row(fixed(left + room), height(bh), name="TopBar", offset_y=bar_top(e), colour_scope(inks[1], start))
   right_end = bar_ends(side)
   # Beside the outline, the ladder is at the page's right edge, and the bar's other buttons still lie over the
   # outline. While its menu is open, it stays where it was. See `ladder_place`.
@@ -302,13 +299,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   mid_box = with_colours(() -> on_pane ? Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true) :
                                          Box(width(grow=grow), height(grow=grow), padding(card_top, 0px, 0px, 0px), clip=true, crumb), inks[2])
   bar = Row(short ? fixed(wide) : width(grow=grow), height(bh), name="TopBar", offset_y=bar_top(e))
-  with_children!(bar, mark(inks[1]))
-  with_children!(bar, (start,))
-  with_children!(bar, mark(inks[2]))
-  with_children!(bar, (mid_box,))
-  with_children!(bar, mark(inks[3]))
-  with_children!(bar, (right_row,))
-  with_children!(bar, mark(nothing))
+  with_children!(bar, (colour_scope(inks[1], start), colour_scope(inks[2], mid_box), colour_scope(inks[3], right_row)))
 end
 
 """

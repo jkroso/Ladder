@@ -1,10 +1,12 @@
 # The page's lines, laid out: where the page starts, how wide its text is, and an item for each line and block
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
+@use "github.com/jkroso/UI.jl" epoch padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
 @use "../markdown" Kind Line isdivider front_matter MATTER TOML_MATTER MATH
 @use "../markdown" COMMENT wide_above
 @use "../blocks/sheet" parts
+@use "../blocks/calc_async" CALC_GEN
+@use "../code/givers" block_names_ver
 @use "../files/eml" => Eml
 @use "../base" exports...
 @use "../blocks/math_view" exports...
@@ -203,7 +205,8 @@ end
 text_key(e, b, room) =
   (objectid(b), b.path, b.version, b.caret, b.anchor, b.reading, b.fixed, b.plain,
    block_selection(b), picked(b), e.width, room, body(e), e.look, e.theme,
-   e.code_font, e.code_weight, e.code_scale, e.indent, notes_stamp(e), Base.get_world_counter())
+   e.code_font, e.code_weight, e.code_scale, e.indent, notes_stamp(e), epoch[],
+   objectid(b.lines), length(b.lines))
 
 # Prove eligibility only when a second frame asks for the same layout. Typing
 # successive characters should never add a scan to the ordinary layout pass.
@@ -345,6 +348,11 @@ build_page_layout(chunks::Vector{PageChunk}, b::Buffer, ks::Vector{Line}, opens,
              b.caret[1], b.anchor[1], picked(b), skey, all_st, full_key)
 end
 
+"True when an item's layout height depends only on rich_layout_key (no self-resizing interactive widget)."
+reusable_rich_item(it::Item) =
+  it.content isa Flow || it.content isa Sheet || it.content isa Grid ||
+  (it.content isa Live && it.content.node isa ChartView && !it.content.node.sourcing)
+
 reusable_text(e) = begin
   b = e.buf
   pc = page_cache(e, b)
@@ -407,6 +415,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   pc.text_region = nothing
   n::Int = length(b.lines)
   can_chunk = key !== nothing && n >= PAGE_CHUNK_MIN
+  rich_base = key
   if can_chunk
     prev_pl = pc.chunk_layout
     if prev_pl isa PageLayout && prev_pl === e.layout && prev_pl.all_static && prev_pl.full_key == key
@@ -419,6 +428,14 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
       return e.layout
     end
     key = nothing
+  end
+  rich_key = rich_base !== nothing ? (rich_base, b.caret, b.anchor, sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[],
+                                      block_names_ver(e), pointed(e), scrub_preview(e), e.scroll.offset, window_size(e)[2]) : nothing
+  if rich_key !== nothing && !isempty(e.layout)
+    prev_rich = get(e.flows, (:rich_layout, b.path), nothing)
+    if prev_rich isa Tuple && prev_rich[1] === e.layout && prev_rich[2] == rich_key
+      return e.layout
+    end
   end
   unlist!(doc)
   items = Item[]
@@ -844,7 +861,13 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   if key !== nothing && cache !== nothing && sent === nothing && length(items) == length(b.lines)
     pc.text_region = TextRegion(key, WeakRef(items), false)
   end
-  e.layout = slide_items(e, items)   # while the page shows as slides, only the items of one slide
+  out_layout = slide_items(e, items)   # while the page shows as slides, only the items of one slide
+  if rich_key !== nothing && out_layout === items && !isempty(items) && all(reusable_rich_item, items)
+    e.flows[(:rich_layout, b.path)] = (out_layout, rich_key)
+  else
+    delete!(e.flows, (:rich_layout, b.path))
+  end
+  e.layout = out_layout
 end
 
 # --- parts that are wider than the text ------------------------------------------------

@@ -11,11 +11,12 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor placed! with_clip Icon click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" inputs paint_key padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor placed! with_clip Icon click_starts! click_ends!
 @use "../files/pictures" picture
 @use "../html" escape
 @use "../html_runtime" need! stepped
 @use "../markdown" Kind tablecells
+@use "./calc_async" CALC_GEN
 @use "./sheet" folded
 @use "github.com/jkroso/Units.jl" => Units
 @use "./chart" => Charts
@@ -185,7 +186,7 @@ comes to, and a cell with a sum in it holds what the sum shows. `headed` is true
 page_tables(e) = begin
   b = e.buf
   slot = (:tables, b.path)
-  ver = (b.version, table_reads[], sums_run[], page_day(e))
+  ver = (b.version, table_reads[], sums_run[], CALC_GEN[], page_day(e))
   hit = get(e.flows, slot, nothing)
   hit isa Tuple && hit[1] == ver && return hit[2]
   ks = kinds(b)
@@ -324,12 +325,29 @@ cell_amount(e, i::Int, col::Int, text::AbstractString) = begin
   y isa Units.Unit ? y : nothing
 end
 
+"True when two `Charts.Data` snapshots hold the exact same chart data."
+same_chart_data(a::Charts.Data, b::Charts.Data) =
+  a.problem == b.problem && a.labels == b.labels && a.before == b.before && a.after == b.after &&
+  a.more == b.more && a.apart == b.apart && a.colours == b.colours && a.x == b.x && a.y == b.y &&
+  a.days_from == b.days_from && a.tables == b.tables && a.within == b.within &&
+  length(a.series) == length(b.series) &&
+  all(i -> (sa = a.series[i]; sb = b.series[i]; sa.name == sb.name && sa.before == sb.before && sa.after == sb.after && sa.values == sb.values), eachindex(a.series))
+
 "What the chart shows. It's worked out again when the page has changed."
 shown!(v::ChartView) = begin
   e = editor(v)
-  key = (e.buf.version, v.first, v.lines, table_reads[], sums_run[], page_day(e), objectid(v.table))
-  (v.shown !== nothing && v.shown[1] == key) || (v.shown = (key, chart_data(e, v)))
-  v.shown[2]
+  key = (e.buf.version, v.first, v.lines, table_reads[], sums_run[], CALC_GEN[], page_day(e), objectid(v.table))
+  if v.shown !== nothing && v.shown[1] == key
+    return v.shown[2]
+  end
+  d = chart_data(e, v)
+  prev = v.shown !== nothing ? v.shown[2] : nothing
+  if prev isa Charts.Data && same_chart_data(prev, d)
+    v.shown = (key, prev)
+    return prev
+  end
+  v.shown = (key, d)
+  d
 end
 
 "How wide `text` is in the font of a chart's words, at the size `size`"
@@ -737,6 +755,17 @@ those times.
 """
 chart_buttons_shown(v::ChartView) = ishovered(v) || chart_list_open(v)
 
+chart_animating(v::ChartView) = (f = v.flight; f isa Opening || (f !== nothing && f.start != 0))
+
+inputs(v::ChartView) = begin
+  (chart_buttons_shown(v) || v.sourcing) && return nothing
+  e = editor(v)
+  d = shown!(v)
+  (objectid(d), isempty(d.problem) ? "" : d.problem, v.spec.title, v.spec.kind,
+   v.table === nothing, chart_tab(v), e.zoom, e.theme, e.look,
+   colours.bg, colours.ink, colours.dim, colours.float, colours.line, colours.accent)
+end
+
 describe(v::ChartView) = begin
   e = editor(v)
   d = shown!(v)
@@ -780,6 +809,7 @@ act!(v::ChartView, action, w) = begin
   handled
 end
 
+inputs(a::PlotArea) = (plot_height(a.of),)
 describe(a::PlotArea) = Box(width(grow=grow), height(plot_height(a.of)))
 
 "How tall the chart `v` is: a pie, bars and lines with room for the names of their axes, a heatmap as tall as its squares make it, a ridgeline, a waffle or a slope chart with room for each row, a violin chart or a box plot, or sparklines with a row for each few columns"
@@ -964,6 +994,16 @@ draw_marks_local(ctx, marks, hot=nothing; lit=0, paint=NO_PAINT) = begin
     m.kind == :tile && m.style == :tile && (hot === m || (hot === nothing && lit > 0 && m.label == lit)) || continue
     round_box(ctx, m.at[1] + 0.75, m.at[2] + 0.75, m.at[3] - 1.5, m.at[4] - 1.5, Charts.tile_corner(m); line=RGBA(colours.ink, 0.55), wide=1.5)
   end
+end
+
+paint_key(a::PlotArea, ui::ConcreteRect) = begin
+  v = a.of
+  v.box = (num(ui.left), num(ui.top), num(ui.width), num(ui.height))
+  (ishovered(a) || chart_animating(v) || haskey(v.parts, :colours)) && return :always
+  e = editor(v)
+  d = shown!(v)
+  (objectid(d), v.spec.kind, ui.width, ui.height, chart_tab(v), v.focus, spark_row(v, a),
+   e.zoom, v.spec.colours, pointed(e), colours.bg, colours.ink, colours.dim, colours.accent)
 end
 
 draw(ctx, size, ui::ConcreteRect, a::PlotArea) = begin

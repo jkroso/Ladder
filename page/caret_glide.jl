@@ -119,7 +119,42 @@ end
   since < 0.5 || mod(since - 0.5, 1.0) >= 0.5
 end
 
-"Compute the document caret visibility, padded bounding rect, and glide state, or `:complex` for Grid/Sheet carets."
+"Compute the caret visibility, padded bounding rect, and glide state for Flow `f` at `(origin_x, origin_y)`."
+flow_caret_info(e, b::Buffer, f::Flow, origin_x::px, origin_y::px, text_left::px, text_top::px, on::Bool, now::Float64) = begin
+  k, cx = spot(f, b.caret[2])
+  high = f.size * 1.25
+  to_x = num(origin_x + cx)
+  to_y = num(origin_y + line_top(f, k) + (f.lines[k].high - high) / 2)
+  to_h = num(high)
+  x0 = num(text_left) + to_x - 0.75
+  y0 = num(text_top) + to_y
+  x1, y1 = x0 + 1.5, y0 + to_h
+  moving = false
+  g = get(e.glides, 1, nothing)
+  if g !== nothing && e.glide && g.buf == objectid(b)
+    will_start = g.key != (b.caret, b.version) && (e.by_step || g.key[2] != b.version)
+    in_flight = g.from != g.to && now - g.left_at < GLIDE_TIME
+    if will_start || in_flight
+      moving = true
+      cur_at = glided(g, now)
+      gx0 = num(text_left) + cur_at[1] - 0.75
+      gy0 = num(text_top) + cur_at[2]
+      gx1 = gx0 + 1.5
+      gy1 = gy0 + cur_at[3]
+      x0 = min(x0, gx0); y0 = min(y0, gy0)
+      x1 = max(x1, gx1); y1 = max(y1, gy1)
+      if in_flight
+        tx0 = num(text_left) + g.to[1] - 0.75
+        ty0 = num(text_top) + g.to[2]
+        x0 = min(x0, tx0); y0 = min(y0, ty0)
+        x1 = max(x1, tx0 + 1.5); y1 = max(y1, ty0 + g.to[3])
+      end
+    end
+  end
+  (on || moving, (x0 - 3.0, y0 - 3.0, (x1 - x0) + 6.0, (y1 - y0) + 6.0), moving)
+end
+
+"Compute the document caret visibility, padded bounding rect, and glide state, or `:complex` for Grid carets."
 doc_caret_info(e, text_left::px, text_top::px, now::Float64) = begin
   b = e.buf
   (caretless(b) || readonly(b)) && return (false, nothing, false)
@@ -133,40 +168,13 @@ doc_caret_info(e, text_left::px, text_top::px, now::Float64) = begin
     if it.content isa Grid
       gridcell(it.content, b.caret) === nothing || return :complex
     elseif it.content isa Sheet
-      return :complex
+      s = it.content
+      r = findfirst(==(b.caret[1]), s.rows)
+      r === nothing && continue
+      f, dx = cellflow(s, r, nearest(s.cells[r], b.caret[2]))
+      return flow_caret_info(e, b, f, item_room(e, it)[1] + dx, it.top + row_top(s, r), text_left, text_top, on, now)
     elseif it.first == b.caret[1] && it.content isa Flow
-      f = it.content
-      k, cx = spot(f, b.caret[2])
-      high = f.size * 1.25
-      to_x = num(cx)
-      to_y = num(it.top + line_top(f, k) + (f.lines[k].high - high) / 2)
-      to_h = num(high)
-      x0 = num(text_left) + to_x - 0.75
-      y0 = num(text_top) + to_y
-      x1, y1 = x0 + 1.5, y0 + to_h
-      moving = false
-      g = get(e.glides, 1, nothing)
-      if g !== nothing && e.glide && g.buf == objectid(b)
-        will_start = g.key != (b.caret, b.version) && (e.by_step || g.key[2] != b.version)
-        in_flight = g.from != g.to && now - g.left_at < GLIDE_TIME
-        if will_start || in_flight
-          moving = true
-          cur_at = glided(g, now)
-          gx0 = num(text_left) + cur_at[1] - 0.75
-          gy0 = num(text_top) + cur_at[2]
-          gx1 = gx0 + 1.5
-          gy1 = gy0 + cur_at[3]
-          x0 = min(x0, gx0); y0 = min(y0, gy0)
-          x1 = max(x1, gx1); y1 = max(y1, gy1)
-          if in_flight
-            tx0 = num(text_left) + g.to[1] - 0.75
-            ty0 = num(text_top) + g.to[2]
-            x0 = min(x0, tx0); y0 = min(y0, ty0)
-            x1 = max(x1, tx0 + 1.5); y1 = max(y1, ty0 + g.to[3])
-          end
-        end
-      end
-      return (on || moving, (x0 - 3.0, y0 - 3.0, (x1 - x0) + 6.0, (y1 - y0) + 6.0), moving)
+      return flow_caret_info(e, b, it.content, 0px, it.top, text_left, text_top, on, now)
     end
   end
   (false, nothing, false)
@@ -177,13 +185,29 @@ paint_bounds(d::Document, ui::ConcreteRect) = begin
   (0.0, num(ui.top), num(window_size(e)[1]), num(ui.height))
 end
 
-"Full-width horizontal band covering source line `line` in `d`, or nothing if unavailable."
+"Full-width horizontal band covering source line `line` (or the edited row of its sheet) in `d`, or nothing if unavailable."
 doc_line_band(e::Editor, text_top::px, line::Int) = begin
   (isempty(e.layout) || !(1 <= line <= length(e.buf.lines))) && return nothing
   it = item(e, line)
-  (it.first == line && it.last == line) || return nothing
   w, _ = window_size(e)
-  (0.0, num(text_top + it.top) - 2.0, num(w), num(it.tall) + 4.0)
+  if it.first == line && it.last == line
+    return (0.0, num(text_top + it.top) - 2.0, num(w), num(it.tall) + 4.0)
+  elseif it.content isa Sheet
+    s = it.content
+    r = findfirst(==(line), s.rows)
+    r === nothing && return (0.0, num(text_top + it.top) - 2.0, num(w), num(it.tall) + 4.0)
+    return (0.0, num(text_top + it.top + row_top(s, r)) - 2.0, num(w), num(s.heights[r]) + 4.0)
+  end
+  nothing
+end
+
+"Sheet layout geometry signature for the caret's sheet (if any), so column-width or height changes trigger a full repaint."
+doc_sheet_geom(e::Editor, line::Int) = begin
+  (isempty(e.layout) || !(1 <= line <= length(e.buf.lines))) && return nothing
+  it = item(e, line)
+  it.content isa Sheet || return nothing
+  s = it.content
+  (it.first, it.last, it.tall, s.name_w, s.left, s.right, length(s.rows))
 end
 
 paint_key(d::Document, ui::ConcreteRect) = begin
@@ -212,6 +236,7 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   win_keys = w === nothing ? Keys() : w.keys
   has_pair = !(caretless(b) || readonly(b)) && win_focus && caret_pair(e) !== nothing
   line_rect = doc_line_band(e, text_top, b.caret[1])
+  sheet_geom = doc_sheet_geom(e, b.caret[1])
   ks_id = objectid(kinds(b))
   opens_id = b.view == :code ? objectid(string_opens(b)) : UInt(0)
   (env=(objectid(b), b.path, b.view, b.reading, b.plain,
@@ -226,6 +251,7 @@ paint_key(d::Document, ui::ConcreteRect) = begin
    ks_id=ks_id,
    opens_id=opens_id,
    line_rect=line_rect,
+   sheet_geom=sheet_geom,
    scroll=e.scroll.offset,
    caret_on=caret_on,
    caret_rect=caret_rect,
@@ -264,7 +290,7 @@ paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
   b = e.buf
   if prev.ver != cur.ver
     # Single-line edit whose height and syntax state did not shift any other line
-    (prev.caret[1] == cur.caret[1] && prev.line_rect[4] == cur.line_rect[4]) || return nothing
+    (prev.caret[1] == cur.caret[1] && prev.line_rect[4] == cur.line_rect[4] && prev.sheet_geom == cur.sheet_geom) || return nothing
     ch = change_since(b, prev.ver, prev.nlines)
     (ch !== nothing && !ch.lookback && ch.head + ch.tail >= cur.nlines - 1) || return nothing
   end

@@ -44,7 +44,8 @@
 @use Skia
 @use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of handled draw ishovered cursor redraw_in! nswindow paint_key
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of handled draw draw_enter draw_exit ishovered cursor redraw_in! nswindow paint_key
+@use "github.com/jkroso/UI.jl/Interface/abstract" UI
 @use "github.com/jkroso/UI.jl/Interface/draw" box_path
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg with_pool send
 @use Colors: RGBA
@@ -58,7 +59,7 @@ export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_h
        current_agent_pane, agent_pane, agent_panes,
        agent_mode, ShownTab, shown_tab, others_in_agent_mode, agent_shows, outline_room, menu_room, agent_wide, page_card_wide, page_card_setting, page_shape_wide,
        page_card!, page_card_span, page_card_round, glass_colour, glass, on_glass, PANE_COLOURS, PAGE_KEPT, colours_over,
-       pane_dark, over_colours!, with_colours, with_pane_colours, PaneColours, ColourMark, pane_mark,
+       pane_dark, over_colours!, with_colours, with_pane_colours, PaneColours, ColourMark, ColourScope, colour_scope, pane_mark,
        agent_body, GLASS_ALPHA, GLASS_BLUR, see_through, SURFACE_OPACITY, see_through!, glass_window!,
        blur_behind!, AgentMode, web_card, name_on_pane, card_high, card_top, CardDragged
 
@@ -141,6 +142,7 @@ part. `inside` is what it shows, which `pane_foot` makes on each frame.
   of::Any = nothing
   inside::Any = nothing
 end
+inputs(s::PaneSlot) = (objectid(s.inside),)
 describe(s::PaneSlot) = s.inside
 
 """
@@ -404,6 +406,7 @@ wide as its column, so that it's drawn whenever what's beside it is.
   on::Bool = true
   across::Bool = false
 end
+inputs(c::PaneColours) = (c.on, c.across)
 describe(c::PaneColours) = c.across ? Box(width(grow=grow), height(1px)) : Box(fixed(1px), height(grow=grow))
 paint_key(::PaneColours, ui::ConcreteRect) = :none
 draw(ctx, size, ui::ConcreteRect, c::PaneColours) = (over_colours!(c.on ? PANE_COLOURS : nothing); nothing)
@@ -416,9 +419,19 @@ wide and as tall as its row, as `PaneColours` is.
 @def mutable struct ColourMark <: SemanticUI
   palette::Any = nothing
 end
+inputs(c::ColourMark) = (c.palette,)
 describe(c::ColourMark) = Box(fixed(1px), height(grow=grow))
 paint_key(::ColourMark, ui::ConcreteRect) = :none
 draw(ctx, size, ui::ConcreteRect, c::ColourMark) = (over_colours!(c.palette); nothing)
+
+"Scoped draw colour palette tag on a container: sets `palette` on `draw_enter` and restores on `draw_exit`, safe under partial dirty-rect clips."
+struct ColourScope <: UI
+  palette::Any
+end
+paint_key(::ColourScope, ui::ConcreteRect) = :none
+draw_enter(ctx, ui::ConcreteRect, c::ColourScope) = Some(over_colours!(c.palette))
+draw_exit(ctx, ui::ConcreteRect, c::ColourScope, saved::Some) = (over_colours!(something(saved)); nothing)
+colour_scope(p, geo) = p === nothing ? geo : (geo.from = ColourScope(p); geo)
 
 "The mark that turns the panes' colours on, or off, in a row of the window while it's in agent mode. Nothing when `dark` is false."
 pane_mark(dark::Bool, on::Bool) = dark ? (PaneColours(on=on),) : ()
@@ -448,6 +461,8 @@ end
 # window, and one to the right gives the agent more. Two clicks give the card a
 # page's shape again. A short line shows in the gap while the mouse is on it.
 
+inputs(c::CardEdge) = (ishovered(c),)
+
 describe(c::CardEdge) = begin
   Box(width(EDGE_W), height(grow=grow), Alignment.Center, name="Card edge",
     (ishovered(c) ? (Box(width(3px), height(44px), radius(2px), background(RGBA(1, 1, 1, 0.32))),) : ())...)
@@ -470,6 +485,13 @@ onmouse(c::CardEdge, ev::MouseMove) = begin
   left, wide = page_card_span(e)
   page_card!(e, left + wide - (ev.position[1] - c.grab))   # the card's right edge stays where it is
   handled
+end
+
+inputs(c::PageCard) = begin
+  e = editor(c)
+  fb = full_block(e)
+  (page_card_wide(e), page_card_round(e), under_bar(e) - card_top(e),
+   bar_tint(e), fb === nothing ? UInt(0) : objectid(fb), colours.bg)
 end
 
 describe(c::PageCard) = begin

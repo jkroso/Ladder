@@ -248,6 +248,17 @@ end
 
 reuse_block(d, T, group::Vector{Item}, prev_parts, same_ver::Bool) = begin
   first_i, last_i = group[1].first, group[end].last
+  if prev_parts !== nothing && (T === SheetBlock || T === LiveBlock) && length(group) == 1
+    c = group[1].content
+    for x in prev_parts
+      if typeof(x) === T && length(x.items) == 1 && x.items[1].content === c
+        x.first = first_i
+        x.last = last_i
+        x.items[1] = group[1]
+        return own!(d, x)
+      end
+    end
+  end
   can_reuse = prev_parts !== nothing &&
               (T === Paragraph || T === Heading || T === List || T === CodeBlock || T === Rule || (T === Quote && same_ver))
   if can_reuse
@@ -269,9 +280,9 @@ end
 # Keep only the current viewport, never a history of scrolled-out blocks.
 blocks(d::Document, items) = begin
   e = editor(d)
-  can_cache = hosted(e) === nothing && gone_now(e) === nothing && slideshow(e) === nothing &&
+  can_cache = gone_now(e) === nothing && slideshow(e) === nothing &&
               items isa SubArray && parent(items) === e.layout && parentindices(items) == (e.shown,)
-  stable = can_cache && reusable_text(e)
+  stable = can_cache && (reusable_text(e) || hosted(e) !== nothing)
   pc = page_cache(e)
   old = can_cache ? pc.visible_blocks : nothing
   if stable && old !== nothing && old.layout.value === e.layout && old.version == e.buf.version &&
@@ -326,14 +337,22 @@ build_blocks(d, items, prev_parts=nothing, same_ver::Bool=true) = begin
   out
 end
 
-# layout! detaches the previous children via unlist!(d). When Editor skips
-# describe/layout on a stationary/blink frame, children stay attached and
-# Document can reuse its geometry directly.
+# layout! detaches the previous children via unlist!(d) when the layout changes.
+# When layout! reuses e.layout (static text, rich sheet/chart pages, or hosted
+# agent replies/fields), children stay attached and Document reuses its geometry
+# while UI.jl's refresh! still updates any unmemoized embedded blocks.
 inputs(d::Document) = begin
-  getfield(d, :firstchild) === nothing && return nothing
   e = editor(d)
-  (reusable_text(e) && gone_now(e) === nothing) || return nothing
-  (objectid(e.layout), e.buf.version, e.scroll.offset, window_size(e)[2], wraps(e), e.width, e.reach)
+  gone_now(e) === nothing || return nothing
+  (objectid(e.layout), e.buf.version, e.scroll.offset, hosted(e) === nothing ? window_size(e)[2] : 0px, wraps(e), e.width, e.reach, e.theme, e.look)
+end
+
+inputs(b::LiveBlock) = begin
+  e = editor(b)
+  gone_now(e) === nothing || return nothing
+  # Extension blocks defined in a newer world need `live_part`'s `Base.invokelatest` path until the next top-level world.
+  Base.tls_world_age() < Base.get_world_counter() && !(b.items[1].content.node isa ChartView) && return nothing
+  (objectid(b.items[1].content), overhang(b), e.width)
 end
 
 const DirectBlock = Union{Paragraph,Heading,List,Quote,CodeBlock,Rule}
@@ -364,6 +383,9 @@ inputs(b::DirectBlock) = begin
   e = editor(b)
   gone_now(e) === nothing || return nothing
   code = b isa CodeBlock ? (wide_code_at(e, b.first), alone_lines(e) !== nothing) : nothing
+  if hosted(e) !== nothing && overhang(b) == 0px && direct_flow_block(e, b)
+    return (b.seq, e.width, e.theme, e.look, code)
+  end
   (b.seq, e.width, e.theme, e.look, code, colours.bg, colours.ink,
    colours.line, colours.block, colours.accent, colours.chip, colours.chip_line, colours.marker)
 end
@@ -485,7 +507,7 @@ spill(items) = maximum(it -> it.content isa Live ? -overhang(it.content) : it.co
 
 describe(d::Document) = begin
   e = editor(d)
-  reusable_text(e) && unlist!(d)
+  unlist!(d)
   items = e.layout
   total = isempty(items) ? 0px : lowest(e, items)
   _, h = window_size(e)
@@ -614,11 +636,12 @@ page_bottom(e, @nospecialize(o)) = nothing
 
 inputs(p::Page) = begin
   e = editor(p)
-  (reusable_text(e) && !nofile(e) && page_object(e) === nothing &&
-   !html_shown(e) && !term_shown(e) && !chat_shown(e) && !bytes_page(e.buf) &&
-   !has_comments(e) && e.guide == 0 && page_foot(e) === nothing) || return nothing
+  (!nofile(e) && e.buf.view in (:markdown, :code, :text) && page_object(e) === nothing &&
+   page_cover(e) === nothing && !html_shown(e) && !term_shown(e) && !chat_shown(e) && !bytes_page(e.buf) &&
+   !has_comments(e) && e.guide == 0 && page_foot(e) === nothing &&
+   (reusable_text(e) || getfield(node!(Document, e, :document), :firstchild) !== nothing)) || return nothing
   (wraps(e), numbered(e.buf), page_top(e), page_x(e), right_room(e), page_bottom(e),
-   gutter(e), sideways(e), outline_shows(e), e.width, window_size(e))
+   gutter(e), sideways(e), outline_shows(e), e.width, window_size(e), e.theme, e.look, colours.bg)
 end
 
 describe(p::Page) = begin
