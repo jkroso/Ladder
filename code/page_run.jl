@@ -48,7 +48,8 @@
 @use "../base" exports...
 @use "../blocks/live_view" present_inline problems
 @use "./run_code" workspace made_workspace
-@use "./givers" forget! forget_gone! name_givers uses_any block_names_ver code_given
+@use "./givers" forget! forget_gone! uses_any block_names_ver code_given
+@use "./code_names" page_bounds
 @use "../blocks/sleep" given_names given_version block_waits_now will_give_now takes_now take_now! follow_now! sleepers_tick! print_of
 
 export PageRun, page_run, page_tick!, page_steps, wait_page!
@@ -447,16 +448,13 @@ again!(e, run::PageRun, steps::Vector{Step}, from::Int) = begin
   e
 end
 
-"The names that the page's `julia` code blocks give"
-code_given(e) = begin
-  b = e.buf
-  ks = kinds(b)
-  out = Set{Symbol}()
-  for (name, places) in name_givers(e)
-    any(((from, _),) -> 1 <= from[1] <= length(ks) && ks[from[1]].kind == Kind.code, places) && push!(out, Symbol(name))
-  end
-  out
-end
+"""
+The names that the page's Julia code gives: its `julia` blocks, and the blocks
+of Julia code like `ui` and `result`. Not the rows of a sheet, though their
+lines are in a fence too: the run gives those, and takes them back before the
+sheet runs again.
+"""
+code_given(e) = Set{Symbol}(Symbol(x.name) for x in page_bounds(e) if x.span === nothing && !startswith(x.name, '@'))
 
 """
 Let each block that the run gave its values to go on with its work, and

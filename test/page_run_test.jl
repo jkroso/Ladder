@@ -295,6 +295,34 @@ end
   @test went_wrong(e, "k + 1")
 end
 
+@testset "a sum under a sheet follows the sheet after the window showed another file and came back" begin
+  # The run starts afresh when the page shows again, and a sheet's names were kept in the page's module as the
+  # names of its `julia` code are, so the sum read the value from before for good while the sheet showed the new one
+  path = page("back.md", """
+  # Back
+
+  ```sheet
+  Price = 3
+  Total = price * 2
+  ```
+
+  It costs !`total` in all.
+  """)
+  other = page("other.md", "# Other\n\nWords.\n")
+  e = K.build_editor(path)
+  w = Window(e, size=(1000px, 500px))
+  (; frames) = drive(w)
+  @test settle(e, frames)
+  @test shows(e, "total") == "6"
+  K.open!(e, other); frames(3)
+  K.open!(e, path)
+  @test settle(e, frames)
+  @test shows(e, "total") == "6"
+  reline!(e, 4, "Price = 5")
+  @test settle(e, frames)
+  @test shows(e, "total") == "10"
+end
+
 finally
   K.CALC_ASYNC[] = was_async
 end
