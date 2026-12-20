@@ -13,7 +13,7 @@
 @use "../buffer" RUN_WAIT load
 @use "../blocks/calc_async" calcs_run
 
-export PAGE_ASYNC, page_async, LAYOUT_BUDGET, OPEN_INLINE_WAIT,
+export PAGE_ASYNC, FORCE_SYNC_PAGE, with_sync_page, page_async, LAYOUT_BUDGET, OPEN_INLINE_WAIT,
        PAGE_READER, LIST_READER,
        PageLoadState, page_load_state, page_load_gen!, page_load_current,
        page_pending, page_pending_view, page_loading, PAGE_LOADING_HOOKS, wake_page!, wait_page_load!,
@@ -40,11 +40,18 @@ const PAGE_READER = Ref{Function}(load)
 "Optional testable hook `(folder, hidden) -> names_or_objects` for async `list_files!`."
 const LIST_READER = Ref{Any}(nothing)
 
+"Task-local override forcing synchronous page/block evaluation (e.g. HTML export and PDF printing)."
+const FORCE_SYNC_PAGE = Base.ScopedValues.ScopedValue(false)
+
+"Run `f()` with async page loading disabled, even when `PAGE_ASYNC[] === true`."
+with_sync_page(f) = Base.ScopedValues.with(f, FORCE_SYNC_PAGE => true)
+
 "True when page loading for editor `e` should run asynchronously."
 page_async(e) = begin
+  (FORCE_SYNC_PAGE[] || e.buf.caret[1] == 0) && return false
   mode = PAGE_ASYNC[]
   mode isa Bool && return mode && Threads.nthreads(:default) >= 1 && hosted(e) === nothing
-  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && hosted(e) === nothing && on_screen(e) && e.buf.caret[1] != 0
+  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && hosted(e) === nothing && on_screen(e)
 end
 
 "Per-editor state for generation-based cancellation and pending async page work."

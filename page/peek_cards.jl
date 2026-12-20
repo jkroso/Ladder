@@ -153,6 +153,7 @@ peek!(e, w, found) = begin
   line, lo, hi = found
   it = item(e, line)
   f = it.content::Flow
+  isempty(f.lines) && return
   k, x = spot(f, lo)
   _, x2 = spot(f, hi)
   top = e.origin[2] + it.top + line_top(f, k)
@@ -618,8 +619,10 @@ inline_tick!(e) = begin
   end
   # A live block that uses a name that went runs again too. What it made is kept until then, as `rerun!` keeps it.
   isempty(gone) || for k in collect(keys(e.nodes))
-    (k isa Tuple && length(k) == 3 && k[1] == :live && k[2] == b.path && uses_any(k[3], gone)) || continue
-    e.nodes[(:replaced, k)] = pop!(e.nodes, k)
+    (k isa Tuple && length(k) == 3 && k[2] == b.path &&
+     (k[1] === :live || (k[1] === :live_async && !haskey(e.nodes, (:live, k[2], k[3])))) &&
+     uses_any(k[3], gone)) || continue
+    invalidate_live!(e, (:live, k[2], k[3]))
   end
   # A sum that the page no longer has is forgotten too, so that it runs if it comes back
   for k in collect(keys(e.nodes))

@@ -300,6 +300,8 @@ end
 "A sleeping block is a card when it's selected, as most blocks that sleep are when they're awake: see `pick_look`"
 pick_look(::SleepView, high) = :shadow
 
+block_deferred(s::SleepView) = s.live !== nothing && in_latest(block_deferred, s.live)
+
 """
 How far the card that says a block is loading is from the block's top and right
 edges. It's as near as a block's own button in that corner, like a board's

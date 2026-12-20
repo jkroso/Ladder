@@ -16,7 +16,7 @@ caret_span(e) = begin
   line, col = e.buf.caret
   it = item(e, line)
   c = it.content
-  if c isa Flow
+  if c isa Flow && !isempty(c.lines)
     k = spot(c, col)[1]
     top = it.top + line_top(c, k)
     (top, top + c.lines[k].high)

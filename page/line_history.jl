@@ -107,7 +107,8 @@ line_tick!(e) = begin
     return nothing
   end
   it = item(e, a.line)
-  spot = (e.origin[1] + sideways(e) - gutter(e), e.origin[2] + it.top, gutter(e) - NUMBER_GAP / 2, it.content isa Flow ? it.content.lines[1].high : it.tall)
+  h = it.content isa Flow && !isempty(it.content.lines) ? it.content.lines[1].high : it.tall
+  spot = (e.origin[1] + sideways(e) - gutter(e), e.origin[2] + it.top, gutter(e) - NUMBER_GAP / 2, h)
   # The words look as a tooltip does. They stay while the mouse moves, which a tooltip doesn't.
   l = kinds(b)[a.line]
   lang = l.kind == Kind.code ? shared_lang(l.lang) : ""

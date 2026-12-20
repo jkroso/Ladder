@@ -6,6 +6,7 @@
 @use Colors: @colorant_str
 @use "../base" exports...
 @use "../blocks/live_view" USUAL share! reads! default_app!
+@use "../agent/for_agents" on_main
 @use "../term/terminal_view" TERM_BELLS term_setting! term_choice
 @use "../agent/kinds" AGENT_KINDS agent_listed! listed_agents
 @use "../folders/news_page" NEWS_PRUNED
@@ -67,7 +68,7 @@ sandbox(e) = begin
     Core.eval(m, :(const $(Symbol(s.page, :!)) = $(page_setter(e, s))))
   end
   # ... and the weights that the font of the page's text has, by name, like "Light" and "Regular"
-  Core.eval(m, :(const page_weights = $(() -> (reads!(e, :font); [w.label for w in text_weights(e.font)]))))
+  Core.eval(m, :(const page_weights = $(() -> on_main(() -> (reads!(e, :font); [w.label for w in text_weights(e.font)])))))
   # ... and when the top bar can hide, by the names that the settings page gives each choice
   Core.eval(m, :(const bar_hidings = $(() -> [hiding_name(how) for how in HIDINGS])))
   # ... and when the blocks that cost a lot to start start, by the names that the settings page gives each choice
@@ -79,10 +80,10 @@ sandbox(e) = begin
   Core.eval(m, :(const agent_listed = $(name -> (reads!(e, :agents); reads!(e, :ai); String(name) in listed_agents(e)))))
   Core.eval(m, :(const agent_listed! = $((name, on) -> agent_listed!(e, String(name), Bool(on)))))
   # ... and the fonts that code can have, by name. `code_family(name)` gives the font's own name, to draw the name in.
-  Core.eval(m, :(const code_fonts = $(() -> font_label.(unique([code_fonts(); e.code_font])))))
+  Core.eval(m, :(const code_fonts = $(() -> on_main(() -> font_label.(unique([code_fonts(); e.code_font]))))))
   Core.eval(m, :(const code_family = $(name -> font_family(String(name)))))
   # ... and the weights that the font of code has, by name
-  Core.eval(m, :(const code_weights = $(() -> (reads!(e, :code_font); [w.label for w in text_weights(e.code_font)]))))
+  Core.eval(m, :(const code_weights = $(() -> on_main(() -> (reads!(e, :code_font); [w.label for w in text_weights(e.code_font)])))))
   # ... and the terminal's: the caret's shape, "block", "bar" or "underline", and whether it blinks; whether what the
   # mouse selects is copied; whether ⌥ is a Meta key; what a program's bell does, "flash", "sound" or "none"; and
   # how many lines of the past a terminal keeps; and whether a program that said how to start again does so when
@@ -105,15 +106,15 @@ sandbox(e) = begin
   # `key_list()` shows each command with its keys, and a click on one changes them. `keys_changed()` is true when a
   # command has other keys than the bundle's, and `key_reset!()` gives every command the bundle's keys again.
   Core.eval(m, :(const key_bundles = $(() -> String[first(b) for b in BUNDLES])))
-  Core.eval(m, :(const key_list = $(() -> own!(e, KeyList()))))
+  Core.eval(m, :(const key_list = $(() -> on_main(() -> own!(e, KeyList())))))
   Core.eval(m, :(const keys_changed = $(() -> (reads!(e, :bundle); reads!(e, :rebound); !isempty(e.rebound)))))
   Core.eval(m, :(const key_reset! = $(() -> bundle!(e, e.bundle))))
   # ... and the app that opens Markdown files: `markdown_app()` gives its name, like "Ladder", or "" when macOS can't say.
   # `default_app!()` asks macOS to make that app Ladder. It gives false when the Ladder app isn't installed.
   # `app_installed()` is true when the Ladder app is on this Mac.
-  Core.eval(m, :(const markdown_app = $(() -> (reads!(e, :app); app_name(markdown_app())))))
-  Core.eval(m, :(const app_installed = $(() -> (reads!(e, :app); !isempty(app_path())))))
-  Core.eval(m, :(const default_app! = $(() -> default_app!(e))))
+  Core.eval(m, :(const markdown_app = $(() -> on_main(() -> (reads!(e, :app); app_name(markdown_app()))))))
+  Core.eval(m, :(const app_installed = $(() -> on_main(() -> (reads!(e, :app); !isempty(app_path()))))))
+  Core.eval(m, :(const default_app! = $(() -> on_main(() -> default_app!(e)))))
   # ... and the app's own updates. `app_updates()` is true when the app gets a newer version without being asked.
   # `update_news()` says how far an update has got. `update_offer()` is what a button can do about it now, like
   # "Check now", or "" for nothing. `update!()` does that.

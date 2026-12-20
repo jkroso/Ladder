@@ -418,7 +418,7 @@ block_close!(v::ViewBlock) = begin
 end
 
 embedded(v::ViewBlock, path=v.target) = begin
-  get(v.parts, :view_deferred, false) === true && return nothing
+  get(v.parts, :view_deferred, false) === true && page_async(editor(v)) && return nothing
   had = get(v.parts, :embed, nothing)
   # Fast path when neither `path` nor `v.source` has changed since the last lookup
   if had !== nothing && had[1] == path && (had[5] === v.source || had[3] == filter(!level_line, v.source))

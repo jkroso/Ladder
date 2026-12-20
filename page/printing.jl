@@ -13,6 +13,7 @@
 @use "../code/module_view" exports...
 @use "./caret_glide" exports...
 @use "../window/toasts" exports...
+@use "./page_async" with_sync_page
 
 export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_size, print!,
        print_listener, print_panel!, print_pdf, printed, PrintedPDF, blank, pages, print_drawing!, shows_drawing
@@ -127,7 +128,7 @@ end
 Draw the page's text into a PDF for paper that's `paper` points wide and tall,
 and return the bytes of the PDF. The editor is left as it was.
 """
-print_pdf(e, paper=paper_size()) = begin
+print_pdf(e, paper=paper_size()) = with_sync_page() do
   pw, ph = paper
   b = e.buf
   caret, anchor, wrapped = b.caret, b.anchor, e.wrap

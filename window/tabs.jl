@@ -15,6 +15,7 @@
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject
 @use "../base" exports...
+@use "../blocks/calc_async" CalcSlot
 @use "../files/file_view" exports...
 @use "../code/run_code" exports...
 @use "../agent/window" exports...
@@ -322,14 +323,22 @@ evict_closed!(e, path) = begin
             (:inline_given_hash, path), (:inline_given_injected, path))
     delete!(e.nodes, k)
   end
+  dead_slots = Base.IdSet{Any}()
   for k in collect(keys(e.nodes))
     if k isa Tuple && length(k) >= 2 && k[2] == path &&
-       (k[1] in (:live, :part, :inline, :amount, :html_lines, :julia, :sheet_run, :table_tab, :db_diagram, :file_table) ||
+       (k[1] in (:live, :live_loading, :live_async, :live_gen, :pic_loading, :transclude_async,
+                 :check_calc, :sheet_cases, :sheet_calc, :inline_given_calc,
+                 :part, :inline, :amount, :html_lines, :julia, :sheet_run, :table_tab, :db_diagram, :file_table) ||
         (k[1] === :video && length(k) > 2))
-      delete!(e.nodes, k)
+      v = pop!(e.nodes, k, nothing)
+      v isa CalcSlot && push!(dead_slots, v)
     elseif k isa Tuple && length(k) == 2 && k[1] === :replaced && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path
       delete!(e.nodes, k)
     end
+  end
+  if !isempty(dead_slots)
+    slots = get(e.nodes, :calc_slots, nothing)
+    slots isa Vector && filter!(s -> !(s in dead_slots), slots)
   end
   for k in collect(keys(e.flows))
     if k isa Tuple && ((length(k) >= 2 && k[2] == path) || (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path))

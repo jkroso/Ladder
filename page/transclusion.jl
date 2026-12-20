@@ -271,6 +271,17 @@ show_part!(v::Transclusion, e, target::String) = begin
       ignored = Folders.ignored()
       reader = PAGE_READER[]
       slot = calc_slot!(e, (:transclude_async, e.buf.path, name))
+      # Expire negative (missing-target) cache entries after 2s so newly created targets are found like sync mode,
+      # and re-read if a previously installed buffer was evicted from `e.buffers`.
+      lock(slot.lock) do
+        if slot.has_done && slot.done_val isa Tuple && length(slot.done_val) == 3
+          dp, dbuf, dts = slot.done_val
+          if (dbuf === nothing && (now - (dts::Float64)) >= 2.0) || (dbuf === true && !haskey(e.buffers, dp))
+            slot.has_done = false
+            slot.done_key = nothing
+          end
+        end
+      end
       key = (e.buf.path, name, dir, root)
       val, _ = calc_run!(slot, key, () -> begin
         p = wiki_resolve(dir, name; root, ignored)
@@ -281,7 +292,7 @@ show_part!(v::Transclusion, e, target::String) = begin
         else
           nothing
         end
-        (p, buf)
+        (p, buf, time())
       end, e; fallback=() -> :loading, sync=false)
       if val === :loading
         v.loading = true
@@ -289,10 +300,16 @@ show_part!(v::Transclusion, e, target::String) = begin
         v.tall = 56px
         return v
       end
-      p, buf = val::Tuple{String,Any}
+      p, buf, ts = val::Tuple{String,Any,Float64}
       e.flows[pslot] = (p, e.buf.version, now)
-      if buf isa Buffer && !haskey(e.buffers, p)
-        e.buffers[p] = buf
+      if buf isa Buffer
+        haskey(e.buffers, p) || (e.buffers[p] = buf)
+        # Drop the Buffer reference from CalcSlot once installed so closed buffers aren't pinned forever
+        lock(slot.lock) do
+          if slot.has_done && slot.done_val isa Tuple && length(slot.done_val) == 3 && slot.done_val[2] === buf
+            slot.done_val = (p, true, ts)
+          end
+        end
       end
       p
     else

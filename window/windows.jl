@@ -585,7 +585,7 @@ end
 "True when `path` can safely be read into a `Buffer` on a background worker thread."
 async_openable(path) =
   isfile(path) && !in_browser(path) &&
-  (PAGE_READER[] !== load || ismarkdown(path) || lowercase(splitext(path)[2]) in CODE_FILES || foreign(path))
+  (PAGE_READER[] !== load || ismarkdown(path))
 
 "Invalidate any pending async file open for `e` and return the new generation number."
 cancel_pending_open!(e) = begin
@@ -688,6 +688,8 @@ open!(e, path; record=true) = begin
       st.pending_task = t
       st.pending_gen = gen
       e.buf = Buffer(path=path, fixed=true, reading=true)
+      e.layout = Item[]
+      e.shown = 1:0
       Threads.@spawn (try wait(t) catch end; wake_page!())
       redraw_in!(e, 0.02)
     end
@@ -879,7 +881,9 @@ describe(e::Editor) = begin
   # A folder's page that waits runs when the frame is made, so that no part of a frame meets code that's
   # newer than the frame. The next frame is drawn with what the page loaded.
   if !folder_pages_empty()
-    if page_async(e) && Threads.nthreads(:default) >= 2
+    if STARTUP_LOADING[]
+      redraw_in!(e, 0.05)
+    elseif page_async(e) && Threads.nthreads(:default) >= 2
       start_folder_pages_async!()
       redraw_in!(e, 0.02)
     else

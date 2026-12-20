@@ -13,7 +13,7 @@
 @use "../shared" StagedSyncDict in_latest
 @use "../markdown" Kind words
 @use "./sheet" parts
-@use "./calc_async" CALC_GEN
+@use "./calc_async" CALC_GEN CalcSlot
 @use Colors: RGBA
 @use "../host" editor scrub_deferring
 @use "../folder_page" own! node!
@@ -416,11 +416,20 @@ block_close!(v) = nothing
 evict_blocks!(e, path::AbstractString) = begin
   reg = get(e.nodes, :block_registry, nothing)
   if reg !== nothing
+    dead_slots = Base.IdSet{Any}()
     for (lang, bpath, node) in reg
       bpath == path || continue
       try in_latest(block_close!, node) catch end
       delete!(e.nodes, (:block, lang, path, node.n))
       delete!(e.flows, (:block_h, node))
+      for skey in ((:find_async, objectid(node)), (:gallery_async, objectid(node)))
+        sv = pop!(e.nodes, skey, nothing)
+        sv isa CalcSlot && push!(dead_slots, sv)
+      end
+    end
+    if !isempty(dead_slots)
+      slots = get(e.nodes, :calc_slots, nothing)
+      slots isa Vector && filter!(s -> !(s in dead_slots), slots)
     end
     filter!(x -> x[2] != path, reg)
   end

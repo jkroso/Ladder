@@ -3,6 +3,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../page/drag_number" => DragNumber
 @use "github.com/jkroso/MiniFB.jl" Window
 @use "github.com/jkroso/UI.jl" px Column frame rect scene has_image forget_image!
 @use "github.com/jkroso/UI.jl/Interface/draw" index_rects!
@@ -423,6 +424,10 @@ end
       # Warm up rendering pipeline
       Base.invokelatest(frame, w)
       K.open!(e, doc)
+      while K.page_pending(e)
+        sleep(0.005)
+        K.page_load_tick!(e)
+      end
       t0 = time()
       Base.invokelatest(frame, w)
       dt1 = time() - t0
@@ -697,6 +702,10 @@ end
       K.PIC_DECODER[] = (path, side, is_mac) -> (sleep(0.10); K.decode_imageio_bgra(path, side; is_mac=is_mac))
 
       K.open!(e, doc)
+      while K.page_pending(e)
+        sleep(0.005)
+        K.page_load_tick!(e)
+      end
       t0 = time()
       Base.invokelatest(frame, w)
       dt1 = time() - t0
@@ -1075,6 +1084,10 @@ end
     try
       @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
       K.open!(e, doc)
+      while K.page_pending(e)
+        sleep(0.005)
+        K.page_load_tick!(e)
+      end
       t0 = time()
       Base.invokelatest(frame, w)
       dt1 = time() - t0
@@ -1230,6 +1243,10 @@ end
     try
       Base.invokelatest(frame, w)
       K.open!(e, doc)
+      while K.page_pending(e)
+        sleep(0.005)
+        K.page_load_tick!(e)
+      end
       t0 = time()
       Base.invokelatest(frame, w)
       dt1 = time() - t0
@@ -1323,6 +1340,10 @@ end
     try
       Base.invokelatest(frame, w)
       K.open!(e, doc)
+      while K.page_pending(e)
+        sleep(0.005)
+        K.page_load_tick!(e)
+      end
       Base.invokelatest(frame, w)
       @test K.page_loading(e)
       @test is_estimated(e.layout[end])
@@ -1383,6 +1404,10 @@ end
     try
       Base.invokelatest(frame, w)
       K.open!(e, doc)
+      while K.page_pending(e)
+        sleep(0.005)
+        K.page_load_tick!(e)
+      end
       Base.invokelatest(frame, w)
       @test K.page_loading(e)
       @test is_estimated(e.layout[end])
@@ -1546,6 +1571,241 @@ end
     K.PIC_DECODER[] = was_decoder
     K.PAGE_ASYNC[] = was_async
     forget_image!(png_path)
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "with_sync_page, caret[1] == 0, and page_html sync export under PAGE_ASYNC" begin
+  dir = mktempdir()
+  note = joinpath(dir, "tasks.md")
+  doc = joinpath(dir, "export.md")
+  write(note, "# Tasks\n\n- [ ] Ship release alpha\n- [ ] Write changelog\n")
+  write(doc, """
+    # Export Page
+
+    ```ui
+    Text("EXPORTED_UI_MARKER")
+    ```
+
+    ```find
+    todo
+    ```
+
+    ```board
+    folder: .
+    ```
+    """)
+  was_async = K.PAGE_ASYNC[]
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(doc)
+    # Gating checks
+    @test K.page_async(e)
+    @test !K.with_sync_page(() -> K.page_async(e))
+    @test K.page_async(e)
+    saved_caret = e.buf.caret
+    e.buf.caret = (0, 0)
+    @test !K.page_async(e)
+    e.buf.caret = saved_caret
+    @test K.page_async(e)
+
+    # Export HTML directly with PAGE_ASYNC[] = true without pre-warming async slots
+    out = K.page_html(e)
+    @test occursin("EXPORTED_UI_MARKER", out)
+    @test occursin("Ship release alpha", out)
+    @test !occursin("Loading…", out)
+    @test !occursin("Searching…", out)
+  finally
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Async ui block invalidates and re-evaluates on page variable / giver change" begin
+  dir = mktempdir()
+  doc = joinpath(dir, "live_inval.md")
+  write(doc, """
+    # Invalidation Test
+
+    Value !`my_val = 10`
+
+    ```ui
+    "val=" * string(isdefined(@__MODULE__, :my_val) ? my_val : :missing)
+    ```
+    """)
+  was_async = K.PAGE_ASYNC[]
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(doc)
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      Base.invokelatest(frame, w)
+      code = "\"val=\" * string(isdefined(@__MODULE__, :my_val) ? my_val : :missing)"
+      lkey = (:live, doc, code)
+      @test haskey(e.nodes, lkey)
+      @test e.nodes[lkey] isa K.Shown
+      @test e.nodes[lkey].of == "val=10"
+
+      # Remove the sum defining `my_val` -> gone_names! / inline_tick! calls invalidate_live!
+      e.buf.lines[3] = "Value removed"
+      e.buf.version += 1
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      Base.invokelatest(frame, w)
+      @test haskey(e.nodes, lkey)
+      @test e.nodes[lkey] isa K.Shown
+      @test e.nodes[lkey].of == "val=missing"
+
+      # Explicit invalidate_live! bumps :live_gen and forces re-evaluation
+      gen_before = get(e.nodes, (:live_gen, doc, code), 0)
+      K.invalidate_live!(e, lkey)
+      @test !haskey(e.nodes, lkey)
+      @test get(e.nodes, (:live_gen, doc, code), 0) == gen_before + 1
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      Base.invokelatest(frame, w)
+      @test haskey(e.nodes, lkey)
+      @test e.nodes[lkey].of == "val=missing"
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Pending slow open! clears e.layout and EMPTY_VLINES guards prevent BoundsError" begin
+  dir = mktempdir()
+  big = joinpath(dir, "big.md")
+  slow = joinpath(dir, "slow_pending.md")
+  write(big, join(["# Heading"; ["Line $i of big doc" for i in 1:40]], "\n"))
+  write(slow, "# Slow Target\n\nBody.\n")
+  was_async = K.PAGE_ASYNC[]
+  was_reader = K.PAGE_READER[]
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(big)
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      @test !isempty(e.layout)
+
+      K.PAGE_READER[] = p -> (p == slow && sleep(0.15); K.load(p))
+      K.open!(e, slow)
+      @test K.page_pending(e)
+      @test isempty(e.layout)
+      @test isempty(e.shown)
+      # Mouse/note hit-testing on pending editor must not throw BoundsError
+      @test K.note_at(e, (100px, 100px)) === nothing
+
+      # Empty Flow (est_flow) guards must not throw BoundsError
+      ef = K.Flow(K.VLine[], 0px, 0px, 24px, 0px, K.Kind.blank, false)
+      @test DragNumber.number_in(ef, collect("hello"), 10px, 5px) === nothing
+
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      @test !K.page_pending(e)
+      @test !isempty(e.layout)
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_READER[] = was_reader
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Typing in 150-line already-loaded doc completes in 1 frame under PAGE_ASYNC" begin
+  dir = mktempdir()
+  doc = joinpath(dir, "mid150.md")
+  write(doc, join(["# Doc 150"; ["Paragraph line $i with some prose words." for i in 1:149]], "\n"))
+  was_async = K.PAGE_ASYNC[]
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(doc)
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      @test !K.page_loading(e)
+
+      # Type a character on line 2 and render a single frame
+      e.buf.caret = e.buf.anchor = (2, 0)
+      K.edit!(e.buf, (2, 0), (2, 0), "X")
+      Base.invokelatest(frame, w)
+      @test !K.page_loading(e)
+      @test !K.page_load_state(e).layout_incomplete
+      @test startswith(e.buf.lines[2], "X")
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Tab close (evict_closed!) cleans async keys and dead CalcSlots" begin
+  dir = mktempdir()
+  keep = joinpath(dir, "keep.md")
+  target = joinpath(dir, "target.md")
+  tab2 = joinpath(dir, "tab2.md")
+  pic = make_test_png(joinpath(dir, "evict_pic.png"), 120, 80, 7)
+  write(keep, "# Keep\n")
+  write(target, "# Target\n\nIncluded content.\n")
+  write(tab2, """
+    # Tab Two
+
+    ![Pic](evict_pic.png)
+
+    ![[target]]
+
+    ```ui
+    Text("TAB2_UI")
+    ```
+
+    ```find
+    todo
+    ```
+
+    ```gallery
+    .
+    ```
+    """)
+  was_async = K.PAGE_ASYNC[]
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(keep)
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      K.open!(e, tab2)
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+
+      # Confirm async keys and CalcSlots were created for tab2
+      @test any(k -> k isa Tuple && length(k) >= 2 && k[1] === :live_async && k[2] == tab2, keys(e.nodes))
+      @test any(k -> k isa Tuple && length(k) >= 2 && k[1] === :transclude_async && k[2] == tab2, keys(e.nodes))
+      @test any(k -> k isa Tuple && k[1] === :find_async, keys(e.nodes))
+      @test any(k -> k isa Tuple && k[1] === :gallery_async, keys(e.nodes))
+      slots_before = length(get(e.nodes, :calc_slots, K.CalcSlot[]))
+      @test slots_before >= 4
+
+      # Close tab2 (which switches back to keep and runs evict_closed!(e, tab2))
+      K.close_file!(e)
+      @test e.buf.path == keep
+
+      for tag in (:live_async, :live_loading, :live_gen, :pic_loading, :transclude_async)
+        @test !any(k -> k isa Tuple && length(k) >= 2 && k[1] === tag && k[2] == tab2, keys(e.nodes))
+      end
+      @test !any(k -> k isa Tuple && k[1] === :find_async, keys(e.nodes))
+      @test !any(k -> k isa Tuple && k[1] === :gallery_async, keys(e.nodes))
+      slots_after = length(get(e.nodes, :calc_slots, K.CalcSlot[]))
+      @test slots_after < slots_before
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    forget_image!(pic)
     rm(dir; recursive=true, force=true)
   end
 end

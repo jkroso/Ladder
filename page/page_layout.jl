@@ -405,6 +405,11 @@ prog_base_key(e, b, room) =
    e.width, room, body(e), e.look, e.theme, e.code_font, e.code_weight, e.code_scale,
    e.indent, notes_stamp(e), epoch[], objectid(b.lines), length(b.lines))
 
+"Buffer + style identity key used after progressive layout completes so ordinary typing edits stay synchronous."
+prog_style_key(e, b, room) =
+  (objectid(b), b.path, b.plain, b.reading, b.fixed,
+   e.width, room, body(e), e.look, e.theme, e.code_font, e.code_weight, e.code_scale, e.indent)
+
 current_dyn_stamp(e) = (sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[], block_names_ver(e), PICTURES_EPOCH[])
 
 item_has_picture_syntax(b::Buffer, it::Item) = begin
@@ -901,17 +906,24 @@ realize_item!(ctx::LayoutCtx, prog::ProgressiveLayout, k::Int) = begin
   cur = s
   y = it.top
   ctx.code_until = 0
-  while cur <= t
-    next_i, y = layout_step!(ctx, buf, cur, y, cur == s ? ord : 0)
-    cur = next_i
-  end
-  # Defensive: if an extension block consumed lines beyond `t`, absorb overlapped trailing items
   end_k = k
-  while cur > t + 1 && end_k < length(prog.items)
-    end_k += 1
-    nxt = prog.items[end_k]
-    prog.real[end_k] || (prog.est_count -= 1)
-    t = nxt.last
+  while true
+    while cur <= t
+      next_i, y = layout_step!(ctx, buf, cur, y, cur == s ? ord : 0)
+      cur = next_i
+    end
+    # Defensive: if an extension block consumed lines beyond `t`, absorb overlapped trailing items
+    # and realize any remaining lines `cur..t` from the absorbed item(s)
+    if cur > t + 1 && end_k < length(prog.items)
+      while cur > t + 1 && end_k < length(prog.items)
+        end_k += 1
+        nxt = prog.items[end_k]
+        prog.real[end_k] || (prog.est_count -= 1)
+        t = nxt.last
+      end
+      cur <= t && continue
+    end
+    break
   end
   m = length(buf)
   if m == 1 && end_k == k
@@ -1058,8 +1070,8 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
     return e.layout = copy(prog.items)
   end
 
-  # Completed! Finalize identically to synchronous layout, storing `prog.key` sentinel so small rich docs don't re-enter progressive mode
-  pc.prog_layout = prog.key
+  # Completed! Finalize identically to synchronous layout, storing `prog_style_key` sentinel so ordinary edits don't re-enter progressive mode
+  pc.prog_layout = prog_style_key(e, b, ctx.room)
   clear_layout_incomplete!(e)
   dyn_changed = current_dyn_stamp(e) != prog.dyn_stamp
   items = prog.items
@@ -1243,8 +1255,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
              no_table_obj && kept !== nothing && runs !== nothing && n > 0
   if can_prog
     pkey = prog_base_key(e, b, room)
+    pskey = prog_style_key(e, b, room)
     prog = pc.prog_layout
-    if prog != pkey
+    if !(prog isa Tuple && prog == pskey)
       resumed = prog isa ProgressiveLayout && prog.key == pkey && prog.est_count > 0 &&
                 reconcile_prog_caret!(prog, b, ks, runs)
       if !resumed
@@ -1258,7 +1271,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
                                    length(est_items), 1, CodeSpan[], current_dyn_stamp(e), PICTURES_EPOCH[], CALC_GEN[])
           pc.prog_layout = prog
           ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
-                          vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
+                          vis_from, vis_to, 0, -1, nothing, Dict{String,Int}(), 0, 0)
           return advance_progressive!(ctx, prog, pc, cache, true, can_chunk, chunk_skey, key, rich_key, chunk_pv)
         end
       else
@@ -1274,7 +1287,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
           invalidate_prog_deferred_views!(prog)
         end
         ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
-                        vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
+                        vis_from, vis_to, 0, -1, nothing, Dict{String,Int}(), 0, 0)
         return advance_progressive!(ctx, prog::ProgressiveLayout, pc, cache, false, can_chunk, chunk_skey, key, rich_key, chunk_pv)
       end
     end

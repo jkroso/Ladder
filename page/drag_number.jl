@@ -134,6 +134,7 @@ end
 
 "The columns of the number that a drag can change at `dx` across and `dy` down from the top left of `f`, which shows line `chars`, or nothing"
 number_in(f::Flow, chars, dx::px, dy::px) = begin
+  isempty(f.lines) && return nothing
   for seg in f.lines[line_at(f, dy)].segs
     seg.x <= dx < seg.x + seg.w || continue
     at = sum_number(seg, chars)

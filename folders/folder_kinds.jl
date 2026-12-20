@@ -108,6 +108,14 @@ folder_pages_empty() = lock(() -> isempty(FOLDER_PAGES_DUE), FOLDER_PAGES_LOCK)
 folder_pages_hook(e) = folder_pages_busy()
 
 __init__() = begin
+  lock(FOLDER_PAGES_LOCK) do
+    FOLDER_PAGES_TASK[] = nothing
+    empty!(FOLDER_PAGES_DUE)
+    empty!(FOLDER_PAGES_DONE)
+    empty!(FOLDER_PAGES_DONE_MODS)
+    empty!(FOLDER_PAGES_INFLIGHT)
+    empty!(FOLDER_PAGES_UNTOAST)
+  end
   folder_pages_hook in PAGE_LOADING_HOOKS || push!(PAGE_LOADING_HOOKS, folder_pages_hook)
   nothing
 end
@@ -205,7 +213,9 @@ flush_folder_pages!() = begin
       toast!(path, "The $FOLDER_PAGE page of $(basename(path)) stopped", err_msg)
     end
   end
-  FOLDER_PAGES_RAN[] += 1
+  lock(FOLDER_PAGES_LOCK) do
+    FOLDER_PAGES_RAN[] += 1
+  end
   FOLDER_PAGES_WORLD[] = Base.get_world_counter()
   epoch[] += 1
   foreach(e -> redraw_in!(e, 0), editors)
@@ -297,7 +307,9 @@ run_folder_pages!() = begin
       delete!(FOLDER_PAGES_INFLIGHT, path)
     end
   end
-  FOLDER_PAGES_RAN[] += 1
+  lock(FOLDER_PAGES_LOCK) do
+    FOLDER_PAGES_RAN[] += 1
+  end
   FOLDER_PAGES_WORLD[] = Base.get_world_counter()
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
@@ -339,8 +351,9 @@ end
 folder_pages_tick!(e) = begin
   flush_folder_pages!()
   s = state_of(e, FolderPagesSeen)
-  if s.ran != FOLDER_PAGES_RAN[] && pages_callable()
-    s.ran = FOLDER_PAGES_RAN[]
+  ran = lock(() -> FOLDER_PAGES_RAN[], FOLDER_PAGES_LOCK)
+  if s.ran != ran && pages_callable()
+    s.ran = ran
     list_files!(e)
     find_object_again!(e)   # the folder that the page shows is found again too
     show_opened!(e)   # a window that was opened on a folder shows it in the page, if its page said that its kind does

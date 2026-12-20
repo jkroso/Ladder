@@ -46,7 +46,7 @@
 @use "../shared" STARTUP_WAKE SUMS_AGAIN
 @use "../files/webpage_view" script_value
 @use "../base" exports...
-@use "../blocks/live_view" present_inline problems
+@use "../blocks/live_view" present_inline problems invalidate_live!
 @use "./run_code" workspace made_workspace
 @use "./givers" forget! forget_gone! uses_any block_names_ver code_given
 @use "./code_names" page_bounds
@@ -284,8 +284,10 @@ gone_names!(e, run::PageRun, steps::Vector{Step}) = begin
   i === nothing || (run.dirty = min(run.dirty, i))
   # A live block that uses a name that went runs again too. What it made is kept until then, as `rerun!` keeps it.
   for k in collect(keys(e.nodes))
-    (k isa Tuple && length(k) == 3 && k[1] == :live && k[2] == b.path && uses_any(k[3], gone)) || continue
-    e.nodes[(:replaced, k)] = pop!(e.nodes, k)
+    (k isa Tuple && length(k) == 3 && k[2] == b.path &&
+     (k[1] === :live || (k[1] === :live_async && !haskey(e.nodes, (:live, k[2], k[3])))) &&
+     uses_any(k[3], gone)) || continue
+    invalidate_live!(e, (:live, k[2], k[3]))
   end
 end
 

@@ -943,6 +943,7 @@ pictures_busy() = lock(() -> !isempty(PIC_INFLIGHT) || !isempty(PIC_READY), PIC_
 mark_picture_failed!(key::String, path::String, mt::Float64, not_pictures) = begin
   length(none) >= 10_000 && empty!(none)
   push!(none, key)
+  startswith(key, "pdf:") && return nothing
   length(PIC_FAILED) >= 1024 && empty!(PIC_FAILED)
   PIC_FAILED[path] = mt
   if not_pictures !== nothing

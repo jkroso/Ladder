@@ -17,11 +17,12 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! carry! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause! click_starts! click_ends!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! carry! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme! DESCRIBING
 @use "../code/highlight" tokens left_open
 @use "./sheet" parts shown
-@use "./calc_async" CalcSlot calc_slot! calc_run! calc_reset!
+@use "./calc_async" CalcSlot calc_slot! calc_run! calc_reset! CALC_GEN safe_same
+@use "../page/page_async" wake_page!
 @use "../files/solids" solid!
 @use "../term/view" => Terms
 @use "../cad/view" => Designs
@@ -38,7 +39,7 @@
 @use "../term/terminal_view" term_look!
 @use "../window/fill_view" fill_what fill_wide zoomed_node held_room square_button
 
-export bare, USUAL, share!, CURRENT_LIVE, reads!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
+export bare, USUAL, share!, CURRENT_LIVE, reads!, invalidate_live!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
        problems, present, present_inline, present_outcome, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
        entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
        MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock, ValueTable, value_table, value_parts, tabular
@@ -102,22 +103,24 @@ default_app!(e) = begin
   true
 end
 
+"Invalidate cached live block `key` (both sync and async), keeping its previous node in `:replaced` until the next evaluation finishes."
+invalidate_live!(e, key) = begin
+  old = pop!(e.nodes, key, nothing)
+  old === nothing || (e.nodes[(:replaced, key)] = old)
+  if key isa Tuple && length(key) == 3 && key[1] === :live
+    slot = get(e.nodes, (:live_async, key[2], key[3]), nothing)
+    slot isa CalcSlot && calc_reset!(slot)
+    gkey = (:live_gen, key[2], key[3])
+    e.nodes[gkey] = get(e.nodes, gkey, 0)::Int + 1
+  end
+  nothing
+end
+
 "Run again the live blocks that asked for `setting`"
 rerun!(e, setting::Symbol) = begin
   gens = get!(() -> Dict{Symbol,Int}(), e.nodes, :setting_gens)::Dict{Symbol,Int}
   gens[setting] = get(gens, setting, 0) + 1
-  foreach(pop!(e.nodes, (:readers, setting), ())) do key
-    # What the block made before is kept until it runs again, so that what it makes then can
-    # carry on from it, like a chooser whose choice was clicked sliding to it
-    old = pop!(e.nodes, key, nothing)
-    old === nothing || (e.nodes[(:replaced, key)] = old)
-    if key isa Tuple && length(key) == 3 && key[1] === :live
-      slot = get(e.nodes, (:live_async, key[2], key[3]), nothing)
-      slot isa CalcSlot && calc_reset!(slot)
-      gkey = (:live_gen, key[2], key[3])
-      e.nodes[gkey] = get(e.nodes, gkey, 0)::Int + 1
-    end
-  end
+  foreach(key -> invalidate_live!(e, key), pop!(e.nodes, (:readers, setting), ()))
 end
 
 """
@@ -254,7 +257,7 @@ evaluate_async(e, code::String, key) = begin
   dir = isdir(docdir(e)) ? docdir(e) : working_dir()
   run_path = isempty(path) ? joinpath(e.folder, "untitled.md") : path
   m = try
-    in_folder(() -> running_code(identity, e), dir)
+    running_code(identity, e)
   catch err
     err = err isa LoadError ? err.error : err
     words = sprint(showerror, err)
@@ -271,12 +274,60 @@ evaluate_async(e, code::String, key) = begin
     gen = get(e.nodes, gkey, 0)::Int
     calc_key = (code, objectid(m), gen)
     start_gens = copy(gens)
-    prev_run = LAST_RUN[]
-    r, fresh = calc_run!(slot, calc_key, () -> begin
-      prev_run === nothing || try wait(prev_run) catch end
-      merge(evaluate_async_worker(m, code, run_path, dir, key), (; start_gens))
-    end, e; fallback=() -> nothing)
-    fresh || return (nothing, false)
+    hit, r, already = lock(slot.lock) do
+      if slot.has_done && safe_same(slot.done_key, calc_key)
+        return (true, slot.done_val, false)
+      end
+      if slot.running && safe_same(slot.want_key, calc_key)
+        return (false, nothing, true)
+      end
+      slot.want_key = calc_key
+      slot.running = true
+      slot.dirty = false
+      (false, nothing, false)
+    end
+    if !hit
+      if already
+        redraw_in!(e, 0.02)
+        return (nothing, false)
+      end
+      before_ref = Ref{Any}(LAST_RUN[])
+      finished = Ref(false)
+      t = working!(Threads.@spawn begin
+        prev = before_ref[]
+        before_ref[] = nothing
+        prev === nothing || try wait(prev) catch end
+        try
+          still_wanted = lock(() -> safe_same(slot.want_key, calc_key), slot.lock)
+          if still_wanted
+            out = merge(evaluate_async_worker(m, code, run_path, dir, key), (; start_gens))
+            lock(slot.lock) do
+              if safe_same(slot.want_key, calc_key)
+                slot.done_key = calc_key
+                slot.done_val = out
+                slot.has_done = true
+                slot.done_count += 1
+              end
+            end
+            Threads.atomic_add!(CALC_GEN, 1)
+            wake_page!()
+          end
+        finally
+          lock(slot.lock) do
+            finished[] = true
+            slot.task === current_task() && (slot.running = false)
+          end
+          LAST_RUN[] === current_task() && (LAST_RUN[] = nothing)
+        end
+      end)
+      lock(slot.lock) do
+        slot.task = t
+        finished[] && (slot.running = false)
+      end
+      LAST_RUN[] = t
+      redraw_in!(e, 0.02)
+      return (nothing, false)
+    end
     for s in r.readers
       push!(get!(() -> Set{Any}(), e.nodes, (:readers, s)), key)
     end
@@ -291,8 +342,9 @@ evaluate_async(e, code::String, key) = begin
   one_more_frame!(e)
   CODE_RUNS[] += 1
   if res.ok
+    raw_val = res.value isa FSPath && !isabspath(string(res.value)) ? FSPath(normpath(joinpath(dir, string(res.value)))) : res.value
     node = Base.ScopedValues.with(DESCRIBING => nothing) do
-      in_folder(() -> Base.invokelatest(present, res.value), dir)
+      Base.invokelatest(present, raw_val)
     end
     val = node !== nothing ? node : note(repr("text/plain", res.value), colours.ink)
     shown = Shown(value=val, of=res.value)

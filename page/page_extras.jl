@@ -36,6 +36,7 @@
 @use "./slides_view" exports...
 @use "../agent/page" marking
 @use "../files/media_view" table_html
+@use "./page_async" with_sync_page
 
 export notes, notes_stamp, follow_note!, NOTE_KEY, NOTE_WAIT, NOTE_CARD_W, note_at, note_card, note_peek!,
        FindBar, FindButton, find_input, open_find!, found, go_found!, find_step!, find_tick!,
@@ -1189,44 +1190,46 @@ end
 The document as a page of HTML. A sum in a line of text that hasn't run, or
 that went wrong, shows its code, and its code goes in `unshown`.
 """
-page_html(e; unshown=String[]) = with_html_ctx() do _
-  write_blocks!(e)   # a block that a file defines is in the page as what it holds now
-  b = e.buf
-  styled = Ref(false)   # whether the rules that give a card its look are in the page yet
-  # The page has the colours of the theme that the editor shows it in. Each part reads them from `colours` as it's made.
-  was = deepcopy(colours)
-  use!(getproperty(THEMES, theme_shown(e)))
-  try
-    html(b.lines, title=title(b.path), style=page_css(e),
-         block=(lang, s, t) -> begin
-           if lang == LIVE
-             code = join(b.lines[s+1:t-1], "\n")
-             item = live(e, code)
-             return item === nothing ? nothing : ui_html(e, item.node; code, diagram_fn=diagram_svg)
-           elseif haskey(BLOCKS, lang)
-             return block_html(e, lang, s, t)
-           else
-             return custom_block_html(e, lang, s, t)
-           end
-         end,
-         value=code -> begin
-           made = get(e.nodes, (:inline, b.path, code, 1), nothing)
-           # A sum reads as the words that it made, as it does in the editor. The editor worked the number out, and
-           # a browser can't work it out again: it has no units, no maps and none of the page's code.
-           made isa Tuple && !made[2] && return made[1]
-           if made isa Shown
-             val = made.value
-             val isa SparkWord && return RawHtml(spark_html(e, val))
-             h = ui_html(e, val; code, inline=true, diagram_fn=diagram_svg)
-             h === nothing || return RawHtml(h)
-           end
-           (made === nothing || made isa Tuple) && push!(unshown, code)
-           nothing
-         end,
-         file=text -> (made = table_html(e, text)) !== nothing ? made : card_html(e, text, styled),
-         columns=html_columns(e))
-  finally
-    use!(was)
+page_html(e; unshown=String[]) = with_sync_page() do
+  with_html_ctx() do _
+    write_blocks!(e)   # a block that a file defines is in the page as what it holds now
+    b = e.buf
+    styled = Ref(false)   # whether the rules that give a card its look are in the page yet
+    # The page has the colours of the theme that the editor shows it in. Each part reads them from `colours` as it's made.
+    was = deepcopy(colours)
+    use!(getproperty(THEMES, theme_shown(e)))
+    try
+      html(b.lines, title=title(b.path), style=page_css(e),
+           block=(lang, s, t) -> begin
+             if lang == LIVE
+               code = join(b.lines[s+1:t-1], "\n")
+               item = live(e, code)
+               return item === nothing ? nothing : ui_html(e, item.node; code, diagram_fn=diagram_svg)
+             elseif haskey(BLOCKS, lang)
+               return block_html(e, lang, s, t)
+             else
+               return custom_block_html(e, lang, s, t)
+             end
+           end,
+           value=code -> begin
+             made = get(e.nodes, (:inline, b.path, code, 1), nothing)
+             # A sum reads as the words that it made, as it does in the editor. The editor worked the number out, and
+             # a browser can't work it out again: it has no units, no maps and none of the page's code.
+             made isa Tuple && !made[2] && return made[1]
+             if made isa Shown
+               val = made.value
+               val isa SparkWord && return RawHtml(spark_html(e, val))
+               h = ui_html(e, val; code, inline=true, diagram_fn=diagram_svg)
+               h === nothing || return RawHtml(h)
+             end
+             (made === nothing || made isa Tuple) && push!(unshown, code)
+             nothing
+           end,
+           file=text -> (made = table_html(e, text)) !== nothing ? made : card_html(e, text, styled),
+           columns=html_columns(e))
+    finally
+      use!(was)
+    end
   end
 end
 
