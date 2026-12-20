@@ -59,6 +59,22 @@ end
   @test C.chart(C.written(own)).rows == own.rows
 end
 
+@testset "the unit of a sheet's rows" begin
+  # The unit is what the row writes after its number, or the mark before it
+  @test C.unit_of("5,457.94 USD") == "USD" && C.unit_of("1,500USD/ton") == "USD/ton" && C.unit_of("3,638.63kg") == "kg"
+  @test C.unit_of("94.128m²") == "m²" && C.unit_of("\$1,200") == "\$" && C.unit_of("8%") == "%"
+  @test C.unit_of("20") == C.NO_UNIT && C.unit_of("ƒ") === nothing && C.unit_of("") === nothing
+  # The unit of the most rows comes first. Units of as many rows keep the order of the sheet.
+  texts = ["94.128m²", "3,638.63kg", "1,500USD/ton", "5,457.94 USD", "3,682.56 USD", "500 USD", "ƒ"]
+  @test C.units_of(texts) == ["USD" => 3, "m²" => 1, "kg" => 1, "USD/ton" => 1]
+  @test C.unit_drawn(C.Chart(), texts) == "USD" && C.unit_drawn(C.chart(["unit: kg"]), texts) == "kg"
+  @test C.unit_drawn(C.Chart(), ["ƒ"]) == ""
+  # A unit line is read and written
+  c = C.chart(["kind: pie", "unit: kg"])
+  @test c.unit == "kg" && isempty(c.other) && C.written(c) == ["kind: pie", "unit: kg"]
+  @test C.written(C.chart(["kind: pie"])) == ["kind: pie"]
+end
+
 @testset "what a chart shows" begin
   d = C.data(C.Chart(), TABLE, headed=true)
   @test d.problem == "" && d.labels == ["Jan", "Feb", "Mar"]

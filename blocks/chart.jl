@@ -18,6 +18,13 @@
 # each column of numbers. The `show` of a chart of a sheet names rows of the
 # sheet, like `show: Hull cost, Battery pack`.
 #
+# A sheet's rows can each be in a unit of their own, like USD, kg and USD/ton.
+# A chart of a sheet draws the rows in one unit, because a bar in kg beside one
+# in USD, or a slice of each, means nothing. That unit is the one that the most
+# rows of the sheet have, unless a `unit` line names another: `unit: kg`. Rows
+# that `show` names in another unit aren't drawn. A row that is a number with
+# no unit is in the unit `none`.
+#
 # Bars and lines have a name on each axis. The one under the chart is the
 # heading of the `by` column. The one at the top of the numbers on the left
 # is the name of the column that the chart draws, when it draws one. A
@@ -159,10 +166,12 @@ mutable struct Chart
   x::String                      # the name under the chart, or "" for the heading of the `by` column, or "none"
   y::String                      # the name of the numbers on the left, or "" for the name of the column, or "none"
   colours::Vector{Pair{String,String}}   # the colour of each column or row that the `colours` line names, by its name, in the order of the line
+  unit::String                   # the unit of the rows of a sheet that the chart draws, or "" for the unit of the most rows
 end
 
 Chart(kind, title, by, show, from, rows, other) = Chart(kind, title, by, show, from, rows, other, "", "")
 Chart(kind, title, by, show, from, rows, other, x, y) = Chart(kind, title, by, show, from, rows, other, x, y, Pair{String,String}[])
+Chart(kind, title, by, show, from, rows, other, x, y, colours) = Chart(kind, title, by, show, from, rows, other, x, y, colours, "")
 Chart() = Chart(:bars, "", "", String[], "", Vector{String}[], String[])
 
 "The cells of a row that has a | between them"
@@ -221,6 +230,8 @@ chart(lines) = begin
       c.y = value
     elseif key in ("colours", "colors", "colour", "color")
       c.colours = painted(value)
+    elseif key in ("unit", "units")
+      c.unit = value
     elseif isempty(c.rows) && kind(text) !== nothing
       c.kind = kind(text)   # the kind by itself, like `pie`
     elseif isempty(c.rows)
@@ -242,6 +253,7 @@ written(c::Chart) = begin
   isempty(c.x) || push!(out, "x: " * c.x)
   isempty(c.y) || push!(out, "y: " * c.y)
   isempty(c.colours) || push!(out, "colours: " * join((isempty(n) ? w : "$n = $w" for (n, w) in c.colours), ", "))
+  isempty(c.unit) || push!(out, "unit: " * c.unit)
   append!(out, c.other)
   isempty(c.rows) || push!(out, "", (join(row, " | ") for row in c.rows)...)
   out
@@ -306,6 +318,50 @@ ticks(lo::Real, hi::Real, n::Int=5) = begin
   step = power * steps[findfirst(k -> k * power >= raw * (1 - 1e-9), steps)]
   [round(k * step, digits=10) for k in floor(lo / step + 1e-9):ceil(hi / step - 1e-9)]
 end
+
+# --- the unit of a sheet's rows ----------------------------------------------------
+
+"The word of the unit of a row that is a number with no unit"
+const NO_UNIT = "none"
+
+"""
+The unit of the value `text` of a row of a sheet, as the row writes it: `USD` for
+5,457.94 USD, `USD/ton` for 1,500USD/ton, `\$` for \$1,200, or `none` for a number
+with no unit. A value that isn't a number has no unit: nothing.
+"""
+unit_of(text::AbstractString) = begin
+  got = number(text)
+  got === nothing && return nothing
+  _, before, after = got
+  u = before * strip(after)
+  isempty(u) ? NO_UNIT : String(u)
+end
+
+"""
+The units of the values `texts` of a sheet's rows, each with how many rows are
+in it: the unit of the most rows first. Units of as many rows go in the order of
+the sheet.
+"""
+units_of(texts) = begin
+  counts = Pair{String,Int}[]
+  for text in texts
+    u = unit_of(text)
+    u === nothing && continue
+    k = findfirst(p -> p.first == u, counts)
+    k === nothing ? push!(counts, u => 1) : (counts[k] = u => counts[k].second + 1)
+  end
+  sort!(counts, by=p -> -p.second)   # sort! is stable, so units of as many rows keep their order
+end
+
+"The unit of the rows of a sheet that the chart `c` draws, of the rows whose values are `texts`: the one its `unit` line names, or the unit of the most rows"
+unit_drawn(c::Chart, texts) = begin
+  isempty(c.unit) || return c.unit
+  found = units_of(texts)
+  isempty(found) ? "" : found[1].first
+end
+
+"True when `a` and `b` name the same unit. Case counts, because mm and Mm are different units."
+same_unit(a::AbstractString, b::AbstractString) = strip(a) == strip(b)
 
 # --- what a chart shows --------------------------------------------------------------
 

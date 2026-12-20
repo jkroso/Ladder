@@ -93,6 +93,21 @@ $(join(("| $(K.Dates.Date(2025, 1, 6) + K.Dates.Day(i)) | $(i % 7 == 6 ? 0 : (3i
 kind: heatmap
 title: Runs
 ```
+
+## Ship
+
+```sheet
+Hull mass = 3600kg
+Steel price = 1500USD/ton
+Hull cost = 5400USD
+Battery pack = 6000USD
+Radar = 500USD
+```
+
+```chart
+kind: pie
+show: Hull mass, Steel price, Hull cost, Battery pack
+```
 """)
 
 const e = K.build_editor(page)
@@ -424,6 +439,42 @@ end
   @test C.said(d, cells[2]) == "Tue 7 Jan 2025:  none"
   html = K.page_html(e)
   @test occursin(">Km:  ", html) && occursin("fill-opacity=", html)
+end
+
+@testset "a chart of a sheet draws the rows in one unit" begin
+  v = show_chart(9)
+  d = K.shown!(v)
+  # Most of the sheet's rows are in USD, so the chart draws the rows in USD that its show line names, and not those in kg or USD/ton
+  @test d.problem == "" && sort(d.labels) == ["Battery pack", "Hull cost"] && d.after == " USD"
+  @test K.chart_unit(v) == "USD" && K.chart_units(v) == ["USD" => 3, "kg" => 1, "USD/ton" => 1]
+  # The list of rows has the rows in USD
+  @test K.chart_columns(v) == ["Hull cost", "Battery pack", "Radar"]
+  @test [K.column_shown(v, n) for n in K.chart_columns(v)] == [true, true, false]
+  # The unit's button says USD, and its list chooses kg
+  hover(v); frames()
+  b = v.parts[:unit]
+  click(middle(rect(b)))
+  m = v.parts[(:menu, :unit)]
+  @test b.open && m.names == ["USD", "kg", "USD/ton"] && m.counts == [3, 1, 1] && m.pick == 1
+  shot("units.png")
+  click(middle(rect(m.rows[2])))
+  @test "unit: kg" in block(9) && !b.open
+  v = chart(9)
+  @test K.shown!(v).labels == ["Hull mass"] && K.chart_columns(v) == ["Hull mass"] && K.chart_unit(v) == "kg"
+  # The unit of the most rows needs no unit line
+  K.choose_unit!(v, "USD"); frames()
+  @test block(9) == ["kind: pie", "show: Hull mass, Steel price, Hull cost, Battery pack"]
+  # A show line that names no row in the unit draws each row in it
+  K.write_block!(chart(9), K.CHART, ["kind: pie", "show: Hull mass"]); frames()
+  @test sort(K.shown!(chart(9)).labels) == ["Battery pack", "Hull cost", "Radar"]
+  @test all(n -> K.column_shown(chart(9), n), K.chart_columns(chart(9)))
+  # A unit that no row has is a problem
+  K.write_block!(chart(9), K.CHART, ["kind: pie", "unit: m"]); frames()
+  @test K.shown!(chart(9)).problem == "The sheet has no row in m."
+  # A chart of a sheet in one unit has no unit button
+  @test length(K.chart_units(show_chart(5))) == 1
+  K.undo!(e.buf); frames(); K.undo!(e.buf); frames()
+  @test block(9) == ["kind: pie", "show: Hull mass, Steel price, Hull cost, Battery pack"]
 end
 
 @testset "the list of kinds makes a heatmap of any table" begin

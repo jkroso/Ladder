@@ -30,7 +30,7 @@
 @use "./sleep" tables_now!
 
 export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H, PLOT_H, PlotArea,
-       cell_amount, chart_buttons_shown, chart_colour, chart_columns, chart_data, chart_hit,
+       cell_amount, chart_buttons_shown, chart_colour, chart_columns, chart_data, chart_hit, chart_unit, chart_units, choose_unit!,
        chart_html, chart_kind_place, chart_list_open, chart_measure, chart_menu_button, chart_part,
        column_shown, draw_marks, plain_cell, plot_height, plot_wide, row_count, shown!, table_amounts,
        take_chart_row!, toggle_column!
@@ -262,19 +262,53 @@ it isn't one.
 """
 sheet_rows(e, t) = !t.headed && !t.ranged && table_kind(e, t) == "sheet"
 
-"The names of the rows of `t`, a sheet's names and values, whose values are numbers, in the order of the sheet"
-sheet_names(t) = unique(String[String(strip(r[1])) for r in t.rows if length(r) >= 2 && !isempty(strip(r[1])) && Charts.isnumber(r[2])])
+"The values of the rows of `t`, a sheet's names and values"
+sheet_values(t) = String[r[2] for r in t.rows if length(r) >= 2]
 
-"What the chart `c` draws of `t`, a sheet's names and values: the rows that its `show` line names, or each row"
+"The unit of the rows of `t`, a sheet's names and values, that the chart `c` draws: see `Charts.unit_drawn`"
+sheet_unit(c::Charts.Chart, t) = Charts.unit_drawn(c, sheet_values(t))
+
+"The rows of `t`, a sheet's names and values, whose values are numbers in the unit that the chart `c` draws, in the order of the sheet"
+sheet_in_unit(c::Charts.Chart, t) = begin
+  unit = sheet_unit(c, t)
+  filter(t.rows) do r
+    length(r) >= 2 && !isempty(strip(r[1])) || return false
+    u = Charts.unit_of(r[2])
+    u !== nothing && Charts.same_unit(u, unit)
+  end
+end
+
+"The names of the rows of `t`, a sheet's names and values, that the chart `c` can draw: those whose values are numbers in its unit, in the order of the sheet"
+sheet_names(c::Charts.Chart, t) = unique(String[String(strip(r[1])) for r in sheet_in_unit(c, t)])
+
+"""
+The rows of `t`, a sheet's names and values, that the chart `c` draws: those in
+its unit that its `show` line names, or each row in its unit. A `show` line that
+names no row in that unit is for another unit, so the chart draws each row in it.
+"""
+sheet_drawn(c::Charts.Chart, t) = begin
+  rows = sheet_in_unit(c, t)
+  isempty(c.show) && return rows
+  named = filter(r -> any(n -> Charts.same(n, r[1]), c.show), rows)
+  isempty(named) ? rows : named
+end
+
+"The words for the unit `u` of a sheet's rows, as a list or a button says it"
+unit_words(u::AbstractString) = u == Charts.NO_UNIT ? "No unit" : String(u)
+
+"What the chart `c` draws of `t`, a sheet's names and values: the rows in its unit that its `show` line names, or each row in its unit"
 sheet_data(c::Charts.Chart, t; most=Charts.MOST) = begin
-  isempty(c.show) && return Charts.data(c, t.rows; most)
   for name in c.show
     any(r -> Charts.same(r[1], name), t.rows) || return Charts.nothing_to_draw("The sheet has no row called “$(name)”.")
   end
-  rows = filter(r -> any(n -> Charts.same(n, r[1]), c.show), t.rows)
+  rows = sheet_drawn(c, t)
+  isempty(rows) && !isempty(c.unit) && return Charts.nothing_to_draw("The sheet has no row in $(c.unit).")
   every = Charts.Chart(c.kind, c.title, c.by, String[], c.from, c.rows, c.other, c.x, c.y, c.colours)
   Charts.data(every, rows; most)
 end
+
+"The units of the rows of the sheet that the chart `v` draws, each with how many rows are in it, the unit of the most rows first. A chart of anything but a sheet has none."
+chart_units(v::ChartView) = (t = drawn_sheet(editor(v), v); t === nothing ? Pair{String,Int}[] : Charts.units_of(sheet_values(t)))
 
 "The table of the page of `e` that the chart `v` draws, when it's a sheet's names and values, or nothing"
 drawn_sheet(e, v::ChartView) = begin
@@ -371,10 +405,12 @@ the chart bars, lines, a pie, a heatmap, a ridgeline, a violin chart, a box plot
 list has a tick box for each column of the table, and the chart draws the
 columns that are ticked. A sheet's numbers are in one column, so for a sheet
 the list has a tick box for each row. Each button is only an icon, so the title has room.
+A chart of a sheet whose rows are in several units has a third button, which
+says the unit that the chart draws. Its list chooses another unit.
 """
 @def mutable struct ChartMenuButton <: SemanticUI
   of::Any = nothing     # the chart
-  what::Symbol = :kind  # :kind or :columns
+  what::Symbol = :kind  # :kind, :columns or :unit
   open::Bool = false    # its list shows
 end
 """
@@ -387,7 +423,8 @@ the list stays for the next one. Esc, or a click somewhere else, closes it.
   side::Symbol = :bottom               # the side of the button that it's on
   pick::Int = 1                        # the row that Return takes
   seen::Int = 0                        # the row that was picked when it was last drawn. A row that the keys pick is brought in sight.
-  names::Vector{String} = String[]     # the columns of a list of columns, in the order of their table
+  names::Vector{String} = String[]     # the columns of a list of columns, in the order of their table, or the units of a list of units
+  counts::Vector{Int} = Int[]          # how many rows of the sheet are in each unit of a list of units
   sheet::Bool = false                  # the list of columns is of the rows of a sheet
   rows::Vector{Any} = Any[]            # its rows, kept between frames
   scroll::Any = nothing                # what scrolls a long list
@@ -402,7 +439,7 @@ end
 "The place in CHART_KINDS of the kind of the chart `v`"
 chart_kind_place(v::ChartView) = something(findfirst(k -> k[1] == v.spec.kind, CHART_KINDS), 1)
 
-"The button of the chart `v` that opens the list of `what`: :kind or :columns"
+"The button of the chart `v` that opens the list of `what`: :kind, :columns or :unit"
 chart_menu_button(v::ChartView, what::Symbol) = block_part!(() -> ChartMenuButton(of=v, what=what), v, what)
 
 """
@@ -414,7 +451,7 @@ they're the names of the rows whose values are numbers.
 chart_columns(v::ChartView) = begin
   e, c = editor(v), v.spec
   t = drawn_sheet(e, v)
-  t === nothing || return sheet_names(t)
+  t === nothing || return sheet_names(c, t)
   showing(names) = Charts.Chart(:bars, "", c.by, names, c.from, c.rows, String[])
   several = several_sources(e, c)
   every = isempty(several) ? [chart_data(e, v, showing(String[]), most=typemax(Int))] :
@@ -423,8 +460,14 @@ chart_columns(v::ChartView) = begin
   filter(name -> isempty(chart_data(e, v, showing([name])).problem), found)
 end
 
-"True when the chart `v` draws the column `name`: its `show` line names it, or it has no `show` line"
-column_shown(v::ChartView, name) = isempty(v.spec.show) || any(n -> Charts.same(n, name), v.spec.show)
+"True when the chart `v` draws the column `name`: its `show` line names it, or it has no `show` line. For a sheet, `name` is a row, which it draws as `sheet_drawn` says."
+column_shown(v::ChartView, name) = begin
+  t = v.spec.show
+  isempty(t) && return true
+  s = drawn_sheet(editor(v), v)
+  s === nothing && return any(n -> Charts.same(n, name), t)
+  any(r -> Charts.same(r[1], name), sheet_drawn(v.spec, s))
+end
 
 """
 Tick or untick the column `name` of the list `m`, so that the chart draws it
@@ -450,27 +493,46 @@ end
 "How many rows the list `m` has"
 row_count(m::ChartMenu) = m.button.what == :kind ? length(CHART_KINDS) : length(m.names)
 
-"Take row `k` of the list `m`: make the chart that kind and close the list, or tick that column"
+"The unit of the rows of the sheet that the chart `v` draws, or \"\" for a chart of anything but a sheet"
+chart_unit(v::ChartView) = (t = drawn_sheet(editor(v), v); t === nothing ? "" : sheet_unit(v.spec, t))
+
+"""
+Make the chart `v` draw the rows of its sheet in the unit `u`. The `unit` line
+names it, unless it's the unit of the most rows, which the chart draws without one.
+"""
+choose_unit!(v::ChartView, u::AbstractString) = begin
+  units = chart_units(v)
+  c = deepcopy(v.spec)
+  c.unit = !isempty(units) && units[1].first == u ? "" : String(u)
+  c.unit == v.spec.unit || write_block!(v, CHART, Charts.written(c))
+  handled
+end
+
+"Take row `k` of the list `m`: make the chart that kind or that unit and close the list, or tick that column"
 take_chart_row!(m::ChartMenu, k, w) = begin
   b = m.button
   k in 1:row_count(m) || return handled
   b.what == :columns && return toggle_column!(m, m.names[k])
   b.open = false
   close_popup!(w, CHART_MENU)
+  b.what == :unit && return choose_unit!(b.of, m.names[k])
   act!(b.of, (:kind, CHART_KINDS[k][1]), w)
 end
 
 describe(b::ChartMenuButton) = begin
-  icon = b.what == :kind ? CHART_KINDS[chart_kind_place(b.of)][2] : "list-check"
-  Row(height(26px), padding(7px, 0px), child_gap=4px, radius(6px), Alignment.Center, name=b.what == :kind ? "Kind" : "Columns",
+  # The unit's button says the unit, because no icon can
+  shows = b.what == :unit ? label(unit_words(chart_unit(b.of)), 12px, color=colours.dim) :
+                            Icon(b.what == :kind ? CHART_KINDS[chart_kind_place(b.of)][2] : "list-check", size=14px, color=colours.dim)
+  Row(height(26px), padding(7px, 0px), child_gap=4px, radius(6px), Alignment.Center, name=b.what == :kind ? "Kind" : b.what == :unit ? "Unit" : "Columns",
       border(1px, :solid, b.open ? colours.accent : colours.line), background(ishovered(b) ? colours.hover : colours.bg),
-    Icon(icon, size=14px, color=colours.dim), Icon("chevron-down", size=9px, color=colours.dim))
+    shows, Icon("chevron-down", size=9px, color=colours.dim))
 end
 
 cursor(::ChartMenuButton) = :hand
 # The button shows what's on now, so its tooltip says what a click does
 onmouse(b::ChartMenuButton, ev::MouseMove) = b.open ? nothing :
   show_tooltip!(ev.window, tip_label(b.what == :kind ? "Choose the kind of chart" :
+                                     b.what == :unit ? "Choose the unit of the rows that the chart draws" :
                                      drawn_sheet(editor(b.of), b.of) === nothing ? "Choose the columns that the chart draws" :
                                      "Choose the rows of the sheet that the chart draws"), b,
                 placement=:bottom, gap=6px)
@@ -478,12 +540,13 @@ onkey(b::ChartMenuButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev)
 onkey(b::ChartMenuButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   v = b.of
   hide_tooltip!(ev.window)
-  names = b.what == :columns ? chart_columns(v) : String[]
-  pick = b.what == :kind ? chart_kind_place(v) : 1
+  units = b.what == :unit ? chart_units(v) : Pair{String,Int}[]
+  names = b.what == :columns ? chart_columns(v) : b.what == :unit ? first.(units) : String[]
+  pick = b.what == :kind ? chart_kind_place(v) : b.what == :unit ? something(findfirst(==(chart_unit(v)), names), 1) : 1
   b.open = true
   sheet = b.what == :columns && drawn_sheet(editor(v), v) !== nothing
-  menu = v.parts[(:menu, b.what)] = ChartMenu(button=b, pick=pick, names=names, sheet=sheet)
-  popup!(ev.window, menu, anchor=b, placement=:bottom, gap=9px, width=b.what == :kind ? 150px : 220px, key=CHART_MENU,
+  menu = v.parts[(:menu, b.what)] = ChartMenu(button=b, pick=pick, names=names, counts=last.(units), sheet=sheet)
+  popup!(ev.window, menu, anchor=b, placement=:bottom, gap=9px, width=b.what == :columns ? 220px : 150px, key=CHART_MENU,
          onclose=() -> (b.open = false), theme=component_theme(editor(v).zoom))
   handled
 end
@@ -497,7 +560,8 @@ describe(m::ChartMenu) = begin
   # Half a row at the bottom says that the list goes on
   m.scroll.height = height(n <= MOST_CHOICES ? n * FLOAT_ROW : MOST_CHOICES * FLOAT_ROW - FLOAT_ROW / 2)
   m.seen == m.pick || (m.seen = m.pick; scroll_into_view!(m.scroll, FLOAT_ROW * (m.pick - 1), FLOAT_ROW * m.pick))
-  float_list(nothing, reuse!(m.scroll, Column(width(grow=grow), Alignment.Start, m.rows...)), name=m.button.what == :kind ? "Kinds" : m.sheet ? "Rows" : "Columns")
+  float_list(nothing, reuse!(m.scroll, Column(width(grow=grow), Alignment.Start, m.rows...)),
+             name=m.button.what == :kind ? "Kinds" : m.button.what == :unit ? "Units" : m.sheet ? "Rows" : "Columns")
 end
 
 placed!(m::ChartMenu, side) = (m.side = side; nothing)
@@ -514,6 +578,10 @@ describe(r::ChartMenuRow) = begin
   if m.button.what == :kind
     _, icon, name = CHART_KINDS[r.k]
     return float_row(name, picked=m.pick == r.k, on=chart_kind_place(v) == r.k, icon=icon)
+  end
+  if m.button.what == :unit
+    u, n = m.names[r.k], m.counts[r.k]
+    return float_row(unit_words(u), n == 1 ? "1 row" : "$n rows", picked=m.pick == r.k, on=u == chart_unit(v))
   end
   name = m.names[r.k]
   on = column_shown(v, name)
@@ -742,13 +810,13 @@ end
 "True when one of the lists of the chart `v` is open: its kinds, its columns, its tables or its files"
 chart_list_open(v::ChartView) = begin
   v.sourcing && return true
-  any(k -> (b = get(v.parts, k, nothing); b !== nothing && b.open), (:kind, :columns)) && return true
+  any(k -> (b = get(v.parts, k, nothing); b !== nothing && b.open), (:kind, :columns, :unit)) && return true
   c = get(v.parts, :sources, nothing)
   c !== nothing && c.asking !== nothing
 end
 
 """
-True when the chart `v` shows its three buttons: while the mouse is on the
+True when the chart `v` shows its buttons: while the mouse is on the
 chart, or one of their lists is open. At other times its bar shows only its
 title, so the title has the whole bar. A chart with no title has no bar at
 those times.
@@ -780,6 +848,8 @@ describe(v::ChartView) = begin
     gap = isempty(title) && !isempty(switch) ? (Box(width(grow=grow)),) : ()
     bar = buttons ?
       block_bar(chart_menu_button(v, :kind), Box(width(4px)), (v.table === nothing ? (source_button(v), Box(width(4px))) : ())..., chart_menu_button(v, :columns),
+                # A chart of a sheet whose rows are in several units has a button that chooses the unit
+                (length(chart_units(v)) > 1 ? (Box(width(4px)), chart_menu_button(v, :unit)) : ())...,
                 (isempty(title) ? () : (rule(), title...))..., gap..., switch...) :
       block_bar(title..., gap..., switch...)
     plot = isempty(d.problem) ? block_part!(() -> PlotArea(of=v), v, :area) : block_note(d.problem)
