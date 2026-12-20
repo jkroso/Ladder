@@ -588,11 +588,27 @@ used(mod::Module, ex::Expr) = begin
   all(i -> args[i] === ex.args[i], eachindex(args)) ? ex : Expr(ex.head, args...)
 end
 
-"A new module for the code of a sheet's rows, with the units and Kip's `@use`"
+"""
+The module of the names that the window gives the code of the page at `path`,
+like `sparkline` and the names that an extension adds, such as TSCircuit's
+`cost`, or nothing. A sheet's rows have these names, as the page's sums have
+them: see `sheet_module`. code/sandbox.jl gives this its method, as it knows
+the modules of the pages.
+"""
+page_names(path) = nothing
+
+"""
+A new module for the code of a sheet's rows, with the units and Kip's `@use`,
+and the names that the window gives the code of the sheet's page: see
+`page_names`. Those come in with `using`, after the units, so a row can give
+one of them a new meaning, as it can give a unit one.
+"""
 sheet_module() = begin
   mod = Module(:Sheet)
   Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits)),
                       Expr(:const, Expr(:(=), USE, var"@use"))))
+  names = isempty(SHEET_PAGE[]) ? nothing : Base.invokelatest(page_names, SHEET_PAGE[])
+  names isa Module && Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :PageNames, names)), Expr(:using, Expr(:., :., :PageNames))))
   mod
 end
 
@@ -938,4 +954,4 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
 end
 
 export SHEET, Result, NONE, opens_card, result_of_value, Given, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
-       sheet_module, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE
+       sheet_module, page_names, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE

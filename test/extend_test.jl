@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+@use "../blocks/sheet" => S
 
 const dir = mktempdir()
 const notes = joinpath(dir, "notes")
@@ -162,6 +163,24 @@ end
   @test isdefined(K.sandbox(other), :notes_count)
   # The page's live block calls it, and shows what it gives
   @test K.problems == String[]
+end
+
+@testset "a sheet's rows have the names that the window gives its page" begin
+  K.PAGE_NAMES[:twice] = (m, o) -> Core.eval(m, :(const twice_of = $(x -> 2x)))
+  path = joinpath(dir, "sheet.md")
+  write(path, "# A sheet\n\n```sheet\nA = 3\nB = twice_of(a)\n```\n")
+  s = K.build_editor(path)
+  win = Window(s, size=(900px, 600px))
+  foreach(_ -> frame(win), 1:3)
+  names = S.page_names(path)
+  @test names isa Module && isdefined(names, :twice_of)
+  rows = [("A", "3"), ("B", "twice_of(a)")]
+  @test [r.text for r in Base.ScopedValues.with(() -> S.tally(rows), S.SHEET_PAGE => path)] == ["3", "6"]
+  # A row can give such a name a meaning of its own, as it can a unit
+  @test [r.text for r in Base.ScopedValues.with(() -> S.tally([("Twice of", "5")]), S.SHEET_PAGE => path)] == ["5"]
+  # A page that has no code yet has none of them
+  @test S.page_names(joinpath(dir, "none.md")) === nothing
+  delete!(K.PAGE_NAMES, :twice)
 end
 
 @testset "a key that the code takes while a field has the keyboard" begin

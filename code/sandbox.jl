@@ -10,6 +10,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
 @use "../markdown" Line words
 @use "../blocks/sheet" SHEET parts RUN_ROW SHEET_PAGE
+@use "../blocks/sheet" => Sheets
 @use "../files/remote" => Remote
 @use "./guard" => Guard
 @use "../base" exports...
@@ -134,6 +135,14 @@ sheet_work(f, path::AbstractString) = begin
   Base.ScopedValues.with(f, SHEET_PAGE => path, RUN_ROW => (mod, ex) -> Guard.run(Guard.Context(site, mod, also), ex))
 end
 sheet_work(f, e) = sheet_work(f, e.buf.path)
+
+# A sheet's rows have the names that the window gives the code of its page, as the page's sums have them: the ones that
+# the page's module has in its module `Usual`, as `window_names!` gave them. A page whose module isn't made yet has none.
+Sheets.page_names(path::AbstractString) = begin
+  m = get(PAGE_MODULES, page_key(path), nothing)
+  m === nothing && return nothing
+  Base.invokelatest(isdefined, m, :Usual) ? Base.invokelatest(getglobal, m, :Usual) : nothing
+end
 
 """
 The actions of the code of pages from the web that wait for your answer,
