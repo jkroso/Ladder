@@ -4,9 +4,10 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
-@use "github.com/jkroso/UI.jl" px Column frame rect scene
+@use "github.com/jkroso/UI.jl" px Column frame rect scene has_image forget_image!
 @use "github.com/jkroso/UI.jl/Interface/draw" index_rects!
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
+@use Skia
 
 @testset "PAGE_ASYNC gating and budgets" begin
   @test K.LAYOUT_BUDGET[] == 0.012
@@ -574,6 +575,203 @@ end
   finally
     K.PAGE_ASYNC[] = was_async
     K.LAYOUT_BUDGET[] = was_budget
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+function make_test_png(path, w::Int, h::Int, seed::Int=1)
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(w), Int32(h)))
+  GC.@preserve info begin
+    surface = Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+    surface == C_NULL && error("Failed to create Skia surface")
+    try
+      canvas = Skia.sk_surface_get_canvas(surface)
+      r = UInt32((seed * 53) % 256)
+      g = UInt32((seed * 97 + 40) % 256)
+      b = UInt32((seed * 131 + 80) % 256)
+      Skia.sk_canvas_clear(canvas, UInt32(0xff000000) | (r << 16) | (g << 8) | b)
+      img = Skia.sk_surface_make_image_snapshot(surface)
+      try
+        enc = Skia.sk_encode_png(C_NULL, img, Int32(3))
+        enc == C_NULL && error("Failed to encode PNG")
+        try
+          bytes = copy(unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(enc)), Skia.sk_data_get_size(enc)))
+          write(path, bytes)
+        finally
+          Skia.sk_data_unref(enc)
+        end
+      finally
+        Skia.sk_image_unref(img)
+      end
+    finally
+      Skia.sk_surface_unref(surface)
+    end
+  end
+  path
+end
+
+@testset "image_header_size fast header sniffing" begin
+  dir = mktempdir()
+  try
+    png_path = make_test_png(joinpath(dir, "sample.png"), 320, 180, 1)
+    gif_path = joinpath(dir, "sample.gif")
+    write(gif_path, UInt8['G','I','F','8','9','a', 0x80, 0x02, 0xe0, 0x01, 0x00, 0x00, 0x00])  # 640 x 480
+    jpg_path = joinpath(dir, "sample.jpg")
+    write(jpg_path, UInt8[
+      0xff, 0xd8,                                           # SOI
+      0xff, 0xe0, 0x00, 0x06, 0x4a, 0x46, 0x49, 0x46,       # APP0 (len 6)
+      0xff, 0xc0, 0x00, 0x0b, 0x08,                         # SOF0 (len 11, precision 8)
+      0x01, 0x2c,                                           # height = 300
+      0x01, 0xf4,                                           # width = 500
+      0x01, 0x01, 0x11, 0x00,
+      0xff, 0xd9                                            # EOI
+    ])
+    webp_path = joinpath(dir, "sample.webp")
+    bits = UInt32(333 - 1) | (UInt32(222 - 1) << 14)
+    write(webp_path, UInt8[
+      'R','I','F','F', 0x18, 0x00, 0x00, 0x00, 'W','E','B','P',
+      'V','P','8','L', 0x0c, 0x00, 0x00, 0x00,
+      0x2f,
+      UInt8(bits & 0xff), UInt8((bits >> 8) & 0xff), UInt8((bits >> 16) & 0xff), UInt8((bits >> 24) & 0xff),
+      0x00, 0x00, 0x00, 0x00, 0x00
+    ])
+    bad_path = joinpath(dir, "not_an_image.png")
+    write(bad_path, "definitely not a png")
+
+    # Warm up before timing
+    @test K.image_header_size(png_path) == (320, 180)
+    t0 = time()
+    dims = K.image_header_size(png_path)
+    dt_ms = (time() - t0) * 1000
+    @test dims == (320, 180)
+    @test dt_ms < 1.0
+
+    @test K.image_header_size(gif_path) == (640, 480)
+    @test K.image_header_size(jpg_path) == (500, 300)
+    @test K.image_header_size(webp_path) == (333, 222)
+    @test K.image_header_size(bad_path) === nothing
+    @test K.image_header_size(joinpath(dir, "missing.png")) === nothing
+  finally
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Async off-thread image decoding: LoadingBox aspect ratio and sync parity" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  warm_png = make_test_png(joinpath(dir, "warm.png"), 40, 20, 9)
+  doc = joinpath(dir, "gallery.md")
+  inline_png = make_test_png(joinpath(dir, "inline.png"), 64, 32, 7)
+  write(warm, "# Warmup\n\n![Warm](warm.png)\n")
+  specs = [("img1.png", 320, 120), ("img2.png", 200, 100), ("img3.png", 400, 100), ("img4.png", 240, 80)]
+  paths = [make_test_png(joinpath(dir, name), iw, ih, idx) for (idx, (name, iw, ih)) in enumerate(specs)]
+  write(doc, join(["# Images", "", ("![Pic $i]($(specs[i][1]))\n" for i in eachindex(specs))...,
+                   "Inline picture ![badge](inline.png) in text."], "\n"))
+
+  was_async = K.PAGE_ASYNC[]
+  was_decoder = K.PIC_DECODER[]
+  try
+    # First obtain synchronous reference layout
+    K.PAGE_ASYNC[] = false
+    for p in (paths..., inline_png, warm_png); forget_image!(p); end
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(1000px, 900px))
+    sync_pics = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, doc)
+      Base.invokelatest(frame, w_sync)
+      [(it.content.node.path, it.content.node.w, it.content.node.h, it.top, it.tall)
+       for it in e_sync.layout if it.content isa K.Live && it.content.node isa K.Picture]
+    finally
+      close(w_sync)
+    end
+    @test length(sync_pics) == length(specs)
+
+    # Clear cached images, warm up async image path on warm.md, then open doc with 100ms per-image delay
+    for p in (paths..., inline_png, warm_png); forget_image!(p); end
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(warm)
+    w = Window(e, size=(1000px, 900px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      K.PIC_DECODER[] = (path, side, is_mac) -> (sleep(0.10); K.decode_imageio_bgra(path, side; is_mac=is_mac))
+
+      K.open!(e, doc)
+      t0 = time()
+      Base.invokelatest(frame, w)
+      dt1 = time() - t0
+
+      # Frame 1 must not wait for 4 × 100ms decodes
+      @test dt1 < 0.06
+      @test K.page_loading(e)
+      @test K.pictures_busy()
+
+      # LoadingBox placeholders preserve exact aspect ratio from image_header_size
+      loading_boxes = [(it.first, it.content.node) for it in e.layout if it.content isa K.Live && it.content.node isa K.LoadingBox]
+      @test !isempty(loading_boxes)
+      for (idx, (_, box)) in enumerate(loading_boxes)
+        _, iw, ih = specs[idx]
+        expected_w = min(e.width, px(iw))
+        expected_h = expected_w * ih / iw
+        @test box.wide == expected_w
+        @test abs(K.num(box.tall - expected_h)) < 0.01
+      end
+
+      # Wait for all off-thread decodes to register and settle
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+      @test !K.page_loading(e)
+      @test !K.pictures_busy()
+      for p in (paths..., inline_png)
+        @test has_image(p)
+      end
+
+      # Rendered Picture nodes match synchronous layout exactly
+      async_pics = [(it.content.node.path, it.content.node.w, it.content.node.h, it.top, it.tall)
+                    for it in e.layout if it.content isa K.Live && it.content.node isa K.Picture]
+      @test length(async_pics) == length(sync_pics)
+      @test async_pics == sync_pics
+      @test !any(it -> it.content isa K.Live && it.content.node isa K.LoadingBox, e.layout)
+      # Inline picture settled into an Inline Picture node in the last paragraph
+      inline_flow = e.layout[end].content
+      @test inline_flow isa K.Flow
+      @test any(seg -> seg.node !== nothing && seg.node.node isa K.Picture && seg.node.node.path == inline_png,
+                (seg for row in inline_flow.lines for seg in row.segs))
+    finally
+      close(w)
+    end
+  finally
+    K.PIC_DECODER[] = was_decoder
+    K.PAGE_ASYNC[] = was_async
+    for p in (paths..., inline_png, warm_png); forget_image!(p); end
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Async off-thread image decoding: missing and corrupt files settle cleanly" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = joinpath(dir, "broken.md")
+  corrupt = joinpath(dir, "corrupt.png")
+  write(warm, "# Warmup\n")
+  write(corrupt, UInt8[0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0x03])  # truncated/corrupt PNG
+  write(doc, "# Broken Images\n\n![Missing](does_not_exist.png)\n\n![Corrupt](corrupt.png)\n")
+
+  was_async = K.PAGE_ASYNC[]
+  K.PAGE_ASYNC[] = true
+  e = K.build_editor(warm)
+  w = Window(e, size=(900px, 600px))
+  try
+    Base.invokelatest(frame, w)
+    K.open!(e, doc)
+    Base.invokelatest(frame, w)
+    @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=5.0)
+    @test !K.page_loading(e)
+    @test !K.pictures_busy()
+    @test !has_image(corrupt)
+    @test !any(it -> it.content isa K.Live && it.content.node isa K.LoadingBox, e.layout)
+  finally
+    K.PAGE_ASYNC[] = was_async
+    close(w)
     rm(dir; recursive=true, force=true)
   end
 end

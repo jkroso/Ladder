@@ -33,7 +33,7 @@
 @use "../window/fill_view" fill_wide
 @use "./caret_span" caret_span
 @use "./kpi_bar" kpi_room
-@use "./page_async" PageLoadState page_async page_load_state LAYOUT_BUDGET
+@use "./page_async" PageLoadState LoadingBox page_async page_load_state LAYOUT_BUDGET
 
 export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width
@@ -395,7 +395,8 @@ mutable struct ProgressiveLayout
   est_count::Int
   scan_cursor::Int
   wide_spans::Vector{CodeSpan}
-  dyn_stamp::Tuple{Int,Int,Int,Int,Int}
+  dyn_stamp::Tuple{Int,Int,Int,Int,Int,Int}
+  pic_epoch::Int
 end
 
 prog_base_key(e, b, room) =
@@ -403,7 +404,30 @@ prog_base_key(e, b, room) =
    e.width, room, body(e), e.look, e.theme, e.code_font, e.code_weight, e.code_scale,
    e.indent, notes_stamp(e), epoch[], objectid(b.lines), length(b.lines))
 
-current_dyn_stamp(e) = (sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[], block_names_ver(e))
+current_dyn_stamp(e) = (sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[], block_names_ver(e), PICTURES_EPOCH[])
+
+item_has_picture_syntax(b::Buffer, it::Item) = begin
+  n = length(b.lines)
+  @inbounds for L in it.first:min(it.last, n)
+    occursin("![", b.lines[L]) && return true
+  end
+  false
+end
+
+"Mark realized picture placeholders and picture-syntax items dirty in `prog` when decoded images arrive."
+invalidate_prog_pictures!(prog::ProgressiveLayout, b::Buffer) = begin
+  @inbounds for k in eachindex(prog.items)
+    prog.real[k] || continue
+    it = prog.items[k]
+    it.content isa Live && it.content.node isa Picture && continue
+    if (it.content isa Live && it.content.node isa LoadingBox) || item_has_picture_syntax(b, it)
+      prog.real[k] = false
+      prog.est_count += 1
+      prog.scan_cursor = min(prog.scan_cursor, k)
+    end
+  end
+  nothing
+end
 
 "Mutable context shared by synchronous `layout!` and progressive `advance_progressive!`."
 mutable struct LayoutCtx
@@ -1005,8 +1029,8 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
     return e.layout = copy(prog.items)
   end
 
-  # Completed! Finalize identically to synchronous layout!
-  pc.prog_layout = nothing
+  # Completed! Finalize identically to synchronous layout, storing `prog.key` sentinel so small rich docs don't re-enter progressive mode
+  pc.prog_layout = prog.key
   clear_layout_incomplete!(e)
   dyn_changed = current_dyn_stamp(e) != prog.dyn_stamp
   items = prog.items
@@ -1105,7 +1129,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     key = nothing
   end
   rich_key = rich_base !== nothing ? (rich_base, b.caret, b.anchor, sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[],
-                                      block_names_ver(e), pointed(e), scrub_preview(e), e.scroll.offset, window_size(e)[2]) : nothing
+                                      block_names_ver(e), PICTURES_EPOCH[], pointed(e), scrub_preview(e), e.scroll.offset, window_size(e)[2]) : nothing
   if rich_key !== nothing && !isempty(e.layout)
     prev_rich = get(e.flows, (:rich_layout, b.path), nothing)
     if prev_rich isa Tuple && prev_rich[1] === e.layout && prev_rich[2] == rich_key
@@ -1178,29 +1202,36 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   if can_prog
     pkey = prog_base_key(e, b, room)
     prog = pc.prog_layout
-    resumed = prog isa ProgressiveLayout && prog.key == pkey && prog.est_count > 0 &&
-              reconcile_prog_caret!(prog, b, ks, runs)
-    if !resumed
-      pc.prog_layout = nothing
-      # Reuse incremental PageLayout chunks on already-loaded long docs instead of re-entering progressive mode
-      has_reusable_chunks = can_chunk && pc.chunk_layout isa PageLayout &&
-                            pc.chunk_layout.style_key == chunk_skey && !isempty(pc.chunk_layout.chunks)
-      if !has_reusable_chunks && (n >= 80 || has_heavy_content(b, ks, runs))
-        est_items, est_real, est_ords = estimate_items(e, b, ks, runs, room)
-        prog = ProgressiveLayout(pkey, b.caret, b.anchor, picked(b), est_items, est_real, est_ords,
-                                 length(est_items), 1, CodeSpan[], current_dyn_stamp(e))
-        pc.prog_layout = prog
+    if prog != pkey
+      resumed = prog isa ProgressiveLayout && prog.key == pkey && prog.est_count > 0 &&
+                reconcile_prog_caret!(prog, b, ks, runs)
+      if !resumed
+        pc.prog_layout = nothing
+        # Reuse incremental PageLayout chunks on already-loaded long docs instead of re-entering progressive mode
+        has_reusable_chunks = can_chunk && pc.chunk_layout isa PageLayout &&
+                              pc.chunk_layout.style_key == chunk_skey && !isempty(pc.chunk_layout.chunks)
+        if !has_reusable_chunks && (n >= 80 || has_heavy_content(b, ks, runs))
+          est_items, est_real, est_ords = estimate_items(e, b, ks, runs, room)
+          prog = ProgressiveLayout(pkey, b.caret, b.anchor, picked(b), est_items, est_real, est_ords,
+                                   length(est_items), 1, CodeSpan[], current_dyn_stamp(e), PICTURES_EPOCH[])
+          pc.prog_layout = prog
+          ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
+                          vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
+          return advance_progressive!(ctx, prog, pc, cache, true, can_chunk, chunk_skey, key, rich_key, chunk_pv)
+        end
+      else
+        if prog.pic_epoch != PICTURES_EPOCH[]
+          invalidate_prog_pictures!(prog, b)
+          prog.pic_epoch = PICTURES_EPOCH[]
+        end
         ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
                         vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
-        return advance_progressive!(ctx, prog, pc, cache, true, can_chunk, chunk_skey, key, rich_key, chunk_pv)
+        return advance_progressive!(ctx, prog::ProgressiveLayout, pc, cache, false, can_chunk, chunk_skey, key, rich_key, chunk_pv)
       end
-    else
-      ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
-                      vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
-      return advance_progressive!(ctx, prog::ProgressiveLayout, pc, cache, false, can_chunk, chunk_skey, key, rich_key, chunk_pv)
     end
+  else
+    pc.prog_layout = nothing
   end
-  pc.prog_layout = nothing
   clear_layout_incomplete!(e)
 
   # For eligible long Markdown pages, reuse untouched static prefix and suffix PageChunks in O(1)
@@ -1392,6 +1423,7 @@ page/wide_table.jl.
 """
 widest(node, room) = room
 widest(p::Picture, room) = isempty(p.key) ? room : min(room, own_width(p.key))
+widest(b::LoadingBox, room) = b.wide === nothing ? room : min(room, b.wide)
 widest(s::Shown, room) = (w = fill_wide(s.value); w isa px ? min(w, room) : room)
 
 """

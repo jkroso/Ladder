@@ -1210,6 +1210,7 @@ describe_window(e::Editor) = begin
   await_default!(e)
   remote_tick!(e)   # a page from the web that came shows: before `refresh!`, and before all that works on the page that shows
   page_load_tick!(e)   # swap in an async file read or folder listing before `refresh!`
+  pictures_tick!(e; not_pictures=not_pictures)   # register completed off-thread image decodes before `layout!`
   moved = page_pending(e) ? nothing : refresh!(e.buf)
   moved === nothing || (stay!(e, moved); fresh!(e, moved))
   # The bars beside the lines that just changed fade, so the window is drawn again while they show

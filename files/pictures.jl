@@ -14,6 +14,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use Skia
 @use "../web/svg" => WebSvg
+@use "../shared" working! STARTUP_WAKE
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"
@@ -41,9 +42,9 @@ png(image::Object) = begin
 end
 
 "Render `image` (a macOS CGImage) directly into premultiplied BGRA pixels without a PNG encode/decode round-trip"
-cgimage_to_bgra(image::Object) = begin
-  w = Int(ccall((:CGImageGetWidth, CoreGraphics), Csize_t, (Object,), image))
-  h = Int(ccall((:CGImageGetHeight, CoreGraphics), Csize_t, (Object,), image))
+cgimage_to_bgra(image::Object, tw::Int=0, th::Int=0) = begin
+  w = tw > 0 ? tw : Int(ccall((:CGImageGetWidth, CoreGraphics), Csize_t, (Object,), image))
+  h = th > 0 ? th : Int(ccall((:CGImageGetHeight, CoreGraphics), Csize_t, (Object,), image))
   (w > 0 && h > 0) || return nothing
   pixels = zeros(UInt8, 4 * w * h)
   colours = ccall((:CGColorSpaceCreateDeviceRGB, CoreGraphics), Object, ())
@@ -329,7 +330,20 @@ const MAX_OPEN_PDFS = 16
 # The build draws the welcome page, which has a takeoff of plan.pdf, so the app's image holds a document of the
 # process that built it. In the app that pointer points at nothing, and the first takeoff of that file crashed.
 # They aren't released: they were never this process's.
-__init__() = (empty!(open_pdfs); empty!(open_pdf_order); APPKIT_LOADED[] = false; nothing)
+__init__() = begin
+  empty!(open_pdfs)
+  empty!(open_pdf_order)
+  APPKIT_LOADED[] = false
+  lock(PIC_LOCK) do
+    PIC_ACTIVE[] = 0
+    empty!(PIC_QUEUE)
+    empty!(PIC_INFLIGHT)
+    empty!(PIC_READY)
+  end
+  empty!(PIC_HEADER_CACHE)
+  empty!(PIC_FAILED)
+  nothing
+end
 
 "macOS's document for the PDF file at `path`, or C_NULL if it isn't a PDF file that macOS can read. It's kept, so don't release it."
 pdf(path::AbstractString) = begin
@@ -594,7 +608,315 @@ pdf_lines(path::AbstractString, n::Integer) = begin
   end
 end
 
-export picture, natural, thumbnail, pdf_pages, pdf_page, pdf_size, pdf_part, pdf_lines
+export picture, natural, thumbnail, pdf_pages, pdf_page, pdf_size, pdf_part, pdf_lines,
+       image_header_size, decode_imageio_bgra, PIC_DECODER, PICTURES_EPOCH,
+       picture_async_key, picture_async, pictures_busy, pictures_tick!
+
+# --- async off-thread image decoding --------------------------------------------------
+
+const RASTER_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+const PicDecodeResult = Union{Nothing,Tuple{Vector{UInt8},Int,Int,Union{Nothing,NTuple{2,Float64}}}}
+
+const PIC_LOCK = ReentrantLock()
+const PIC_MAX_WORKERS = 4
+const PIC_ACTIVE = Ref(0)
+const PIC_QUEUE = Tuple{String,String,Float64,Int,Bool}[]            # (key, path, mt, side, is_mac)
+const PIC_INFLIGHT = Set{String}()                                    # keys queued, decoding, or awaiting registration
+const PIC_READY = Tuple{String,String,Float64,PicDecodeResult}[]      # completed decodes awaiting thread-1 registration
+const PIC_HEADER_CACHE = Dict{Tuple{String,Float64},Union{Nothing,NTuple{2,Int}}}()
+const PIC_FAILED = Dict{String,Float64}()                             # path => mtime for failed decodes
+const PIC_DECODER = Ref{Any}(nothing)                                 # optional testable hook (path, side, is_mac) -> PicDecodeResult
+const PICTURES_EPOCH = Ref(0)                                         # increments on thread 1 whenever decoded images settle
+
+wake_pictures!() = (f = STARTUP_WAKE[]; f == C_NULL || ccall(f, Cvoid, ()); nothing)
+
+"""
+Fast header dimension sniffer (<50μs) for PNG, GIF, JPEG, and WebP.
+Reads only the header bytes needed to extract `(width, height)`, returning `nothing` on any other format or error.
+"""
+image_header_size(path::AbstractString)::Union{Nothing,NTuple{2,Int}} = begin
+  isfile(path) || return nothing
+  try
+    open(path, "r") do io
+      buf = Vector{UInt8}(undef, 32)
+      n = readbytes!(io, buf, 32)
+      # PNG: 8-byte signature + IHDR chunk at bytes 13..24
+      if n >= 24 && buf[1] == 0x89 && buf[2] == 0x50 && buf[3] == 0x4e && buf[4] == 0x47 &&
+         buf[5] == 0x0d && buf[6] == 0x0a && buf[7] == 0x1a && buf[8] == 0x0a &&
+         buf[13] == UInt8('I') && buf[14] == UInt8('H') && buf[15] == UInt8('D') && buf[16] == UInt8('R')
+        w = (Int(buf[17]) << 24) | (Int(buf[18]) << 16) | (Int(buf[19]) << 8) | Int(buf[20])
+        h = (Int(buf[21]) << 24) | (Int(buf[22]) << 16) | (Int(buf[23]) << 8) | Int(buf[24])
+        return (w > 0 && h > 0) ? (w, h) : nothing
+      end
+      # GIF: GIF87a / GIF89a + little-endian uint16 width, height at bytes 7..10
+      if n >= 10 && buf[1] == UInt8('G') && buf[2] == UInt8('I') && buf[3] == UInt8('F') &&
+         buf[4] == UInt8('8') && (buf[5] == UInt8('7') || buf[5] == UInt8('9')) && buf[6] == UInt8('a')
+        w = Int(buf[7]) | (Int(buf[8]) << 8)
+        h = Int(buf[9]) | (Int(buf[10]) << 8)
+        return (w > 0 && h > 0) ? (w, h) : nothing
+      end
+      # WebP: RIFF....WEBP + VP8 / VP8L / VP8X
+      if n >= 25 && buf[1] == UInt8('R') && buf[2] == UInt8('I') && buf[3] == UInt8('F') && buf[4] == UInt8('F') &&
+         buf[9] == UInt8('W') && buf[10] == UInt8('E') && buf[11] == UInt8('B') && buf[12] == UInt8('P') &&
+         buf[13] == UInt8('V') && buf[14] == UInt8('P') && buf[15] == UInt8('8')
+        if buf[16] == UInt8(' ') && n >= 30 && buf[24] == 0x9d && buf[25] == 0x01 && buf[26] == 0x2a
+          w = (Int(buf[27]) | (Int(buf[28]) << 8)) & 0x3fff
+          h = (Int(buf[29]) | (Int(buf[30]) << 8)) & 0x3fff
+          return (w > 0 && h > 0) ? (w, h) : nothing
+        elseif buf[16] == UInt8('L') && buf[21] == 0x2f
+          bits = UInt32(buf[22]) | (UInt32(buf[23]) << 8) | (UInt32(buf[24]) << 16) | (UInt32(buf[25]) << 24)
+          w = Int(bits & 0x3fff) + 1
+          h = Int((bits >> 14) & 0x3fff) + 1
+          return (w > 0 && h > 0) ? (w, h) : nothing
+        elseif buf[16] == UInt8('X') && n >= 30
+          w = (Int(buf[25]) | (Int(buf[26]) << 8) | (Int(buf[27]) << 16)) + 1
+          h = (Int(buf[28]) | (Int(buf[29]) << 8) | (Int(buf[30]) << 16)) + 1
+          return (w > 0 && h > 0) ? (w, h) : nothing
+        end
+        return nothing
+      end
+      # JPEG: SOI (FF D8), scan marker segments until SOF0/1/2/...
+      if n >= 2 && buf[1] == 0xff && buf[2] == 0xd8
+        seek(io, 2)
+        seg = Vector{UInt8}(undef, 5)
+        for _ in 1:256
+          eof(io) && return nothing
+          b = read(io, UInt8)
+          while b != 0xff
+            eof(io) && return nothing
+            b = read(io, UInt8)
+          end
+          while b == 0xff
+            eof(io) && return nothing
+            b = read(io, UInt8)
+          end
+          m = b
+          m == 0x00 && continue
+          (m == 0xd9 || m == 0xda) && return nothing
+          (m == 0x01 || (0xd0 <= m <= 0xd8)) && continue
+          eof(io) && return nothing
+          hi = read(io, UInt8)
+          eof(io) && return nothing
+          lo = read(io, UInt8)
+          len = (Int(hi) << 8) | Int(lo)
+          len < 2 && return nothing
+          if m in (0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf)
+            len < 7 && return nothing
+            readbytes!(io, seg, 5) == 5 || return nothing
+            h = (Int(seg[2]) << 8) | Int(seg[3])
+            w = (Int(seg[4]) << 8) | Int(seg[5])
+            return (w > 0 && h > 0) ? (w, h) : nothing
+          end
+          skip(io, len - 2)
+        end
+      end
+      nothing
+    end
+  catch
+    nothing
+  end
+end
+
+"""
+Thread-safe off-thread image decoder using macOS ImageIO + CoreGraphics (no AppKit / NSImage).
+Returns `(pixels, w, h, nat)` or `nothing` on failure or non-macOS platforms.
+"""
+decode_imageio_bgra(path::AbstractString, side::Integer=1600; is_mac::Bool=false)::PicDecodeResult = begin
+  (Sys.isapple() && isfile(path)) || return nothing
+  try
+    with_pool() do
+      src = ccall((:CGImageSourceCreateWithURL, ImageIO), Object, (Object, Object), fileurl(path), C_NULL)
+      src == C_NULL && return nothing
+      try
+        img = ccall((:CGImageSourceCreateImageAtIndex, ImageIO), Object, (Object, Csize_t, Object), src, 0, C_NULL)
+        img == C_NULL && return nothing
+        try
+          orig_w = Int(ccall((:CGImageGetWidth, CoreGraphics), Csize_t, (Object,), img))
+          orig_h = Int(ccall((:CGImageGetHeight, CoreGraphics), Csize_t, (Object,), img))
+          (orig_w > 0 && orig_h > 0) || return nothing
+          if is_mac && side > 0 && max(orig_w, orig_h) > side
+            k = side / max(orig_w, orig_h)
+            tw = max(1, round(Int, orig_w * k))
+            th = max(1, round(Int, orig_h * k))
+            raster = cgimage_to_bgra(img, tw, th)
+            raster === nothing && return nothing
+            (raster[1], raster[2], raster[3], (Float64(orig_w), Float64(orig_h)))
+          else
+            raster = cgimage_to_bgra(img)
+            raster === nothing && return nothing
+            (raster[1], raster[2], raster[3], nothing)
+          end
+        finally
+          release(img)
+        end
+      finally
+        release(src)
+      end
+    end
+  catch
+    nothing
+  end
+end
+
+"Image cache key matching synchronous `picture_key(path)` (`abspath(path)` for standard rasters, stamped key for macOS pictures)."
+picture_async_key(path::AbstractString, is_mac::Bool, side::Integer=1600) =
+  is_mac ? stamp("picture", path, side) : String(abspath(path))
+
+cached_header_size(path::String, mt::Float64) = begin
+  k = (path, mt)
+  hit = get(PIC_HEADER_CACHE, k, :miss)
+  hit !== :miss && return hit::Union{Nothing,NTuple{2,Int}}
+  dims = image_header_size(path)
+  length(PIC_HEADER_CACHE) >= 2048 && empty!(PIC_HEADER_CACHE)
+  PIC_HEADER_CACHE[k] = dims
+  dims
+end
+
+pic_worker!() = begin
+  try
+    while true
+      job = lock(PIC_LOCK) do
+        if isempty(PIC_QUEUE)
+          PIC_ACTIVE[] = max(0, PIC_ACTIVE[] - 1)
+          return nothing
+        end
+        popfirst!(PIC_QUEUE)
+      end
+      job === nothing && return
+      key, path, mt, side, is_mac = job
+      decoder = PIC_DECODER[]
+      res = try
+        if decoder !== nothing
+          Base.invokelatest(decoder, path, side, is_mac)
+        else
+          decode_imageio_bgra(path, side; is_mac=is_mac)
+        end
+      catch
+        nothing
+      end
+      valid::PicDecodeResult = res isa Tuple && length(res) == 4 && res[1] isa Vector{UInt8} && res[2] isa Int && res[3] isa Int ?
+        (res[1]::Vector{UInt8}, res[2]::Int, res[3]::Int, res[4] === nothing ? nothing : (Float64(res[4][1]), Float64(res[4][2]))) : nothing
+      lock(PIC_LOCK) do
+        push!(PIC_READY, (key, path, mt, valid))
+      end
+      wake_pictures!()
+    end
+  catch
+    lock(PIC_LOCK) do
+      PIC_ACTIVE[] = max(0, PIC_ACTIVE[] - 1)
+    end
+  end
+  nothing
+end
+
+enqueue_picture!(key::String, path::String, mt::Float64, side::Int, is_mac::Bool) = begin
+  spawn = false
+  lock(PIC_LOCK) do
+    key in PIC_INFLIGHT && return
+    push!(PIC_INFLIGHT, key)
+    push!(PIC_QUEUE, (key, path, mt, side, is_mac))
+    if PIC_ACTIVE[] < PIC_MAX_WORKERS
+      PIC_ACTIVE[] += 1
+      spawn = true
+    end
+  end
+  spawn && working!(Threads.@spawn pic_worker!())
+  nothing
+end
+
+"""
+Non-blocking picture lookup for thread 1. Returns:
+- `(:ready, key::String)` when already decoded in UI.jl's image cache
+- `(:loading, dims::Union{Nothing,NTuple{2,Int}})` while decoding off-thread
+- `(:sync, "")` when caller should fall back to synchronous `picture_key(path)` (e.g. `.svg` or non-macOS)
+- `(:none, "")` when the file is missing or known undecodable
+"""
+picture_async(path::AbstractString; side::Integer=1600) = begin
+  p = String(abspath(path))
+  isfile(p) || return (:none, "")
+  ext = lowercase(splitext(p)[2])
+  ext == ".svg" && return (:sync, "")
+  mt = mtime(p)
+  is_mac = !(ext in RASTER_EXTS)
+  key = picture_async_key(p, is_mac, side)
+  if has_image(key)
+    touch_picture!(key)
+    return (:ready, key)
+  end
+  prev_fail = get(PIC_FAILED, p, -1.0)
+  if prev_fail == mt
+    return (:none, "")
+  elseif prev_fail >= 0.0
+    delete!(PIC_FAILED, p)
+    delete!(none, key)
+  end
+  key in none && return (:none, "")
+  (Sys.isapple() || PIC_DECODER[] !== nothing) || return (:sync, "")
+  dims = cached_header_size(p, mt)
+  enqueue_picture!(key, p, mt, Int(side), is_mac)
+  (:loading, dims)
+end
+
+"True while any image decode is queued, in progress, or awaiting thread-1 registration."
+pictures_busy() = lock(() -> !isempty(PIC_INFLIGHT) || !isempty(PIC_READY), PIC_LOCK)
+
+mark_picture_failed!(key::String, path::String, mt::Float64, not_pictures) = begin
+  length(none) >= 10_000 && empty!(none)
+  push!(none, key)
+  length(PIC_FAILED) >= 1024 && empty!(PIC_FAILED)
+  PIC_FAILED[path] = mt
+  if not_pictures !== nothing
+    length(not_pictures) > 1024 && empty!(not_pictures)
+    not_pictures[path] = mt
+  end
+  nothing
+end
+
+"Drain completed off-thread image decodes on thread 1 within `budget` seconds (always processing at least one)."
+pictures_tick!(e; budget::Float64=0.004, not_pictures=nothing) = begin
+  t0 = time()
+  processed = 0
+  while true
+    item = lock(PIC_LOCK) do
+      isempty(PIC_READY) ? nothing : popfirst!(PIC_READY)
+    end
+    item === nothing && break
+    key, path, mt, res = item
+    if res !== nothing
+      pixels, w, h, nat = res
+      made = try
+        register_bgra!(key, pixels, w, h)
+      catch
+        nothing
+      end
+      if made !== nothing
+        if nat !== nothing
+          length(sizes) >= 10_000 && empty!(sizes)
+          sizes[key] = nat
+        end
+        delete!(PIC_FAILED, path)
+        delete!(none, key)
+        not_pictures === nothing || delete!(not_pictures, path)
+      else
+        mark_picture_failed!(key, path, mt, not_pictures)
+      end
+    else
+      mark_picture_failed!(key, path, mt, not_pictures)
+    end
+    lock(PIC_LOCK) do
+      delete!(PIC_INFLIGHT, key)
+    end
+    processed += 1
+    (time() - t0 >= budget) && break
+  end
+  if processed > 0
+    PICTURES_EPOCH[] += 1
+    delete!(e.flows, (:rich_layout, e.buf.path))
+    redraw_in!(e, 0)
+  end
+  pictures_busy() && redraw_in!(e, 0.02)
+  processed
+end
 
 """
 Forget the picture that's kept under `key`, so that its memory is free. A

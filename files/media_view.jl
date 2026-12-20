@@ -12,8 +12,9 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect clipboard! popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Pinch image_source weight_of onpinch Icon VideoPlayer card_bottom AudioRecorder record! stop! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" plays
 @use "github.com/jkroso/UI.jl/Interface/media" recording
-@use "./pictures" natural
+@use "./pictures" natural image_header_size decode_imageio_bgra PIC_DECODER PICTURES_EPOCH picture_async_key picture_async pictures_busy pictures_tick!
 @use "./transcribe" Transcription check! finished phrases words_between
+@use "../page/page_async" page_async LoadingBox PAGE_LOADING_HOOKS
 @use "../html" escape
 @use "../html_runtime" data_table
 @use "../html_icons" icon_svg
@@ -38,7 +39,9 @@
 @use "../blocks/csv_view" celltext
 @use "../window/showed_before" in_tab!
 
-export Picture, own_width, pictures_dir, picture_item, HTML_BLOCK_TAGS, HTML_RAW_TAGS, HTML_OPENS,
+export Picture, own_width, pictures_dir, picture_item, image_header_size, decode_imageio_bgra,
+       PIC_DECODER, PICTURES_EPOCH, picture_async_key, picture_async, pictures_busy, pictures_tick!,
+       HTML_BLOCK_TAGS, HTML_RAW_TAGS, HTML_OPENS,
        HTML_ATTRIBUTE, HTML_LONE, HTML_CLOSES, HTML_RUNS, html_end, html_runs, html_typed,
        HTMLBlock, html_base, html_file, html_bytes, html_arrivals!, LADDER_FONT_FILES, LADDER_FACES,
        font_faces, html_css, html_item, html_link, html_follow!, RETRY, downloads, MediaNote,
@@ -115,6 +118,13 @@ fetched(e, url) = begin
   nothing
 end
 
+pictures_loading_hook(e) = pictures_busy()
+
+__init__() = begin
+  pictures_loading_hook in PAGE_LOADING_HOOKS || push!(PAGE_LOADING_HOOKS, pictures_loading_hook)
+  nothing
+end
+
 """
 How wide the picture `key` is at its own size. A picture of pixels is a pixel
 to the px. One that macOS read, like an SVG, is the size that macOS says it is.
@@ -142,7 +152,33 @@ picture_item(e, i) = begin
   card = card_item(e, i, src, unescaped(String(m[1])))
   card === nothing || return card
   path = startswith(src, r"https?://") ? fetched(e, src) : abspath(docdir(e), expanduser(src))
-  key = path === nothing ? nothing : picture_key(path)
+  path === nothing && return nothing
+  key = if page_async(e)
+    (isfile(path) && get(not_pictures, path, -1.0) == mtime(path)) && return nothing
+    status, info = picture_async(path)
+    if status === :ready
+      info::String
+    elseif status === :loading
+      w, h = if info === nothing
+        (min(e.width, 320px), 180px)
+      else
+        iw, ih = info::NTuple{2,Int}
+        bw = min(e.width, px(iw))
+        (bw, bw * ih / iw)
+      end
+      box = node!(() -> LoadingBox(label="", tall=h, wide=w), e, (:pic_loading, e.buf.path, i, path))
+      box.tall, box.wide = h, w
+      own!(node!(Document, e, :document), box)
+      redraw_in!(e, 0.02)
+      return Live(box, h + 2LIVE_GAP)
+    elseif status === :sync
+      picture_key(path)
+    else
+      nothing
+    end
+  else
+    picture_key(path)
+  end
   key === nothing && return nothing
   source = image_source(key)
   # A picture shows at its own size, and no wider than the text
@@ -169,7 +205,23 @@ picture_piece(e, i::Int, p, base::Face, most) = begin
   # A page from a web server names its pictures from its own address, and shows no file of the Mac
   in_browser(e.buf.path) && (src = something(remote_src(e, p.src), ""); isempty(src) && return nothing)
   path = startswith(src, r"https?://") ? fetched(e, src) : abspath(docdir(e), expanduser(src))
-  key = path === nothing ? nothing : picture_key(path)
+  path === nothing && return nothing
+  key = if page_async(e)
+    (isfile(path) && get(not_pictures, path, -1.0) == mtime(path)) && return nothing
+    status, info = picture_async(path)
+    if status === :ready
+      info::String
+    elseif status === :loading
+      redraw_in!(e, 0.02)
+      return nothing
+    elseif status === :sync
+      picture_key(path)
+    else
+      nothing
+    end
+  else
+    picture_key(path)
+  end
   key === nothing && return nothing
   source = image_source(key)
   w = max(1px, min(most, own_width(key)))
