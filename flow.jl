@@ -75,7 +75,7 @@ end
 tall(f::Flow) = f.above + sum(vl -> vl.high, f.lines, init=0px) + f.below
 
 "How far screen line `k` of `f` is under the top of `f`"
-line_top(f::Flow, k::Int) = f.above + f.lines[k].top
+line_top(f::Flow, k::Int) = isempty(f.lines) ? f.above : f.above + f.lines[k].top
 
 "The screen line of `f` that's `dy` under the top of `f`"
 line_at(f::Flow, dy::px) = something(findlast(vl -> f.above + vl.top <= dy, f.lines), 1)
@@ -404,6 +404,7 @@ end
 
 "The screen line that column `col` is on, and where it is on that line"
 spot(f::Flow, col::Int) = begin
+  isempty(f.lines) && return (0, 0px)
   for (k, vl) in enumerate(f.lines), seg in vl.segs
     col < seg.col + seg.n && return (k, xcol(vl, col))
   end
@@ -423,6 +424,7 @@ end
 
 "The column nearest to `x` on screen line `k`"
 colat(f::Flow, k::Int, x::px) = begin
+  (isempty(f.lines) || k < 1 || k > length(f.lines)) && return 0
   vl = f.lines[k]
   isempty(vl.segs) && return vl.from
   col = vl.to

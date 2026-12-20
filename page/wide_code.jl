@@ -89,7 +89,13 @@ widen_code!(e, i::Int, room::px) = begin
   out >= 1 || return 0
   s = state_of(e, WideCode)
   s.path = b.path
-  push!(s.spans, CodeSpan(i, t, px(-out), e.width + px(2out)))
+  span = CodeSpan(i, t, px(-out), e.width + px(2out))
+  idx = searchsortedfirst(s.spans, span; by=sp -> sp.first)
+  if idx <= length(s.spans) && s.spans[idx].first == i
+    s.spans[idx] = span
+  else
+    insert!(s.spans, idx, span)
+  end
   t
 end
 

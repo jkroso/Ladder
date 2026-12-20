@@ -333,3 +333,247 @@ end
     close(w)
   end
 end
+
+function make_rich_2000_md(path)
+  io = IOBuffer()
+  println(io, "# Large Rich Document\n")
+  for s in 1:10
+    println(io, "## Section $s — Overview\n")
+    for p in 1:12
+      println(io, "Paragraph $s.$p with **bold text**, *italic emphasis*, `inline_code($s, $p)`, and a [reference link](https://example.com/$s/$p). This sentence wraps across multiple lines in the prose column so layout exercises real text measurement.\n")
+    end
+    println(io, "```julia")
+    println(io, "function compute_section_$s(xs)")
+    println(io, "  acc = 0.0")
+    println(io, "  for (i, x) in enumerate(xs); acc += x * i + $s; end")
+    println(io, "  acc")
+    println(io, "end")
+    println(io, "```\n")
+    println(io, "| Item | Quantity | Unit Cost | Notes |")
+    println(io, "| :--- | ---: | ---: | :--- |")
+    for row in 1:10
+      println(io, "| Part $s-$row | $(row * 3) | \$$(row * 12).50 | Specification note for section $s row $row |")
+    end
+    println(io)
+    for item in 1:10
+      println(io, "- [ ] Action item $s.$item: verify measurements for assembly $s")
+    end
+    println(io)
+  end
+  lines = split(String(take!(io)), '\n')
+  n = length(lines)
+  extra = IOBuffer()
+  write(extra, join(lines, '\n'))
+  k = 1
+  while n < 2000
+    println(extra, "\n### Appendix Note $k\n")
+    println(extra, "Additional prose line $k with **formatting** and `code($k)` to reach two thousand lines of rich Markdown.\n")
+    println(extra, "- Bullet $k.a with details")
+    println(extra, "- Bullet $k.b with more details")
+    n += 7
+    k += 1
+  end
+  write(path, String(take!(extra)))
+  path
+end
+
+is_estimated(it) = it.content isa K.Flow && isempty(it.content.lines)
+
+layout_shape(layout) = [(it.first, it.last, it.top, it.tall) for it in layout]
+
+layout_contiguous(layout, nlines::Int) = begin
+  isempty(layout) && return false
+  layout[1].first == 1 || return false
+  layout[end].last == nlines || return false
+  for k in 2:length(layout)
+    layout[k].first == layout[k - 1].last + 1 || return false
+  end
+  true
+end
+
+@testset "Progressive layout: 2,000-line doc and exact convergence vs sync" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = make_rich_2000_md(joinpath(dir, "rich_2000.md"))
+  write(warm, "# Warmup\n\nShort paragraph.\n")
+
+  was_async = K.PAGE_ASYNC[]
+  was_budget = K.LAYOUT_BUDGET[]
+  try
+    # First measure sync reference layout
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(1000px, 700px))
+    sync_shape = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, doc)
+      Base.invokelatest(frame, w_sync)
+      layout_shape(e_sync.layout)
+    finally
+      close(w_sync)
+    end
+
+    # Now open in progressive async mode with tight 6ms budget
+    K.PAGE_ASYNC[] = true
+    K.LAYOUT_BUDGET[] = 0.006
+    e = K.build_editor(warm)
+    w = Window(e, size=(1000px, 700px))
+    try
+      # Warm up rendering pipeline
+      Base.invokelatest(frame, w)
+      K.open!(e, doc)
+      t0 = time()
+      Base.invokelatest(frame, w)
+      dt1 = time() - t0
+
+      nlines = length(e.buf.lines)
+      @test nlines >= 2000
+      @test dt1 < 0.12
+      @test K.page_loading(e)
+      @test !isempty(e.layout)
+      @test layout_contiguous(e.layout, nlines)
+
+      # Visible lines at top are real Flows with non-empty lines
+      top_items = [it for it in e.layout if it.top <= 600px]
+      @test !isempty(top_items)
+      @test all(it -> !is_estimated(it), top_items)
+      @test any(it -> it.content isa K.Flow && !isempty(it.content.lines), top_items)
+
+      # Bottom of the 2,000-line doc is still estimated after frame 1
+      @test is_estimated(e.layout[end])
+
+      # Wait for progressive layout to converge
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+      @test !K.page_loading(e)
+      @test all(it -> !is_estimated(it), e.layout)
+
+      # Exact convergence vs sync layout
+      async_shape = layout_shape(e.layout)
+      @test length(async_shape) == length(sync_shape)
+      @test async_shape == sync_shape
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    K.LAYOUT_BUDGET[] = was_budget
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Progressive layout: scroll-jump priority and scroll stability" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = make_rich_2000_md(joinpath(dir, "scroll_2000.md"))
+  write(warm, "# Warmup\n\nShort paragraph.\n")
+
+  was_async = K.PAGE_ASYNC[]
+  was_budget = K.LAYOUT_BUDGET[]
+  K.PAGE_ASYNC[] = true
+  K.LAYOUT_BUDGET[] = 0.006
+  e = K.build_editor(warm)
+  w = Window(e, size=(1000px, 700px))
+  try
+    Base.invokelatest(frame, w)
+    K.open!(e, doc)
+    Base.invokelatest(frame, w)
+    @test K.page_loading(e)
+    @test is_estimated(e.layout[end])
+
+    # Jump scroll to ~75% down the document
+    total_h = e.layout[end].top + e.layout[end].tall
+    e.scroll.offset = total_h * 0.75
+    Base.invokelatest(frame, w)
+
+    # Items visible at the jumped scroll offset must be realized immediately
+    vis_lo = e.scroll.offset - K.PAGE_TOP
+    vis_hi = vis_lo + 650px
+    vis_items = [it for it in e.layout if it.top + it.tall >= vis_lo && it.top <= vis_hi]
+    @test !isempty(vis_items)
+    @test all(it -> !is_estimated(it), vis_items)
+
+    # Middle of the document (~40-50%) should still have estimated items
+    mid_idx = length(e.layout) ÷ 2
+    @test any(k -> is_estimated(e.layout[k]), max(1, mid_idx - 20):min(length(e.layout), mid_idx + 20))
+
+    # Record anchored visible line's screen position before background completion
+    anchor_item = first(vis_items)
+    anchor_line = anchor_item.first
+    screen_y_before = anchor_item.top - e.scroll.offset
+
+    # Finish progressive layout and verify anchored line did not jump on screen
+    @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+    @test !K.page_loading(e)
+    after_item = K.item(e, anchor_line)
+    screen_y_after = after_item.top - e.scroll.offset
+    @test abs(K.num(screen_y_after - screen_y_before)) < 0.01
+  finally
+    K.PAGE_ASYNC[] = was_async
+    K.LAYOUT_BUDGET[] = was_budget
+    close(w)
+    rm(dir; recursive=true, force=true)
+  end
+end
+
+@testset "Progressive layout: off-screen heavy block (mermaid) deferred on frame 1" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = joinpath(dir, "mermaid_bottom.md")
+  write(warm, "# Warmup\n\nShort paragraph.\n")
+  io = IOBuffer()
+  println(io, "# Document with Off-Screen Diagram\n")
+  for i in 1:300
+    println(io, "Prose line $i with **bold** and *italic* words filling the top of the document.")
+  end
+  println(io, "\n```mermaid")
+  println(io, "flowchart LR")
+  println(io, "  A[Input] --> B[Process] --> C[Output]")
+  println(io, "```\n")
+  write(doc, String(take!(io)))
+
+  was_async = K.PAGE_ASYNC[]
+  was_budget = K.LAYOUT_BUDGET[]
+  try
+    # Sync reference height of mermaid block
+    K.PAGE_ASYNC[] = false
+    e_sync = K.build_editor(warm)
+    w_sync = Window(e_sync, size=(1000px, 700px))
+    sync_mermaid_h = try
+      Base.invokelatest(frame, w_sync)
+      K.open!(e_sync, doc)
+      Base.invokelatest(frame, w_sync)
+      m_it = e_sync.layout[findfirst(it -> it.content isa K.Live, e_sync.layout)]
+      m_it.tall
+    finally
+      close(w_sync)
+    end
+
+    # Progressive async open at scroll.offset == 0px
+    K.PAGE_ASYNC[] = true
+    K.LAYOUT_BUDGET[] = 0.006
+    e = K.build_editor(warm)
+    w = Window(e, size=(1000px, 700px))
+    try
+      Base.invokelatest(frame, w)
+      K.open!(e, doc)
+      Base.invokelatest(frame, w)
+
+      # Mermaid block at bottom must NOT have been laid out on frame 1
+      @test K.page_loading(e)
+      @test !any(k -> k isa Tuple && !isempty(k) && k[1] === :diagram, keys(e.nodes))
+
+      # After settling, mermaid block IS realized and matches sync height
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+      @test !K.page_loading(e)
+      @test any(k -> k isa Tuple && !isempty(k) && k[1] === :diagram, keys(e.nodes))
+      m_it = e.layout[findfirst(it -> it.content isa K.Live, e.layout)]
+      @test m_it.tall == sync_mermaid_h
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    K.LAYOUT_BUDGET[] = was_budget
+    rm(dir; recursive=true, force=true)
+  end
+end

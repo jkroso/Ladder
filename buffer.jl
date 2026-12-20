@@ -128,6 +128,7 @@ Base.@kwdef mutable struct PageCache
   laid::Any = nothing
   opens::Any = nothing
   chunk_layout::Any = nothing
+  prog_layout::Any = nothing
 end
 
 "Clear all cached layout/flow entries on `c` when its editor's flow generation advances."
@@ -153,6 +154,7 @@ function reset_page_cache!(c::PageCache, owner::UInt, gen::Int)
   c.laid = nothing
   c.opens = nothing
   c.chunk_layout = nothing
+  c.prog_layout = nothing
   c
 end
 

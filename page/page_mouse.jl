@@ -186,7 +186,7 @@ inline_at(e, (x, y)) = begin
 end
 
 inline_at(f::Flow, dx::px, dy::px) = begin
-  (0px <= dy < tall(f)) || return nothing
+  (isempty(f.lines) || !(0px <= dy < tall(f))) && return nothing
   for seg in f.lines[line_at(f, dy)].segs
     seg.node !== nothing && seg.x <= dx < seg.x + seg.w && return seg.node
   end

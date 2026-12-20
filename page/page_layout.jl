@@ -1,7 +1,7 @@
 # The page's lines, laid out: where the page starts, how wide its text is, and an item for each line and block
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" epoch padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe
+@use "github.com/jkroso/UI.jl" epoch padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe redraw_in!
 @use "../markdown" Kind Line isdivider front_matter MATTER TOML_MATTER MATH
 @use "../markdown" COMMENT wide_above
 @use "../blocks/sheet" parts
@@ -33,6 +33,7 @@
 @use "../window/fill_view" fill_wide
 @use "./caret_span" caret_span
 @use "./kpi_bar" kpi_room
+@use "./page_async" PageLoadState page_async page_load_state LAYOUT_BUDGET
 
 export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width
@@ -368,6 +369,673 @@ reusable_text(e) = begin
   r isa TextRegion && r.ready && r.items.value === e.layout
 end
 
+# --- viewport-first frame-budgeted progressive layout --------------------------------
+
+const EMPTY_VLINES = VLine[]
+
+"Lightweight placeholder Flow for an estimated item; tall(f) == h and renders as empty space."
+est_flow(h::px) = Flow(EMPTY_VLINES, 0px, 0px, h, 0px, Kind.blank, false)
+
+"Clear `PageLoadState.layout_incomplete` without allocating state if none exists."
+clear_layout_incomplete!(e) = begin
+  st = get(e.states, PageLoadState, nothing)
+  st isa PageLoadState && (st.layout_incomplete = false)
+  nothing
+end
+
+"In-progress viewport-first layout for a Markdown buffer, stored in `PageCache.prog_layout`."
+mutable struct ProgressiveLayout
+  key::Tuple
+  caret::Pos
+  anchor::Pos
+  picked::Union{Nothing,Tuple{Int,Int}}
+  items::Vector{Item}
+  real::BitVector
+  ordinals::Vector{Int}
+  est_count::Int
+  scan_cursor::Int
+  wide_spans::Vector{CodeSpan}
+  dyn_stamp::Tuple{Int,Int,Int,Int,Int}
+end
+
+prog_base_key(e, b, room) =
+  (objectid(b), b.path, b.version, b.plain, b.reading, b.fixed, block_selection(b),
+   e.width, room, body(e), e.look, e.theme, e.code_font, e.code_weight, e.code_scale,
+   e.indent, notes_stamp(e), epoch[], objectid(b.lines), length(b.lines))
+
+current_dyn_stamp(e) = (sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[], block_names_ver(e))
+
+"Mutable context shared by synchronous `layout!` and progressive `advance_progressive!`."
+mutable struct LayoutCtx
+  e::Editor
+  b::Buffer
+  ks::Vector{Line}
+  n::Int
+  room::px
+  kept::Union{Nothing,Vector{Union{Nothing,PlainLine}}}
+  runs::Union{Nothing,Vector{Tuple{Int,Int}}}
+  columns::Any
+  sent::Any
+  email_file::Bool
+  room_at_end::Bool
+  no_table_obj::Bool
+  vis_from::px
+  vis_to::px
+  code_until::Int
+  nstamp::Int
+  opens::Any
+  seen::Union{Nothing,Dict{String,Int}}
+  grids::Int
+  parts::Int
+end
+
+"Binary search for the item index whose `last >= line`."
+find_item_for_line(items::Vector{Item}, line::Int) = begin
+  lo, hi = 1, length(items)
+  while lo < hi
+    mid = (lo + hi) >>> 1
+    @inbounds items[mid].last < line ? (lo = mid + 1) : (hi = mid)
+  end
+  lo
+end
+
+"Binary search for the inclusive index range `(lo, hi)` of `items` overlapping `[from, to]`."
+find_visible_range(items::Vector{Item}, from::px, to::px) = begin
+  m = length(items)
+  m == 0 && return (1, 0)
+  a, b_hi = 1, m
+  while a < b_hi
+    mid = (a + b_hi) >>> 1
+    @inbounds items[mid].top + items[mid].tall < from ? (a = mid + 1) : (b_hi = mid)
+  end
+  lo = a
+  a, b_hi = lo, m
+  while a < b_hi
+    mid = (a + b_hi + 1) >>> 1
+    @inbounds items[mid].top <= to ? (a = mid) : (b_hi = mid - 1)
+  end
+  hi = @inbounds(items[a].top <= to) ? a : lo
+  (lo, hi)
+end
+
+"Fast O(n) check for small (< 80 line) pages to skip progressive mode on tiny prose notes."
+has_heavy_content(b::Buffer, ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}) = begin
+  @inbounds for i in eachindex(ks)
+    k = ks[i].kind
+    (k == Kind.fence || k == Kind.table) && return true
+    runs[i][1] != 0 && return true
+    if k == Kind.paragraph
+      line = b.lines[i]
+      (occursin("![", line) || (occursin("\$\$", line) && maths_text(line) !== nothing)) && return true
+    end
+  end
+  false
+end
+
+"Fast O(N) structural estimator (<1ms for 2,000+ lines) with precomputed per-item ordinals."
+estimate_items(e, b::Buffer, ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}, room::px) = begin
+  n = length(b.lines)
+  items = Item[]
+  ordinals = Int[]
+  sizehint!(items, n)
+  sizehint!(ordinals, n)
+  seen = Dict{String,Int}()
+  grids = 0
+  parts = 0
+  base_h = body(e).size * 1.65
+  top::px = 0px
+  i = 1
+  while i <= n
+    k = @inbounds ks[i]
+    # 1. Front matter
+    if i == 1 && k.kind == Kind.fence && k.lang in (MATTER, TOML_MATTER) && !incode(b, 1)
+      t = front_matter(b.lines)
+      if t > 1
+        h = 120px
+        push!(items, Item(1, t, top, h, est_flow(h)))
+        push!(ordinals, 0)
+        top += h
+        i = t + 1
+        continue
+      end
+    end
+    # 2. Comment fence block
+    if k.kind == Kind.fence && k.level == 0 && k.lang == COMMENT && !incode(b, i)
+      t = codeblock(b, i)[2]
+      fold = comment_fold(b, i)[2]
+      (caretless(b) || !(t < b.caret[1] <= fold || t < b.anchor[1] <= fold)) && (t = fold)
+      push!(items, Item(i, t, top, 0px, est_flow(0px)))
+      push!(ordinals, 0)
+      i = t + 1
+      continue
+    end
+    # 3. BLOCKS fence
+    if k.kind == Kind.fence && k.level == 0 && haskey(BLOCKS, k.lang)
+      lang = k.lang
+      ord = seen[lang] = get(seen, lang, 0) + 1
+      t = codeblock(b, i)[2]
+      h = 120px
+      push!(items, Item(i, t, top, h, est_flow(h)))
+      push!(ordinals, ord)
+      top += h
+      i = t + 1
+      continue
+    end
+    # 4. File-defined block
+    if k.kind == Kind.fence && k.level == 0 && !isempty(k.lang) && !known_lang(k.lang)
+      lang = k.lang
+      ord = seen[lang] = get(seen, lang, 0) + 1
+      t = codeblock(b, i)[2]
+      h = 120px
+      push!(items, Item(i, t, top, h, est_flow(h)))
+      push!(ordinals, ord)
+      top += h
+      i = t + 1
+      continue
+    end
+    # 5. MATH fence
+    if k.kind == Kind.fence && k.level == 0 && k.lang == MATH
+      t = codeblock(b, i)[2]
+      h = 64px
+      push!(items, Item(i, t, top, h, est_flow(h)))
+      push!(ordinals, 0)
+      top += h
+      i = t + 1
+      continue
+    end
+    # 6. Wide ordinary code fence
+    if room > e.width && k.kind == Kind.fence && k.level == 0 && k.lang != COMMENT && widened(b, i)
+      t = codeblock(b, i)[2]
+      h = base_h * (t - i + 1)
+      push!(items, Item(i, t, top, h, est_flow(h)))
+      push!(ordinals, 0)
+      top += h
+      i = t + 1
+      continue
+    end
+    # 7. Special paragraph lines
+    if k.kind == Kind.paragraph
+      if !israw(b, i) && transcludes(b, i)
+        parts += 1
+        h = 120px
+        push!(items, Item(i, i, top, h, est_flow(h)))
+        push!(ordinals, parts)
+        top += h
+        i += 1
+        continue
+      end
+      if !alone(b, i) && comment_only(@inbounds b.lines[i])
+        t = something(comment_fold(b, i), (i, i))[2]
+        (caretless(b) || !(i < b.caret[1] <= t || i < b.anchor[1] <= t)) || (t = i)
+        push!(items, Item(i, t, top, 0px, est_flow(0px)))
+        push!(ordinals, 0)
+        i = t + 1
+        continue
+      end
+      r = @inbounds runs[i]
+      if r[1] == i && !html_typed(b, r[1], r[2])
+        t = r[2]
+        h = 120px
+        push!(items, Item(i, t, top, h, est_flow(h)))
+        push!(ordinals, 0)
+        top += h
+        i = t + 1
+        continue
+      end
+      if !israw(b, i) && occursin("![", @inbounds b.lines[i])
+        h = 200px
+        push!(items, Item(i, i, top, h, est_flow(h)))
+        push!(ordinals, 0)
+        top += h
+        i += 1
+        continue
+      end
+    end
+    # 8. Markdown table
+    if k.kind == Kind.table
+      j = i
+      while j < n && @inbounds(ks[j + 1].kind) == Kind.table
+        j += 1
+      end
+      if j > i && isdivider(@inbounds b.lines[i + 1]) && !israw(b, i + 1)
+        grids += 1
+        h = 28px * (j - i)
+        push!(items, Item(i, j, top, h, est_flow(h)))
+        push!(ordinals, grids)
+        top += h
+        i = j + 1
+        continue
+      end
+    end
+    # 9. Ordinary single line
+    h = k.kind == Kind.heading ? base_h * HEADINGS[clamp(k.level, 1, length(HEADINGS))] : base_h
+    push!(items, Item(i, i, top, h, est_flow(h)))
+    push!(ordinals, 0)
+    top += h
+    i += 1
+  end
+  (items, falses(length(items)), ordinals)
+end
+
+"Lay out one logical item starting at line `i`, appending it to `out` and returning `(next_i, new_top)`."
+layout_step!(ctx::LayoutCtx, out::Vector{Item}, i::Int, top::px, ord::Int=0) = begin
+  e, b, ks, n, room = ctx.e, ctx.b, ctx.ks, ctx.n, ctx.room
+  kept, runs, columns, sent = ctx.kept, ctx.runs, ctx.columns, ctx.sent
+  if kept !== nothing && !in_col_or_fold(columns, i) && i > ctx.code_until && !(ctx.room_at_end && i == length(b.lines))
+    was = @inbounds kept[i]
+    if was !== nothing && was.line.kind == Kind.code
+      ctx.opens === nothing && (ctx.opens = string_opens(b))
+      was.open == ctx.opens[i] || (was = nothing)
+    end
+    if was !== nothing && (was.ver == 0 || ((ctx.nstamp < 0 && (ctx.nstamp = notes_stamp(e)); was.ver == ctx.nstamp))) &&
+       pointer(was.text) == pointer(@inbounds b.lines[i]) && (was.line === @inbounds(ks[i]) || was.line == @inbounds(ks[i])) &&
+       was.raw == israw(b, i) && raw_part(b, i) === nothing && @inbounds(runs[i][1]) == 0
+      push!(out, Item(i, i, top, was.tall, was.flow))
+      return (i + 1, top + was.tall)
+    end
+  end
+  j = i
+  if @inbounds(ks[i].kind) == Kind.table
+    while j < n && @inbounds(ks[j + 1].kind) == Kind.table
+      j += 1
+    end
+  end
+  # A wide part like a picture, a diagram or a model, as `widened` finds it, is made with the room at the
+  # sides of the text, as a table is. A part in a column keeps to the column. A sheet lays itself out in that room.
+  ki = @inbounds ks[i]
+  can_widen = ki.kind == Kind.fence ? widened(b, i) : ki.kind == Kind.paragraph && wide_above(b.lines, i)
+  spare = room > e.width && can_widen && (columns === nothing || columns.now === nothing) ? room : e.width
+  wide = nothing
+  if spare > e.width && !(ki.kind == Kind.fence && haskey(BLOCKS, ki.lang) && in_latest(block_widens_itself, BLOCKS[ki.lang]))
+    wide = (i, e.width, e.flows)
+    e.width, e.flows = room, get!(() -> FlowStore(false), e.flows, (:wide, room))
+  end
+  try
+    # Front matter shows as a card, unless the caret is in it
+    if i == 1 && ki.kind == Kind.fence && ki.lang in (MATTER, TOML_MATTER) && !incode(b, 1)
+      t = front_matter(b.lines)
+      if t > 1
+        content = matter_card(e, t)
+        if content === nothing
+          push!(out, flat(e, 1, t, top))
+          return (t + 1, top)
+        else
+          push!(out, Item(1, t, top, content.tall, content))
+          return (t + 1, top + content.tall)
+        end
+      end
+    end
+    # A comment on lines of its own takes no room, unless the caret is in it. Nor do the empty lines after it that
+    # `comment_fold` counts, unless the caret is on one of them, which then shows.
+    if ki.kind == Kind.fence && ki.level == 0 && ki.lang == COMMENT && !incode(b, i)
+      t = codeblock(b, i)[2]
+      fold = comment_fold(b, i)[2]
+      (caretless(b) || !(t < b.caret[1] <= fold || t < b.anchor[1] <= fold)) && (t = fold)
+      push!(out, flat(e, i, t, top))
+      return (t + 1, top)
+    end
+    # An email shows as it was sent, in place of the lines that were made of it, once its pictures are there
+    if sent !== nothing && i == sent[2][1]
+      content = sent_item(e, sent[1])
+      push!(out, Item(i, sent[2][2], top, content.tall, content))
+      return (sent[2][2] + 1, top + content.tall)
+    end
+    # A block in one of the languages of `BLOCKS` shows as its component, grid or view
+    if ki.kind == Kind.fence && ki.level == 0 && haskey(BLOCKS, ki.lang)
+      lang = ki.lang
+      n_ord = ord > 0 ? ord : (ctx.seen[lang] = get(ctx.seen, lang, 0) + 1)
+      LAYOUT_AT[] = (top, ctx.vis_from, ctx.vis_to)
+      WIDE_ROOM[] = spare
+      laid = try
+        in_latest(block_layout, BLOCKS[lang], e, lang, i, n_ord)
+      finally
+        LAYOUT_AT[] = (0px, px(-1e9), px(1e9))
+        WIDE_ROOM[] = 0px
+      end
+      if laid !== nothing
+        t, content = laid
+        h = tall(content)
+        push!(out, Item(i, t, top, h, content))
+        return (t + 1, top + h)
+      end
+    end
+    # A block in a language that a file defines shows what the file's function makes of it, unless the caret is in it
+    if ki.kind == Kind.fence && ki.level == 0 && !isempty(ki.lang) && !known_lang(ki.lang)
+      lang = ki.lang
+      n_ord = ord > 0 ? ord : (ctx.seen[lang] = get(ctx.seen, lang, 0) + 1)
+      source = block_source(b, i)
+      t = codeblock(b, i)[2]
+      if source !== nothing && !incode(b, i) && t > i && ks[t].kind == Kind.fence && ks[t].level == 1
+        content = file_block_item(e, lang, source, i, t, n_ord)
+        push!(out, Item(i, t, top, content.tall, content))
+        return (t + 1, top + content.tall)
+      end
+    end
+    # A formula between two lines of $$, or in a `math` code block, shows as it's set, unless the caret is in it
+    if ki.kind == Kind.fence && ki.level == 0 && ki.lang == MATH && !incode(b, i)
+      t = codeblock(b, i)[2]
+      content = t > i && ks[t].kind == Kind.fence && ks[t].level == 1 ? equation_item(e, join(b.lines[i+1:t-1], "\n")) : nothing
+      if content !== nothing
+        push!(out, Item(i, t, top, content.tall, content))
+        return (t + 1, top + content.tall)
+      end
+    end
+    # A line that holds only a formula between $$ and $$ shows the formula, unless the caret is in the line
+    if ki.kind == Kind.paragraph && !israw(b, i) && maths_line(b, i)
+      content = equation_item(e, maths_text(b.lines[i]))
+      if content !== nothing
+        push!(out, Item(i, i, top, content.tall, content))
+        return (i + 1, top + content.tall)
+      end
+    end
+    # The links at the end of an email to the files that came with it show as file icons, at both of its levels
+    if ctx.email_file && ki.kind == Kind.paragraph && !israw(b, i)
+      content = attached_item(e, i)
+      if content !== nothing
+        push!(out, Item(i, content.node.to, top, content.tall, content))
+        return (content.node.to + 1, top + content.tall)
+      end
+    end
+    # A line that holds only a link like ![[Ideas#Plans]] shows that part of the other page, unless the caret is in the line
+    if ki.kind == Kind.paragraph && !israw(b, i) && transcludes(b, i)
+      p_ord = ord > 0 ? ord : (ctx.parts += 1)
+      content = transclusion_item(e, i, p_ord)
+      push!(out, Item(i, i, top, content.tall, content))
+      return (i + 1, top + content.tall)
+    end
+    # A line that holds only a comment takes no room either, unless the caret is on it
+    if ki.kind == Kind.paragraph && !alone(b, i) && comment_only(b.lines[i])
+      t = something(comment_fold(b, i), (i, i))[2]
+      (caretless(b) || !(i < b.caret[1] <= t || i < b.anchor[1] <= t)) || (t = i)
+      push!(out, flat(e, i, t, top))
+      return (t + 1, top)
+    end
+    # Lines of HTML show as a browser draws them, unless the caret is in them: see "HTML in a page"
+    if ki.kind == Kind.paragraph && (tags = html_block(b, i)) !== nothing && tags[1] == i && !html_typed(b, tags...)
+      content = html_item(e, tags...)
+      if content !== nothing
+        push!(out, Item(i, tags[2], top, content.tall, content))
+        return (tags[2] + 1, top + content.tall)
+      end
+    end
+    # A line that holds only a picture shows the picture, unless the caret is on the line
+    if ki.kind == Kind.paragraph && !israw(b, i) && occursin("![", b.lines[i])
+      content = picture_item(e, i)
+      if content !== nothing
+        push!(out, Item(i, i, top, content.tall, content))
+        return (i + 1, top + content.tall)
+      end
+    end
+    # A kind of folder can show a table its own way, unless the caret is in the table: see `table_view`. A page
+    # that you can't change has a caret on its first line, which doesn't count.
+    divider = j > i && isdivider(b.lines[i + 1])
+    if divider && !ctx.no_table_obj && (caretless(b) || block_selection(b) !== nothing || !(i <= b.caret[1] <= j))
+      content = table_item(e, i, j)
+      if content !== nothing
+        push!(out, Item(i, j, top, content.tall, content))
+        return (j + 1, top + content.tall)
+      end
+    end
+    # The line is no such part, so it's as wide as the text
+    wide === nothing || (wide = unwiden!(e, out, wide))
+    # But for the lines of a wide block of code: they're as wide as the longest of them needs
+    if room > e.width && ki.kind == Kind.fence && ki.level == 0 && ki.lang != COMMENT &&
+       (columns === nothing || columns.now === nothing) && widened(b, i)
+      ctx.code_until = widen_code!(e, i, room)
+    end
+    # A table needs its line of dashes. It shows as plain lines while the caret is on that line.
+    if divider && !israw(b, i + 1)
+      g_ord = ord > 0 ? ord : (ctx.grids += 1)
+      # A table is as wide as the page's text, unless a line `%%wide%%` above it lets it be wider. A table in a column keeps to the column.
+      content = grid(e, i, j, (columns === nothing || columns.now === nothing) && wide_above(b.lines, i) ? room : e.width; nth=g_ord)
+      h = tall(content)
+      push!(out, Item(i, j, top, h, content))
+      return (j + 1, top + h)
+    else
+      content = flow(e, i)::Flow
+      high = tall(content)
+      push!(out, Item(i, i, top, high, content))
+      if kept !== nothing && !(ctx.room_at_end && i == length(b.lines))
+        (i <= ctx.code_until || in_col_or_fold(columns, i)) ? (kept[i] = nothing) : keep_plain!(e, kept, b, i, ki, content, high)
+      end
+      return (i + 1, top + high)
+    end
+  finally
+    wide === nothing || unwiden!(e, out, wide)
+  end
+end
+
+"True when caret/anchor movement on line `L` can change multi-line item grouping."
+line_is_block_sensitive(b::Buffer, ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}, L::Int) = begin
+  (1 <= L <= length(ks)) || return true
+  k = @inbounds ks[L].kind
+  k in (Kind.fence, Kind.code, Kind.table) && return true
+  @inbounds(runs[L][1]) != 0 && return true
+  k == Kind.paragraph && comment_only(@inbounds b.lines[L]) && return true
+  false
+end
+
+"Reconcile caret/anchor changes against an in-progress `ProgressiveLayout`, or return `false` to re-estimate."
+reconcile_prog_caret!(prog::ProgressiveLayout, b::Buffer, ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}) = begin
+  pk = picked(b)
+  (prog.caret == b.caret && prog.anchor == b.anchor && prog.picked == pk) && return true
+  if prog.picked !== nothing || pk !== nothing ||
+     line_is_block_sensitive(b, ks, runs, prog.caret[1]) || line_is_block_sensitive(b, ks, runs, prog.anchor[1]) ||
+     line_is_block_sensitive(b, ks, runs, b.caret[1]) || line_is_block_sensitive(b, ks, runs, b.anchor[1])
+    return false
+  end
+  for L in (prog.caret[1], prog.anchor[1], b.caret[1], b.anchor[1])
+    (1 <= L <= length(b.lines)) || continue
+    k = find_item_for_line(prog.items, L)
+    if k <= length(prog.items) && prog.real[k]
+      prog.real[k] = false
+      prog.est_count += 1
+      prog.scan_cursor = min(prog.scan_cursor, k)
+    end
+  end
+  prog.caret = b.caret
+  prog.anchor = b.anchor
+  prog.picked = pk
+  true
+end
+
+"Realize estimated item `k` in `prog`, splicing if a grouped block falls back to line-by-line flows. Returns index shift."
+realize_item!(ctx::LayoutCtx, prog::ProgressiveLayout, k::Int) = begin
+  it = @inbounds prog.items[k]
+  s, t = it.first, it.last
+  ord = @inbounds prog.ordinals[k]
+  buf = Item[]
+  cur = s
+  y = it.top
+  ctx.code_until = 0
+  while cur <= t
+    next_i, y = layout_step!(ctx, buf, cur, y, cur == s ? ord : 0)
+    cur = next_i
+  end
+  # Defensive: if an extension block consumed lines beyond `t`, absorb overlapped trailing items
+  end_k = k
+  while cur > t + 1 && end_k < length(prog.items)
+    end_k += 1
+    nxt = prog.items[end_k]
+    prog.real[end_k] || (prog.est_count -= 1)
+    t = nxt.last
+  end
+  m = length(buf)
+  if m == 1 && end_k == k
+    @inbounds prog.items[k] = buf[1]
+    @inbounds prog.real[k] = true
+    prog.est_count -= 1
+    return 0
+  end
+  splice!(prog.items, k:end_k, buf)
+  splice!(prog.real, k:end_k, trues(m))
+  splice!(prog.ordinals, k:end_k, fill(0, m))
+  prog.est_count -= 1
+  m - (end_k - k + 1)
+end
+
+"True when item `k` is a potentially expensive multi-line/block/picture item."
+item_is_heavy(b::Buffer, ks::Vector{Line}, it::Item) =
+  it.last > it.first || @inbounds(ks[it.first].kind) == Kind.fence ||
+  (@inbounds(ks[it.first].kind) == Kind.paragraph && occursin("![", @inbounds b.lines[it.first]))
+
+"Advance viewport-first, frame-budgeted progressive layout and return `e.layout`."
+advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cache,
+                     fresh::Bool, can_chunk::Bool, chunk_skey, key, rich_key, chunk_pv) = begin
+  e, b, ks, runs = ctx.e, ctx.b, ctx.ks, ctx.runs
+  # Restore wide code spans already discovered on earlier progressive frames
+  if !isempty(prog.wide_spans)
+    ws = state_of(e, WideCode)
+    ws.path = b.path
+    append!(ws.spans, prog.wide_spans)
+  end
+
+  # Capture scroll anchor before realization when scrolled down
+  anchor_first = 0
+  anchor_old_top = 0px
+  if e.scroll.offset > 0px && !isempty(prog.items)
+    ak, _ = find_visible_range(prog.items, e.scroll.offset - PAGE_TOP, e.scroll.offset - PAGE_TOP)
+    if 1 <= ak <= length(prog.items)
+      anchor_first = @inbounds prog.items[ak].first
+      anchor_old_top = @inbounds prog.items[ak].top
+    end
+  end
+
+  t0 = time()
+  budget = LAYOUT_BUDGET[]
+  min_dirty = typemax(Int)
+
+  # Ensure caret and anchor lines are always realized so caret geometry never sees an estimated item
+  for L in (b.caret[1], b.anchor[1])
+    (1 <= L <= length(b.lines) && prog.est_count > 0) || continue
+    ck = find_item_for_line(prog.items, L)
+    if 1 <= ck <= length(prog.items) && !@inbounds(prog.real[ck])
+      realize_item!(ctx, prog, ck)
+      min_dirty = min(min_dirty, ck)
+    end
+  end
+
+  # 1. On-screen viewport first: always finish visible text lines; yield between heavy blocks if over budget
+  _, win_h = window_size(e)
+  screen_from = e.scroll.offset - PAGE_TOP
+  screen_to = screen_from + win_h
+  slo, shi = find_visible_range(prog.items, screen_from, screen_to)
+  realized_vis = false
+  k = slo
+  while k <= shi && prog.est_count > 0
+    if !@inbounds(prog.real[k])
+      if realized_vis && item_is_heavy(b, ks, @inbounds prog.items[k]) && time() - t0 >= budget
+        break
+      end
+      shift = realize_item!(ctx, prog, k)
+      min_dirty = min(min_dirty, k)
+      shi += shift
+      k += shift
+      realized_vis = true
+    end
+    k += 1
+  end
+
+  # 2. Overscan margin [vis_from, vis_to] while within budget
+  if prog.est_count > 0 && time() - t0 < budget
+    vlo, vhi = find_visible_range(prog.items, ctx.vis_from, ctx.vis_to)
+    k = vlo
+    while k <= vhi && prog.est_count > 0
+      if !@inbounds(prog.real[k])
+        shift = realize_item!(ctx, prog, k)
+        min_dirty = min(min_dirty, k)
+        vhi += shift
+        k += shift
+        time() - t0 >= budget && break
+      end
+      k += 1
+    end
+  end
+
+  # 3. Off-screen background realization (skip on frame 1 so first paint returns immediately)
+  if !fresh && prog.est_count > 0 && time() - t0 < budget
+    while prog.est_count > 0 && time() - t0 < budget
+      c = prog.scan_cursor
+      c > length(prog.items) && (c = 1)
+      nxt = findnext(!, prog.real, c)
+      if nxt === nothing && c > 1
+        nxt = findnext(!, prog.real, 1)
+      end
+      nxt === nothing && break
+      shift = realize_item!(ctx, prog, nxt)
+      min_dirty = min(min_dirty, nxt)
+      prog.scan_cursor = nxt + 1 + shift
+    end
+  end
+
+  # Recompute cumulative top offsets from earliest modified item onward
+  if min_dirty <= length(prog.items)
+    y = min_dirty == 1 ? 0px : @inbounds(prog.items[min_dirty - 1].top + prog.items[min_dirty - 1].tall)
+    @inbounds for idx in min_dirty:length(prog.items)
+      it = prog.items[idx]
+      if it.top != y
+        prog.items[idx] = Item(it.first, it.last, y, it.tall, it.content)
+      end
+      y += it.tall
+    end
+  end
+
+  # Keep scroll position stable when items strictly above the visible anchor change height
+  if anchor_first > 0
+    ak = find_item_for_line(prog.items, anchor_first)
+    if 1 <= ak <= length(prog.items)
+      delta = @inbounds(prog.items[ak].top) - anchor_old_top
+      delta == 0px || (e.scroll.offset = max(0px, e.scroll.offset + delta))
+    end
+  end
+
+  # Persist discovered wide code spans across progressive frames
+  ws = get(e.states, WideCode, nothing)
+  if ws !== nothing && ws.path == b.path && !isempty(ws.spans)
+    prog.wide_spans = copy(ws.spans)
+  else
+    empty!(prog.wide_spans)
+  end
+
+  if prog.est_count > 0
+    page_load_state(e).layout_incomplete = true
+    delete!(e.flows, (:rich_layout, b.path))
+    redraw_in!(e, 0)
+    # Return a fresh Vector copy so objectid(e.layout) advances for Document memoization
+    return e.layout = copy(prog.items)
+  end
+
+  # Completed! Finalize identically to synchronous layout!
+  pc.prog_layout = nothing
+  clear_layout_incomplete!(e)
+  dyn_changed = current_dyn_stamp(e) != prog.dyn_stamp
+  items = prog.items
+  if can_chunk && ctx.kept !== nothing && runs !== nothing
+    out_chunks = PageChunk[]
+    sizehint!(out_chunks, max(1, cld(length(b.lines), PAGE_CHUNK)))
+    append_page_chunks!(out_chunks, items, ctx.kept, ks, runs, b, b.caret[1], b.anchor[1], chunk_pv, ctx.no_table_obj)
+    opens = ctx.opens
+    if opens === nothing && any(c -> c.has_code, out_chunks)
+      opens = string_opens(b)
+    end
+    pl = build_page_layout(out_chunks, b, ks, opens, chunk_skey, key)
+    pc.chunk_layout = pl
+    dyn_changed && redraw_in!(e, 0)
+    return e.layout = pl
+  end
+  pc.chunk_layout = nothing
+  if key !== nothing && cache !== nothing && length(items) == length(b.lines)
+    pc.text_region = TextRegion(key, WeakRef(items), false)
+  end
+  if !dyn_changed && rich_key !== nothing && !isempty(items) && all(reusable_rich_item, items)
+    e.flows[(:rich_layout, b.path)] = (items, rich_key)
+  else
+    delete!(e.flows, (:rich_layout, b.path))
+    dyn_changed && redraw_in!(e, 0)
+  end
+  e.layout = items
+end
+
 """
 Work out what the page shows and how tall each part is, for text that's `width`
 wide. A table can be as wide as `room`. The window's own page has the room at
@@ -385,20 +1053,25 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   ks = kinds(b)
   width == e.width || (e.width = width; empty!(e.flows))
   columns = page_columns!(e)   # the blocks that show side by side after a `columns` block, or nothing when the page has none
-  no_wide_code!(e)             # the blocks of code that are wider than the text are found afresh: see page/wide_code.jl
   # A file that's only shown is one viewer, or lines of text that are laid out once and kept
   if b.view == :file
+    no_wide_code!(e)
+    clear_layout_incomplete!(e)
     unlist!(doc)
     return e.layout = [file_item(e, b; measure=measure_file || hosted(e) !== nothing)]
   end
   # The text of a CSV file is lines of text too, which a key can change
   if readonly(b) || b.view == :text
+    no_wide_code!(e)
+    clear_layout_incomplete!(e)
     res = file_lines(e, b)
     (res === e.layout && reusable_text(e)) || unlist!(doc)
     return e.layout = res
   end
   # A file of code is lines of text too, which a key can change
   if b.view == :code && columns === nothing && lowered(e) === nothing
+    no_wide_code!(e)
+    clear_layout_incomplete!(e)
     res = slide_items(e, file_lines(e, b))
     (res === e.layout && reusable_text(e)) || unlist!(doc)
     return e.layout = res
@@ -419,12 +1092,14 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   if can_chunk
     prev_pl = pc.chunk_layout
     if prev_pl isa PageLayout && prev_pl === e.layout && prev_pl.all_static && prev_pl.full_key == key
+      clear_layout_incomplete!(e)
       return e.layout
     end
   elseif key !== nothing && previous isa TextRegion && key == previous.key && previous.items.value === e.layout
     cache = pc.plain_cache
     if cache isa PlainCache && (previous.ready || static_text(e.layout, cache, key[20]))
       pc.text_region = previous.ready ? previous : TextRegion(key, previous.items, true)
+      clear_layout_incomplete!(e)
       return e.layout
     end
     key = nothing
@@ -434,9 +1109,11 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   if rich_key !== nothing && !isempty(e.layout)
     prev_rich = get(e.flows, (:rich_layout, b.path), nothing)
     if prev_rich isa Tuple && prev_rich[1] === e.layout && prev_rich[2] == rich_key
+      clear_layout_incomplete!(e)
       return e.layout
     end
   end
+  no_wide_code!(e)             # the blocks of code that are wider than the text are found afresh: see page/wide_code.jl
   unlist!(doc)
   items = Item[]
   # These three have their types written out. What a block or a table gives has no type that Julia knows before it
@@ -450,9 +1127,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   # The email as it was sent, with the lines that it stands for, or nothing when the page shows its lines
   sent = span === nothing ? sent_email(e) : nothing
   sent === nothing || (lines = sent_lines(e); sent = lines === nothing ? nothing : (sent, lines))
-  parts = 0   # how many lines that show a part of another page
   grids = 0   # how many Markdown tables have been laid out on this page
-  seen = Dict{String,Int}()   # and how many blocks in each of the languages of `BLOCKS`
   email_file = Eml.isemail(b.path)
   can_chunk &= (sent === nothing && !email_file && span === nothing)
   # The lines of plain text as the frame before laid them out: see `PlainLine`. Lines inside a column
@@ -481,37 +1156,60 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     kvec
   end
-  nstamp::Int = -1
   opens = nothing
   # The last line, while it leaves room at its end for a button, is laid out afresh and not kept: see `end_room`
   room_at_end = end_room(e) > 0px
-  # While a part that may be wider than the text is made: its first line, and the width and the layouts of the
-  # page's text, which come back once it's made. See `widen_part`. If making it goes wrong, the next layout puts the
-  # width back, as it does when the window changes size.
-  wide = nothing
-  # The last line of the block of code that's wider than the text, while its lines are laid out, or 0. Its lines
-  # are laid out for the block's width, so none of them is kept as a line of the text, nor taken from those.
-  code_until::Int = 0
   runs = kept === nothing ? nothing : html_runs(b)
   _, win_h = window_size(e)
   vis_from = e.scroll.offset - PAGE_TOP - 200px
   vis_to = e.scroll.offset + win_h + 200px
-  # For eligible long Markdown pages, reuse untouched static prefix and suffix PageChunks in O(1)
-  chunk_prev::Union{Nothing,PageLayout} = nothing
-  chunk_skey = nothing
-  p_cnt = 0
-  s_start = 1
-  chunk_delta = 0
-  loop_end::Int = n
-  no_table_obj = if can_chunk
+  no_table_obj = if key !== nothing
     o = text_object(e)
     o === nothing || hook_is_default(TABLE_VIEW_HOOK, table_view, typeof(e), typeof(o.parent), typeof(o), Int, Int)
   else
     false
   end
+  chunk_skey = can_chunk ? page_style_key(e, b, room) : nothing
   chunk_pv = can_chunk ? scrub_preview(e) : nothing
+
+  # Viewport-first, frame-budgeted progressive Markdown layout when async page loading is enabled
+  can_prog = page_async(e) && key !== nothing && sent === nothing && !email_file && span === nothing &&
+             no_table_obj && kept !== nothing && runs !== nothing && n > 0
+  if can_prog
+    pkey = prog_base_key(e, b, room)
+    prog = pc.prog_layout
+    resumed = prog isa ProgressiveLayout && prog.key == pkey && prog.est_count > 0 &&
+              reconcile_prog_caret!(prog, b, ks, runs)
+    if !resumed
+      pc.prog_layout = nothing
+      # Reuse incremental PageLayout chunks on already-loaded long docs instead of re-entering progressive mode
+      has_reusable_chunks = can_chunk && pc.chunk_layout isa PageLayout &&
+                            pc.chunk_layout.style_key == chunk_skey && !isempty(pc.chunk_layout.chunks)
+      if !has_reusable_chunks && (n >= 80 || has_heavy_content(b, ks, runs))
+        est_items, est_real, est_ords = estimate_items(e, b, ks, runs, room)
+        prog = ProgressiveLayout(pkey, b.caret, b.anchor, picked(b), est_items, est_real, est_ords,
+                                 length(est_items), 1, CodeSpan[], current_dyn_stamp(e))
+        pc.prog_layout = prog
+        ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
+                        vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
+        return advance_progressive!(ctx, prog, pc, cache, true, can_chunk, chunk_skey, key, rich_key, chunk_pv)
+      end
+    else
+      ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
+                      vis_from, vis_to, 0, -1, nothing, nothing, 0, 0)
+      return advance_progressive!(ctx, prog::ProgressiveLayout, pc, cache, false, can_chunk, chunk_skey, key, rich_key, chunk_pv)
+    end
+  end
+  pc.prog_layout = nothing
+  clear_layout_incomplete!(e)
+
+  # For eligible long Markdown pages, reuse untouched static prefix and suffix PageChunks in O(1)
+  chunk_prev::Union{Nothing,PageLayout} = nothing
+  p_cnt = 0
+  s_start = 1
+  chunk_delta = 0
+  loop_end::Int = n
   if can_chunk && kept !== nothing && runs !== nothing
-    chunk_skey = page_style_key(e, b, room)
     prev_pl = pc.chunk_layout
     if prev_pl isa PageLayout && prev_pl.style_key == chunk_skey && !isempty(prev_pl.chunks)
       chunk_prev = prev_pl
@@ -607,214 +1305,17 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   else
     sizehint!(items, n)
   end
+  ctx = LayoutCtx(e, b, ks, n, room, kept, runs, columns, sent, email_file, room_at_end,
+                  no_table_obj, vis_from, vis_to, 0, -1, opens, Dict{String,Int}(), grids, 0)
   while true
-  while i <= loop_end
-    wide === nothing || (wide = unwiden!(e, items, wide))
-    # In a column, the page's text is as wide as the column, and each column starts level with the first
-    columns === nothing || (top = column_turn!(columns, e, items, i, top))
-    if kept !== nothing && !in_col_or_fold(columns, i) && i > code_until && !(room_at_end && i == length(b.lines))
-      was = kept[i]
-      if was !== nothing && was.line.kind == Kind.code
-        opens === nothing && (opens = string_opens(b))
-        was.open == opens[i] || (was = nothing)
-      end
-      if was !== nothing && (was.ver == 0 || ((nstamp < 0 && (nstamp = notes_stamp(e)); was.ver == nstamp))) &&
-         pointer(was.text) == pointer(b.lines[i]) && (was.line === ks[i] || was.line == ks[i]) && was.raw == israw(b, i) && raw_part(b, i) === nothing &&
-         runs[i][1] == 0
-        push!(items, Item(i, i, top, was.tall, was.flow))
-        top += was.tall
-        i += 1
-        continue
-      end
+    while i <= loop_end
+      # In a column, the page's text is as wide as the column, and each column starts level with the first
+      columns === nothing || (top = column_turn!(columns, e, items, i, top))
+      i, top = layout_step!(ctx, items, i, top, 0)
     end
-    j = i
-    if ks[i].kind == Kind.table
-      while j < n && ks[j+1].kind == Kind.table
-        j += 1
-      end
-    end
-    # A wide part like a picture, a diagram or a model, as `widened` finds it, is made with the room at the
-    # sides of the text, as a table is. A part in a column keeps to the column. A sheet lays itself out in that room.
-    can_widen = ks[i].kind == Kind.fence ? widened(b, i) : ks[i].kind == Kind.paragraph && wide_above(b.lines, i)
-    spare = room > e.width && can_widen && (columns === nothing || columns.now === nothing) ? room : e.width
-    if spare > e.width && !(ks[i].kind == Kind.fence && haskey(BLOCKS, ks[i].lang) && in_latest(block_widens_itself, BLOCKS[ks[i].lang]))
-      wide = (i, e.width, e.flows)
-      e.width, e.flows = room, get!(() -> FlowStore(false), e.flows, (:wide, room))
-    end
-    # Front matter shows as a card, unless the caret is in it
-    if i == 1 && ks[1].kind == Kind.fence && ks[1].lang in (MATTER, TOML_MATTER) && !incode(b, 1)
-      t = front_matter(b.lines)
-      if t > 1
-        content = matter_card(e, t)
-        if content === nothing
-          push!(items, flat(e, 1, t, top))
-        else
-          push!(items, Item(1, t, top, content.tall, content))
-          top += content.tall
-        end
-        i = t + 1
-        continue
-      end
-    end
-    # A comment on lines of its own takes no room, unless the caret is in it. Nor do the empty lines after it that
-    # `comment_fold` counts, unless the caret is on one of them, which then shows.
-    if ks[i].kind == Kind.fence && ks[i].level == 0 && ks[i].lang == COMMENT && !incode(b, i)
-      t = codeblock(b, i)[2]
-      fold = comment_fold(b, i)[2]
-      (caretless(b) || !(t < b.caret[1] <= fold || t < b.anchor[1] <= fold)) && (t = fold)
-      push!(items, flat(e, i, t, top))
-      i = t + 1
-      continue
-    end
-    # An email shows as it was sent, in place of the lines that were made of it, once its pictures are there
-    if sent !== nothing && i == sent[2][1]
-      content = sent_item(e, sent[1])
-      push!(items, Item(i, sent[2][2], top, content.tall, content))
-      top += content.tall
-      i = sent[2][2] + 1
-      continue
-    end
-    # A block in one of the languages of `BLOCKS` shows as its component, grid or view
-    if ks[i].kind == Kind.fence && ks[i].level == 0 && haskey(BLOCKS, ks[i].lang)
-      lang = ks[i].lang
-      seen[lang] = get(seen, lang, 0) + 1   # each one keeps its view by its place among the page's blocks in its language
-      LAYOUT_AT[] = (top, vis_from, vis_to)
-      WIDE_ROOM[] = spare
-      laid = try
-        in_latest(block_layout, BLOCKS[lang], e, lang, i, seen[lang])
-      finally
-        LAYOUT_AT[] = (0px, px(-1e9), px(1e9))
-        WIDE_ROOM[] = 0px
-      end
-      if laid !== nothing
-        t, content = laid
-        push!(items, Item(i, t, top, tall(content), content))
-        top += tall(content)
-        i = t + 1
-        continue
-      end
-    end
-    # A block in a language that a file defines shows what the file's function makes of it, unless the caret is in it
-    if ks[i].kind == Kind.fence && ks[i].level == 0 && !isempty(ks[i].lang) && !known_lang(ks[i].lang)
-      lang = ks[i].lang
-      seen[lang] = get(seen, lang, 0) + 1   # every block in the language counts, as `block_lines` counts them
-      source = block_source(b, i)
-      t = codeblock(b, i)[2]
-      if source !== nothing && !incode(b, i) && t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-        content = file_block_item(e, lang, source, i, t, seen[lang])
-        push!(items, Item(i, t, top, content.tall, content))
-        top += content.tall
-        i = t + 1
-        continue
-      end
-    end
-    # A formula between two lines of $$, or in a `math` code block, shows as it's set, unless the caret is in it
-    if ks[i].kind == Kind.fence && ks[i].level == 0 && ks[i].lang == MATH && !incode(b, i)
-      t = codeblock(b, i)[2]
-      content = t > i && ks[t].kind == Kind.fence && ks[t].level == 1 ? equation_item(e, join(b.lines[i+1:t-1], "\n")) : nothing
-      if content !== nothing
-        push!(items, Item(i, t, top, content.tall, content))
-        top += content.tall
-        i = t + 1
-        continue
-      end
-    end
-    # A line that holds only a formula between $$ and $$ shows the formula, unless the caret is in the line
-    if ks[i].kind == Kind.paragraph && !israw(b, i) && maths_line(b, i)
-      content = equation_item(e, maths_text(b.lines[i]))
-      if content !== nothing
-        push!(items, Item(i, i, top, content.tall, content))
-        top += content.tall
-        i += 1
-        continue
-      end
-    end
-    # The links at the end of an email to the files that came with it show as file icons, at both of its levels
-    if email_file && ks[i].kind == Kind.paragraph && !israw(b, i)
-      content = attached_item(e, i)
-      if content !== nothing
-        push!(items, Item(i, content.node.to, top, content.tall, content))
-        top += content.tall
-        i = content.node.to + 1
-        continue
-      end
-    end
-    # A line that holds only a link like ![[Ideas#Plans]] shows that part of the other page, unless the caret is in the line
-    if ks[i].kind == Kind.paragraph && !israw(b, i) && transcludes(b, i)
-      parts += 1   # each one keeps its view by its place among the page's lines like it
-      content = transclusion_item(e, i, parts)
-      push!(items, Item(i, i, top, content.tall, content))
-      top += content.tall
-      i += 1
-      continue
-    end
-    # A line that holds only a comment takes no room either, unless the caret is on it
-    if ks[i].kind == Kind.paragraph && !alone(b, i) && comment_only(b.lines[i])
-      t = something(comment_fold(b, i), (i, i))[2]
-      (caretless(b) || !(i < b.caret[1] <= t || i < b.anchor[1] <= t)) || (t = i)
-      push!(items, flat(e, i, t, top))
-      i = t + 1
-      continue
-    end
-    # Lines of HTML show as a browser draws them, unless the caret is in them: see "HTML in a page"
-    if ks[i].kind == Kind.paragraph && (tags = html_block(b, i)) !== nothing && tags[1] == i && !html_typed(b, tags...)
-      content = html_item(e, tags...)
-      if content !== nothing
-        push!(items, Item(i, tags[2], top, content.tall, content))
-        top += content.tall
-        i = tags[2] + 1
-        continue
-      end
-    end
-    # A line that holds only a picture shows the picture, unless the caret is on the line
-    if ks[i].kind == Kind.paragraph && !israw(b, i) && occursin("![", b.lines[i])
-      content = picture_item(e, i)
-      if content !== nothing
-        push!(items, Item(i, i, top, content.tall, content))
-        top += content.tall
-        i += 1
-        continue
-      end
-    end
-    # A kind of folder can show a table its own way, unless the caret is in the table: see `table_view`. A page
-    # that you can't change has a caret on its first line, which doesn't count.
-    divider = j > i && isdivider(b.lines[i+1])
-    if divider && !no_table_obj && (caretless(b) || block_selection(b) !== nothing || !(i <= b.caret[1] <= j))
-      content = table_item(e, i, j)
-      if content !== nothing
-        push!(items, Item(i, j, top, content.tall, content))
-        top += content.tall
-        i = j + 1
-        continue
-      end
-    end
-    # The line is no such part, so it's as wide as the text
-    wide === nothing || (wide = unwiden!(e, items, wide))
-    # But for the lines of a wide block of code: they're as wide as the longest of them needs
-    if room > e.width && ks[i].kind == Kind.fence && ks[i].level == 0 && ks[i].lang != COMMENT &&
-       (columns === nothing || columns.now === nothing) && widened(b, i)
-      code_until = widen_code!(e, i, room)
-    end
-    # A table needs its line of dashes. It shows as plain lines while the caret is on that line.
-    if divider && !israw(b, i + 1)
-      grids += 1
-      # A table is as wide as the page's text, unless a line `%%wide%%` above it lets it be wider. A table in a column keeps to the column.
-      content = grid(e, i, j, (columns === nothing || columns.now === nothing) && wide_above(b.lines, i) ? room : e.width; nth=grids)
-      push!(items, Item(i, j, top, tall(content), content))
-      top += tall(content)
-      i = j + 1
-    else
-      content = flow(e, i)::Flow
-      high = tall(content)
-      push!(items, Item(i, i, top, high, content))
-      kept === nothing || (room_at_end && i == length(b.lines)) || ((i <= code_until || in_col_or_fold(columns, i)) ? (kept[i] = nothing) : keep_plain!(e, kept, b, i, ks[i], content, high))
-      top += high
-      i += 1
-    end
-  end
-    if chunk_prev !== nothing && (i > loop_end + 1 || code_until > loop_end)
+    if chunk_prev !== nothing && (i > loop_end + 1 || ctx.code_until > loop_end)
       # A multi-line item or wide code block crossed into the suffix chunks; drop overlapped suffix chunks and keep going
-      reach_line = max(i - 1, code_until)
+      reach_line = max(i - 1, ctx.code_until)
       nc_prev = length(chunk_prev.chunks)
       while s_start <= nc_prev
         old_sf = s_start == 1 ? 1 : @inbounds(chunk_prev.line_ends[s_start - 1]) + 1
@@ -831,7 +1332,6 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     break
   end
-  wide === nothing || (wide = unwiden!(e, items, wide))
   columns === nothing || column_turn!(columns, e, items, n + 1, top)   # the page ends in a column
   if can_chunk && kept !== nothing && runs !== nothing
     nc_prev = chunk_prev === nothing ? 0 : length(chunk_prev.chunks)
@@ -850,6 +1350,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         end
       end
     end
+    opens = ctx.opens
     if opens === nothing && any(c -> c.has_code, out_chunks)
       opens = string_opens(b)
     end
