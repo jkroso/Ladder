@@ -42,7 +42,7 @@ state(e) = Pair{Symbol,Any}[[f => simple(getfield(e, f)) for f in FIELDS]...,
   :listed => basename.(e.listed),
   :agentshidden => simple(K.AGENTS_HIDDEN[]), :models => simple(K.MODELS_CHOSEN[]), :modes => simple(K.MODES_CHOSEN[]), :pagecard => simple(K.PAGE_CARD_CHOSEN[]),
   (Symbol("term.", f) => getfield(K.TERM_SETTINGS, f) for f in TERM_FIELDS)...,
-  :frontsounds => K.Notices.FRONT_SOUNDS[], :sounds => simple(K.Notices.SOUNDS)]
+  :off => simple(K.Notices.OFF), :frontsounds => K.Notices.FRONT_SOUNDS[], :sounds => simple(K.Notices.SOUNDS)]
 
 "An editor with every setting as it is when Ladder first starts"
 usual() = begin
@@ -53,6 +53,7 @@ usual() = begin
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_USUAL)
   K.Notices.FRONT_SOUNDS[] = true
   empty!(K.Notices.SOUNDS)
+  empty!(K.Notices.OFF)
   e = K.Editor()
   e.folder = folder
   e
@@ -69,6 +70,7 @@ other() = begin
   K.Notices.FRONT_SOUNDS[] = false
   K.Notices.SOUNDS[:agent_done] = "Glass"
   K.Notices.SOUNDS[:email] = "None"
+  push!(K.Notices.OFF, :email)
   e.theme = :night; e.font = "Helvetica"; e.weight = 300; e.zoom = 1.5; e.widest = 800px; e.plain = true
   e.spelling = false; e.updates = false; e.extension_days = Inf; e.autosave = true; e.peeks = false; e.blocks_start = :at_once; e.ai = "Codex"; e.glide = false
   e.wrap = false; e.numbers = false; e.shade = true; e.beside = true; e.indent = 4; e.code_scale = 1.2
@@ -127,7 +129,7 @@ const USUAL_STATE = [:theme => :sepia, :font => "Charter", :weight => 400, :zoom
   :listed => [], :agentshidden => [], :models => [], :modes => [], :pagecard => nothing, Symbol("term.caret") => :block,
   Symbol("term.blink") => false, Symbol("term.copies") => false, Symbol("term.meta") => false,
   Symbol("term.bell") => :flash, Symbol("term.most") => 10000, Symbol("term.again") => true,
-  :frontsounds => true, :sounds => []]
+  :off => [], :frontsounds => true, :sounds => []]
 
 const OTHER_STATE = [:theme => :night, :font => "Helvetica", :weight => 300, :zoom => 1.5, :widest => 800.0, :plain => true,
   :spelling => false, :updates => false, :extension_days => Inf, :autosave => true, :peeks => false, :blocks_start => :at_once, :ai => "Codex", :glide => false,
@@ -139,7 +141,7 @@ const OTHER_STATE = [:theme => :night, :font => "Helvetica", :weight => 300, :zo
   :modes => ["Antigravity" => "auto", "Claude" => "plan"], :pagecard => 600.0,
   Symbol("term.caret") => :underline, Symbol("term.blink") => true, Symbol("term.copies") => true,
   Symbol("term.meta") => true, Symbol("term.bell") => :none, Symbol("term.most") => 50000,
-  Symbol("term.again") => false, :frontsounds => false, :sounds => ["agent_done" => "Glass", "email" => "None"]]
+  Symbol("term.again") => false, :off => [:email], :frontsounds => false, :sounds => ["agent_done" => "Glass", "email" => "None"]]
 
 # The settings file of an editor with every setting as it first is
 const USUAL_TEXT =
@@ -148,7 +150,7 @@ const USUAL_TEXT =
   "indent=2\ncode=0.86\ncodefont=.SF NS Mono\ncodeweight=300\nguide=0\nsidebar=230.0\nhidden=false\nright=true\n" *
   "ownmessage=false\npinned=false\nhidebar=never\npagecard=\nagentshidden=\nmodels=\nmodes=\nterm.caret=block\n" *
   "term.blink=false\nterm.copies=false\nterm.meta=false\nterm.bell=flash\nterm.most=10000\nterm.again=true\n" *
-  "frontsounds=true\nkeys=Ladder\n"
+  "noticesoff=\nfrontsounds=true\nkeys=Ladder\n"
 
 # ... and of one with every setting changed
 const OTHER_TEXT =
@@ -157,7 +159,7 @@ const OTHER_TEXT =
   "indent=4\ncode=1.2\ncodefont=Menlo\ncodeweight=500\nguide=100\nsidebar=300.0\nhidden=true\nright=false\n" *
   "ownmessage=true\npinned=true\nhidebar=full_screen\npagecard=600.0\nagentshidden=Grok\n" *
   "models=Claude:opus,Codex:gpt-5\nmodes=Antigravity:auto,Claude:plan\nterm.caret=underline\nterm.blink=true\nterm.copies=true\nterm.meta=true\n" *
-  "term.bell=none\nterm.most=50000\nterm.again=false\nfrontsounds=false\nsound.agent_done=Glass\nsound.email=None\nkeys=VS Code\nkey.bold=cmd+shift+b, ctrl+b\nkey.save=ctrl+s\n"
+  "term.bell=none\nterm.most=50000\nterm.again=false\nnoticesoff=email\nfrontsounds=false\nsound.agent_done=Glass\nsound.email=None\nkeys=VS Code\nkey.bold=cmd+shift+b, ctrl+b\nkey.save=ctrl+s\n"
 
 # What reading OTHER_TEXT changes in an editor with every setting as it first is. The model of Grok was "", which the file leaves out.
 const OTHER_INTO_USUAL = [:theme => :night, :font => "Helvetica", :weight => 300, :zoom => 1.5, :widest => 800.0, :plain => true,
@@ -170,7 +172,7 @@ const OTHER_INTO_USUAL = [:theme => :night, :font => "Helvetica", :weight => 300
   :modes => ["Antigravity" => "auto", "Claude" => "plan"], :pagecard => 600.0,
   Symbol("term.caret") => :underline, Symbol("term.blink") => true, Symbol("term.copies") => true,
   Symbol("term.meta") => true, Symbol("term.bell") => :none, Symbol("term.most") => 50000,
-  Symbol("term.again") => false, :frontsounds => false, :sounds => ["agent_done" => "Glass", "email" => "None"]]
+  Symbol("term.again") => false, :off => [:email], :frontsounds => false, :sounds => ["agent_done" => "Glass", "email" => "None"]]
 
 # What reading USUAL_TEXT changes in an editor with every setting changed. It has no line for a command's keys, so those stay.
 const USUAL_INTO_OTHER = [:theme => :sepia, :font => "Charter", :weight => 400, :zoom => 1.0, :widest => 780.0, :plain => false,
@@ -181,7 +183,7 @@ const USUAL_INTO_OTHER = [:theme => :sepia, :font => "Charter", :weight => 400, 
   :agentshidden => [], :models => [], :modes => [], :pagecard => nothing, Symbol("term.caret") => :block,
   Symbol("term.blink") => false, Symbol("term.copies") => false, Symbol("term.meta") => false,
   Symbol("term.bell") => :flash, Symbol("term.most") => 10000, Symbol("term.again") => true,
-  :frontsounds => true]
+  :off => [], :frontsounds => true]
 
 # A file with lines twice, lines that mean nothing, and its lines in another order
 const MIXED = """
@@ -400,6 +402,9 @@ const LINES = [
   "term.again=true" => ([], [Symbol("term.again") => true]),
   "term.again=false" => ([Symbol("term.again") => false], []),
   "term.nothing=1" => ([], []),
+  "noticesoff=email" => ([:off => [:email]], []),
+  "noticesoff=agent_done,,email" => ([:off => [:agent_done, :email]], [:off => [:agent_done, :email]]),
+  "noticesoff=" => ([], [:off => []]),
   "frontsounds=false" => ([:frontsounds => false], []),
   "frontsounds=true" => ([], [:frontsounds => true]),
   "frontsounds=x" => ([], [:frontsounds => true]),
@@ -442,7 +447,7 @@ const NAMES = [:agent_listed, :agent_listed!, :agent_names, :app_installed, :app
   :code_weight!, :code_weights, :code_wrap, :code_wrap!, :default_app!, :every_agent, :extension_check_choices, :extension_checks, :extension_checks!, :extension_news,
   :extension_offer, :front_sounds, :front_sounds!, :key_bundle, :key_bundle!, :key_bundles, :key_list, :key_reset!, :keys_changed, :markdown_app,
   :news_agents, :news_agents!, :news_companion, :news_companion!, :news_days, :news_days!,
-  :notice_kinds, :notice_sound, :notice_sound!, :notice_sounds, :page_agent, :page_agent!,
+  :notice_kinds, :notice_on, :notice_on!, :notice_sound, :notice_sound!, :notice_sounds, :page_agent, :page_agent!,
   :page_autosave, :page_autosave!, :page_bar_hides, :page_bar_hides!, :page_blocks_start, :page_blocks_start!, :page_font, :page_font!, :page_glide,
   :page_glide!, :page_peeks, :page_peeks!, :page_spelling, :page_spelling!, :page_text_size, :page_text_size!,
   :page_theme, :page_theme!, :page_weight, :page_weight!, :page_weights, :page_width, :page_width!, :term_again,
@@ -692,6 +697,12 @@ try
     call(:front_sounds!, false)
     @test !call(:front_sounds)
     @test changes(state(e), was) == [:frontsounds => false, :sounds => ["agent_done" => "Glass", "email" => "None"]]
+    # A kind can be turned off, and on again
+    @test call(:notice_on, "email") && call(:notice_on, :agent_done)
+    call(:notice_on!, "email", false)
+    @test !call(:notice_on, "email") && call(:notice_on, "agent_done") && K.Notices.OFF == Set([:email])
+    call(:notice_on!, "email", true)
+    @test call(:notice_on, "email") && isempty(K.Notices.OFF)
     # A sound that isn't a choice changes nothing
     @test_throws ErrorException call(:notice_sound!, "email", "No Such Sound")
     @test call(:notice_sound, :email) == "None" && length(played) == 2
@@ -701,13 +712,15 @@ try
     # The settings file keeps them
     e.remember = true
     call(:front_sounds!, true)
-    @test occursin("\nfrontsounds=true\nsound.agent_done=Glass\nkeys=", read(K.settings_file(), String))
+    call(:notice_on!, "agent_asks", false)
+    @test occursin("\nnoticesoff=agent_asks\nfrontsounds=true\nsound.agent_done=Glass\nkeys=", read(K.settings_file(), String))
     K.Notices.player[] = nothing
   end
 finally
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_WAS)
   K.Notices.FRONT_SOUNDS[] = true
   empty!(K.Notices.SOUNDS)
+  empty!(K.Notices.OFF)
   K.Notices.player[] = nothing
   K.Update.own().auto, K.Update.extensions().every = AUTO_WAS
 end

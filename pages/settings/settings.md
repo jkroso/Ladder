@@ -135,16 +135,20 @@ These boxes say which agents Ladder lists for you to choose from: in the menu ab
 ## Notifications
 
 ```ui
-say(text) = Text(text, size=page_text_size() * 1px)
 names = notice_sounds()
 Column(Alignment.Start, child_gap=10px,
-       [Row(Alignment.Center, child_gap=12px, Box(width(190px), say(label)),
+       [Row(Alignment.Center, child_gap=12px,
+            Box(width(220px), Checkbox(label=label, checked=notice_on(kind), onchange=box -> notice_on!(kind, box.checked))),
             Box(width(200px), Dropdown(options=names, selected=something(findfirst(==(notice_sound(kind)), names), 1),
                                        onchange=dropdown -> notice_sound!(kind, dropdown.options[dropdown.selected]))))
         for (kind, label) in notice_kinds()]...)
 ```
 
-Ladder shows a notification at the top right of the screen when an agent in a tab that you can't see finishes, or asks you something. An extension can show its own, as Mail does for a new email. Choose the sound that each kind plays. Ladder plays the sound as you choose it.
+Ladder shows a notification at the top right of the screen when an agent in a tab that you can't see finishes, or asks you something. An extension can show its own, as Mail does for a new email.
+
+To turn a kind of notification off, take the tick from its box. Ladder then shows no notification of that kind, and plays no sound for it. The agent's tab still shows a tick when it has finished, and a question mark when it asks you something.
+
+The menu beside each box chooses the sound that the kind plays. Ladder plays the sound as you choose it.
 
 - Mac default is the sound that your Mac plays for most apps' notifications.
 - None shows the notification with no sound.

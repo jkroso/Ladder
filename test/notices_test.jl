@@ -105,20 +105,20 @@ end
   @test_throws ErrorException Notices.choose_sound!(:email, "No Such Sound")
   @test Notices.sound_of(:email) == "Glass"
   # The settings file keeps each kind that you chose a sound for
-  @test Notices.sounds_text() == "frontsounds=true\nsound.agent_done=None\nsound.email=Glass\n"
+  @test Notices.file_text() == "noticesoff=\nfrontsounds=true\nsound.agent_done=None\nsound.email=Glass\n"
   # Choosing the Mac's own again takes the kind's line away
   Notices.choose_sound!(:email, "Mac default")
-  @test Notices.sounds_text() == "frontsounds=true\nsound.agent_done=None\n"
+  @test Notices.file_text() == "noticesoff=\nfrontsounds=true\nsound.agent_done=None\n"
   # ... and reading the file gives the choices back
   empty!(Notices.SOUNDS)
-  @test Notices.read_sound!("sound.agent_asks", "Ping") && Notices.read_sound!("frontsounds", "false")
-  @test Notices.read_sound!("sound.email", "Gone Away")   # a sound whose file is gone stays, and plays the Mac's own
-  @test Notices.read_sound!("sound.agent_asks", "Mac default") && !haskey(Notices.SOUNDS, :agent_asks)
-  @test Notices.read_sound!("sound.agent_done", "") && !haskey(Notices.SOUNDS, :agent_done)
-  @test !Notices.read_sound!("sound.", "Ping") && !Notices.read_sound!("sounds", "Ping") && !Notices.read_sound!("theme", "night")
+  @test Notices.read_line!("sound.agent_asks", "Ping") && Notices.read_line!("frontsounds", "false")
+  @test Notices.read_line!("sound.email", "Gone Away")   # a sound whose file is gone stays, and plays the Mac's own
+  @test Notices.read_line!("sound.agent_asks", "Mac default") && !haskey(Notices.SOUNDS, :agent_asks)
+  @test Notices.read_line!("sound.agent_done", "") && !haskey(Notices.SOUNDS, :agent_done)
+  @test !Notices.read_line!("sound.", "Ping") && !Notices.read_line!("sounds", "Ping") && !Notices.read_line!("theme", "night")
   @test Notices.SOUNDS == Dict(:email => "Gone Away") && !Notices.FRONT_SOUNDS[]
-  @test Notices.sounds_text() == "frontsounds=false\nsound.email=Gone Away\n"
-  Notices.read_sound!("frontsounds", "true")
+  @test Notices.file_text() == "noticesoff=\nfrontsounds=false\nsound.email=Gone Away\n"
+  Notices.read_line!("frontsounds", "true")
   empty!(Notices.SOUNDS)
   # A sound plays as you choose it. The Mac's own and none play nothing.
   played = String[]
@@ -162,7 +162,26 @@ end
   Notices.post!(:email, "/Mail/Inbox/a.eml", "Sam Lee", "Roof quote", "Hi Jake", group="you@example.com")
   # The last is the kind whose sound it plays: its own kind, unless the code says another
   @test posted == [(:email, "/Mail/Inbox/a.eml", "Sam Lee", "Roof quote", "Hi Jake", "you@example.com", :email)]
-  Notices.post!(:agent, "a.md", "Claude has finished", sound=:agent_done)
+  Notices.post!(:agent, "a.md", "Claude has finished", setting=:agent_done)
   @test posted[2] == (:agent, "a.md", "Claude has finished", "", "", "", :agent_done)
+  # A kind that you turned off shows nothing, by its line on the settings page
+  Notices.show!(:agent_done, false)
+  @test !Notices.shows(:agent_done) && Notices.shows(:agent) && Notices.shows(:email)
+  Notices.post!(:agent, "a.md", "Claude has finished", setting=:agent_done)
+  @test length(posted) == 2
+  Notices.post!(:agent, "a.md", "Claude asks to do this", setting=:agent_asks)   # another kind still shows
+  @test length(posted) == 3
+  Notices.show!(:email, false)
+  Notices.post!(:email, "/Mail/Inbox/b.eml", "Sam Lee", "Again")
+  @test length(posted) == 3
+  # The settings file keeps the kinds that are off
+  @test Notices.file_text() == "noticesoff=agent_done,email\nfrontsounds=true\n"
+  Notices.show!(:email, true)
+  Notices.post!(:email, "/Mail/Inbox/b.eml", "Sam Lee", "Again")
+  @test length(posted) == 4 && Notices.OFF == Set([:agent_done])
+  # ... and reading the file gives them back. Its line names all of them, so a kind it leaves out is on.
+  @test Notices.read_line!("noticesoff", "email,,agent_asks")
+  @test Notices.OFF == Set([:email, :agent_asks])
+  @test Notices.read_line!("noticesoff", "") && isempty(Notices.OFF)
   @test !Notices.start!() && Notices.centre[] == C_NULL && isempty(Notices.held)
 end

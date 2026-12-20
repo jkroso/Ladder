@@ -196,7 +196,7 @@ end
   @test W.plain_start("") == "" && W.plain_start("```ask\n( ) A\n( ) B\n```") == ""
 end
 
-@testset "the settings page lists the two kinds of an agent's notification, to choose their sounds" begin
+@testset "the settings page lists the two kinds of an agent's notification, to turn them off or choose their sounds" begin
   @test K.Notices.KINDS[1:2] == [:agent_done => "An agent finished", :agent_asks => "An agent asks you"]
 end
 

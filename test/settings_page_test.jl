@@ -112,6 +112,12 @@ try
     pick!(sound_dds[1], findfirst(==("Glass"), sound_dds[1].options))
     pick!(sound_dds[2], findfirst(==("None"), sound_dds[2].options))
     @test K.Notices.SOUNDS == Dict(first(K.Notices.KINDS[1]) => "Glass", first(K.Notices.KINDS[2]) => "None") && played == ["Glass", "None"]
+    # A box on each kind's line turns it off
+    boxes = reduce(vcat, (find_all(Checkbox, n) for n in nodes))
+    finished = only(b for b in boxes if b.label == last(K.Notices.KINDS[1]))
+    @test finished.checked
+    finished.checked = false; finished.onchange(finished)
+    @test K.Notices.OFF == Set([first(K.Notices.KINDS[1])])
     # ... and a box that says whether they play while Ladder is in front
     front = only(b for b in reduce(vcat, (find_all(Checkbox, n) for n in nodes)) if occursin("in front", b.label))
     @test front.checked
@@ -120,6 +126,7 @@ try
     # The block shows what you chose when it runs again
     again = K.evaluate(e, only(c for c in ui_blocks(K.settings_page("settings.md")) if occursin("notice_kinds", c)))
     @test [d.options[d.selected] for d in find_all(Dropdown, again)][1:2] == ["Glass", "None"]
+    @test [b.checked for b in find_all(Checkbox, again)][1:2] == [false, true]
     K.Notices.player[] = nothing
   end
 
@@ -171,6 +178,7 @@ try
 finally
   K.FRONT_WINDOW[] = FRONT_WAS
   empty!(K.Notices.SOUNDS)
+  empty!(K.Notices.OFF)
   K.Notices.FRONT_SOUNDS[] = true
   K.Notices.player[] = nothing
   foreach((f, v) -> setfield!(K.TERM_SETTINGS, f, v), TERM_FIELDS, TERM_WAS)

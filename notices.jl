@@ -7,8 +7,9 @@
 #     clicked!(front)                          # the kind and the id of each notification that you clicked since the last call
 #     flush!()                                 # show the notifications that waited for the Mac's answer
 #
-# Each notification plays the sound that you chose on the settings page for
-# its kind: see "the sound of each kind of notification".
+# A kind of notification shows only while you leave it on, on the settings
+# page, and plays the sound that you chose there for it: see "each kind of
+# notification on the settings page".
 #
 # The Mac shows the notifications of an app, which it knows by the identifier
 # of its bundle. The first time that an app asks to show one, the Mac asks
@@ -235,15 +236,18 @@ mac_text(s) = replace(String(s), '\0' => "")
 Show a notification with `title`, `subtitle` and `text`. `kind` and `id` name
 it: a click on it gives them to `clicked!`, and another notification with the
 same kind and id takes its place. The notifications with the same `group`
-stack together in the Notification Centre. It plays the sound that you chose
-for the kind `sound`, which is `kind` unless the code says another, as an
-agent's notification does: see `SOUNDS`.
+stack together in the Notification Centre.
+
+`setting` is the kind whose line on the settings page says whether it shows
+and the sound that it plays. It's `kind` unless the code says another, as an
+agent's notification does. A kind that you turned off shows nothing: see `OFF`.
 """
-post!(kind::Symbol, id, title, subtitle="", text=""; group="", sound::Symbol=kind) = begin
+post!(kind::Symbol, id, title, subtitle="", text=""; group="", setting::Symbol=kind) = begin
+  setting in OFF && return nothing
   f = poster[]
-  f === nothing || return (f(kind, String(id), String(title), String(subtitle), String(text), String(group), sound); nothing)
+  f === nothing || return (f(kind, String(id), String(title), String(subtitle), String(text), String(group), setting); nothing)
   start!() || return nothing
-  push!(held, (mac_id(kind, id), String(title), String(subtitle), String(text), String(group), sound_of(sound)))
+  push!(held, (mac_id(kind, id), String(title), String(subtitle), String(text), String(group), sound_of(setting)))
   flush!()
 end
 
@@ -279,15 +283,16 @@ request(id, title, subtitle, text, group, sound=USUAL) = begin
   r
 end
 
-# --- the sound of each kind of notification ---------------------------------------------
+# --- each kind of notification on the settings page ------------------------------------
 #
-# Each kind of notification plays the sound that you chose for it on the
-# settings page. It can be the Mac's own sound for a notification, one of the
-# sounds in the Sounds folders of the Mac, like Glass, or none. `SOUNDS` keeps
-# what you chose for each kind, like :agent_done. A kind that you chose
-# nothing for plays the Mac's own. The settings page lists the kinds in
-# `KINDS`, which code adds a kind to with `kind!`. The settings file keeps
-# your choices, a line for each: see `sounds_text`.
+# The settings page has a line for each kind of notification in `KINDS`,
+# which code adds a kind to with `kind!`. On it, a box turns the kind on or
+# off. A kind that you turned off is in `OFF`, and shows no notification at
+# all. A menu chooses the sound that the kind plays. It can be the Mac's own
+# sound for a notification, one of the sounds in the Sounds folders of the
+# Mac, like Glass, or none. `SOUNDS` keeps what you chose for each kind, like
+# :agent_done. A kind that you chose nothing for plays the Mac's own. The
+# settings file keeps your choices: see `file_text`.
 #
 # The Mac's Sounds folders are the Library/Sounds folder of your home folder,
 # /Library/Sounds and /System/Library/Sounds. A sound file that you put in the
@@ -307,13 +312,16 @@ sound_dirs() = [joinpath(homedir(), "Library", "Sounds"), "/Library/Sounds", "/S
 "The sound that you chose for each kind of notification, by its name. A kind that isn't here plays the Mac's own sound."
 const SOUNDS = Dict{Symbol,String}()
 
+"The kinds of notification that you turned off. None of them shows."
+const OFF = Set{Symbol}()
+
 "True when a notification plays its sound while Ladder is the app in front. The Mac reads it on a thread of its own."
 const FRONT_SOUNDS = Threads.Atomic{Bool}(true)
 
 "Each kind of notification that the settings page lists, with the words that it shows for the kind"
 const KINDS = Pair{Symbol,String}[]
 
-"Give the kind of notification `kind` a line on the settings page, where you choose its sound. `label` is the line's words."
+"Give the kind of notification `kind` a line on the settings page, where you turn it off or choose its sound. `label` is the line's words."
 kind!(kind::Symbol, label) = begin
   i = findfirst(k -> first(k) == kind, KINDS)
   i === nothing ? push!(KINDS, kind => String(label)) : (KINDS[i] = kind => String(label))
@@ -348,6 +356,12 @@ sound_choices() = [USUAL; SILENT; mac_sounds()]
 
 "The name of the sound that a notification of the kind `kind` plays"
 sound_of(kind::Symbol) = get(SOUNDS, kind, USUAL)
+
+"True unless you turned off the notifications of the kind `kind`"
+shows(kind::Symbol) = !(kind in OFF)
+
+"Turn the notifications of the kind `kind` on, or off"
+show!(kind::Symbol, on::Bool) = (on ? delete!(OFF, kind) : push!(OFF, kind); nothing)
 
 """
 Choose the sound called `name` for the notifications of the kind `kind`. A
@@ -395,19 +409,24 @@ play!(name) = begin
 end
 
 """
-Your choices of sounds as the settings file has them: whether they play while
-Ladder is in front, like frontsounds=true, then a line for each kind that you
-chose a sound for, like sound.agent_done=Glass.
+Your choices as the settings file has them: the kinds that you turned off,
+with commas between them, like noticesoff=agent_done,email, whether sounds
+play while Ladder is in front, like frontsounds=true, then a line for each
+kind that you chose a sound for, like sound.agent_done=Glass.
 """
-sounds_text() = "frontsounds=$(FRONT_SOUNDS[])\n" * join("sound.$kind=$(SOUNDS[kind])\n" for kind in sort!(collect(keys(SOUNDS))))
+file_text() = "noticesoff=$(join(sort!(string.(collect(OFF))), ','))\nfrontsounds=$(FRONT_SOUNDS[])\n" *
+  join("sound.$kind=$(SOUNDS[kind])\n" for kind in sort!(collect(keys(SOUNDS))))
 
 """
-Take the line of the settings file called `name`, when `sounds_text` writes
-it: true when it does. A sound's name stays when no file has it now, and the
+Take the line of the settings file called `name`, when `file_text` writes it:
+true when it does. A sound's name stays when no file has it now, and the
 Mac's own sound plays for it.
 """
-read_sound!(name, value) = begin
-  if name == "frontsounds"
+read_line!(name, value) = begin
+  if name == "noticesoff"
+    empty!(OFF)
+    foreach(kind -> isempty(kind) || push!(OFF, Symbol(kind)), split(value, ','))
+  elseif name == "frontsounds"
     FRONT_SOUNDS[] = value != "false"
   elseif startswith(name, "sound.") && length(name) > 6
     kind = Symbol(chopprefix(name, "sound."))

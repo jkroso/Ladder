@@ -24,7 +24,7 @@
 export adopt_settings!, pages_dir, settings_dir, show_settings!,
        share_settings!, Setting, SETTINGS, SHARED, FOLLOWED, HIDINGS, on_unless_false, off_unless_true,
        one_of, number_within, weight_read, width_text, setting_named, read_setting!, read_kept!, kept_text,
-       settings_text, notice_sound!, front_sounds!
+       settings_text, notice_sound!, notice_on!, front_sounds!
 
 # --- settings -----------------------------------------------------------------------------
 #
@@ -310,12 +310,12 @@ end
 The lines of the settings file that no row of SETTINGS makes: how wide the
 page's card of agent mode is, the agents that you took out of the lists, the
 model of each agent, how much each agent asks you, the terminal's settings,
-the sounds of the notifications, the bundle of key bindings, and a line for
+the kinds of notification that are off and their sounds, the bundle of key bindings, and a line for
 each command that has other keys than the bundle's, like key.save=ctrl+s.
 """
 kept_text(e) = begin
   changed = join(["key.$name=$(e.rebound[name])\n" for name in sort!(collect(keys(e.rebound)))])
-  "pagecard=$(page_card_setting())\nagentshidden=$(join(sort!(collect(AGENTS_HIDDEN[])), ','))\nmodels=$(models_setting())\nmodes=$(modes_setting())\n$(term_settings_text())$(Notices.sounds_text())keys=$(e.bundle)\n$changed"
+  "pagecard=$(page_card_setting())\nagentshidden=$(join(sort!(collect(AGENTS_HIDDEN[])), ','))\nmodels=$(models_setting())\nmodes=$(modes_setting())\n$(term_settings_text())$(Notices.file_text())keys=$(e.bundle)\n$changed"
 end
 
 "Take the line of the settings file called `name`, when it's one of those that `kept_text` writes. Any other line is left out."
@@ -336,9 +336,9 @@ read_kept!(e, name, value) = begin
   elseif startswith(name, "term.")
     # A setting of the terminal, like term.caret=bar
     read_term_setting!(chopprefix(name, "term."), value)
-  elseif name == "frontsounds" || startswith(name, "sound.")
-    # Whether the notifications play their sounds while Ladder is in front, and the sound of a kind of them, like sound.agent_done=Glass
-    Notices.read_sound!(name, value)
+  elseif name in ("noticesoff", "frontsounds") || startswith(name, "sound.")
+    # The kinds of notification that are off, whether they play sounds while Ladder is in front, and the sound of each kind, like sound.agent_done=Glass
+    Notices.read_line!(name, value)
   elseif name == "keys"
     any(b -> first(b) == value, BUNDLES) && (e.bundle = String(value))
   elseif startswith(name, "key.")
@@ -397,12 +397,13 @@ save_settings!(e) = begin
   nothing
 end
 
-# --- the sounds of the notifications -------------------------------------------------------
+# --- the notifications ---------------------------------------------------------------------
 #
-# Each kind of notification of the Mac that Ladder shows plays the sound that
-# you choose for it on the settings page, and a box there says whether they
-# play while Ladder is the app in front. notices.jl keeps them, and the
-# settings file keeps them for the next time: see `kept_text`.
+# Each kind of notification of the Mac that Ladder shows has a line on the
+# settings page: a box that turns it off, and a menu for the sound that it
+# plays. Another box says whether they play sounds while Ladder is the app in
+# front. notices.jl keeps them, and the settings file keeps them for the next
+# time: see `kept_text`.
 
 """
 Choose the sound called `name` for the notifications of the kind `kind`, like
@@ -415,10 +416,13 @@ notice_sound!(e, kind, name) = begin
   sounds_changed!(e)
 end
 
+"Turn the notifications of the kind `kind` on, or off, and keep that"
+notice_on!(e, kind, on::Bool) = (Notices.show!(Symbol(kind), on); sounds_changed!(e))
+
 "Let the notifications play their sounds while Ladder is the app in front, or not, and keep that"
 front_sounds!(e, on::Bool) = (Notices.FRONT_SOUNDS[] = on; sounds_changed!(e))
 
-"Keep the sounds of the notifications, and run again the live blocks of each window that show them"
+"Keep the settings of the notifications, and run again the live blocks of each window that show them"
 sounds_changed!(e) = begin
   save_settings!(e)
   any(o -> o === e, editors) || rerun!(e, :notices)

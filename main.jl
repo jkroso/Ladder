@@ -228,7 +228,7 @@
 #     across the page. → and ← go on and back, and esc shows the page again.
 #   - ⌘, opens the settings in a tab of the window, where you choose the
 #     colours, the font and its weight, the text size and the width of the
-#     page, and the sound that each kind of notification plays. A button there makes
+#     page, and which kinds of notification show and their sounds. A button there makes
 #     Ladder the app that opens Markdown files. Links at the top of that
 #     page go to the other pages of the settings, in the same tab: Code
 #     editor, for how code shows, and Key bindings, for the keys of each
