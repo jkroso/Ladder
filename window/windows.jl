@@ -38,12 +38,13 @@
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
 @use "../code/block_ladder" ladder_over lines_back_over
-@use "../agent/session" look_starting! look_drawn! look_waits close_looks! part_looks!
+@use "../agent/session" look_starting! look_drawn! look_waits close_looks! part_looks! agent_state AgentWants AgentReply SessionNote YouSaid ASKS_YOU
+@use "../agent/kinds" json_field
 @use "../agent/window" exports...
 @use "../agent/pane" exports...
 @use "../code/code_thing" exports...
 @use "../agent/ask" exports...
-@use "../folders/news_page" exports...
+@use "../folders/news_page" exports... is_companion
 @use "../folders/folder_kinds" exports...
 @use "../folders/folder_theme" exports...
 @use "../files/remote_page" exports...
@@ -62,7 +63,7 @@
 @use "../page/page_layout" exports...
 @use "../page/renames" exports...
 @use "./bar_row" exports...
-@use "./tabs" exports...
+@use "./tabs" exports... all_tabs active_tab has_tab
 @use "./page_behind" exports...
 @use "../page/transclusion" exports...
 @use "./startup_page" exports...
@@ -78,7 +79,7 @@
 @use "./app_updates" update_tick!
 
 export WELCOME, STD_FRAME_TICKS, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
-       window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks, notice!, notices_tick!
+       window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks, notice!, notices_tick!, agents_done_tick!
 
 # --- the app -------------------------------------------------------------------------
 
@@ -805,10 +806,11 @@ notices_tick!(e) = begin
   (win === nothing || STARTUP_LOADING[]) && return nothing
   front = window_front(win)
   for (kind, id) in Notices.clicked!(front)
-    f = get(NOTICE_CLICKS, kind, nothing)
+    # :agent is Ladder's own kind: see "a notification when an agent has finished"
+    f = kind == :agent ? show_agent_tab! : get(NOTICE_CLICKS, kind, nothing)
     f === nothing && continue
+    front || raise!(win)   # first, so that what the click does can bring another window to the front
     Base.invokelatest(f, e, id)
-    front || raise!(win)
   end
   nothing
 end
@@ -819,6 +821,198 @@ raise!(win) = begin
   GLFW.GetWindowAttrib(win.glfw[1], GLFW.ICONIFIED) != 0 && GLFW.RestoreWindow(win.glfw[1])
   # GLFW.jl has no function for this
   ccall((:glfwFocusWindow, GLFW.libglfw), Cvoid, (GLFW.Window,), win.glfw[1])
+  nothing
+end
+
+# --- a notification when an agent has finished ---------------------------------------
+#
+# An agent can work in one tab while you look at another tab, or at another
+# app. When it has finished what you said, a notification of the Mac tells
+# you, unless you look at its tab: the tab shows, in the window that's in
+# front. The notification names the agent and the tab, and starts with what
+# the agent said last. A click on it shows the tab. A turn that ends with a
+# question for you, or that a fault stopped, tells you too, and so does each
+# step that the agent asks you to allow while it works. A turn that you
+# stopped tells you nothing.
+
+"What the window saw of its agents in the last frame: see `agents_done_tick!`"
+@def mutable struct AgentsWorking
+  sessions::Base.IdSet{Any} = Base.IdSet{Any}()   # the sessions that were working
+  asks::Base.IdSet{Any} = Base.IdSet{Any}()       # the steps that waited for you to allow or refuse them
+end
+
+"""
+Each agent's pane of the window of `e`, with the place that it shows in: its
+`Tab`, the path of its session's file, or nothing for the pane that the
+window has while no tab shows. A reading companion's pane isn't one: it
+answers under the words that you marked, on the page that you read.
+"""
+agent_places(e) = begin
+  out = Tuple{AgentPane,Any}[]
+  for t in all_tabs(e)
+    t.agent isa AgentPane && push!(out, (t.agent, t))
+  end
+  fallback = state_of(e, AgentMode).pane
+  fallback isa AgentPane && push!(out, (fallback, nothing))
+  for p in chats(e)
+    is_companion(p) || push!(out, (p, p.file))
+  end
+  out
+end
+
+"The path of the tab of a place that `agent_places` gives, or \"\" for none"
+place_path(t::Tab) = tab_path(t)
+place_path(path::AbstractString) = String(path)
+place_path(::Nothing) = ""
+
+"True when the place `at` that `agent_places` gives is the tab `shown`, which shows in the window"
+place_shows(at::Tab, shown) = at === shown
+place_shows(at::AbstractString, shown) = shown !== nothing && tab_path(shown) == at
+place_shows(::Nothing, shown) = shown === nothing
+
+"The steps that the agent of the session `s` asks to take, which wait for you to allow or refuse them"
+asks_waiting(s) = AgentWants[it for it in s.items if it isa AgentWants && it.answer == :none]
+
+"""
+In each frame: show a notification for each agent of the window of `e` that
+has finished its turn since the last frame, and for each step that an agent
+has asked you to allow since then. `front` is true while the window is in
+front. An agent whose tab shows there tells you nothing, as you see it. A
+step that it asked while you saw it tells you nothing when you leave the tab.
+"""
+agents_done_tick!(e, front=(w = window_of(e); w !== nothing && window_front(w))) = begin
+  e = top_editor(e)
+  kept = state_of(e, AgentsWorking)
+  working, asks = Base.IdSet{Any}(), Base.IdSet{Any}()
+  shown = active_tab(e)
+  for (p, at) in agent_places(e)
+    s = p.session
+    s === nothing && continue
+    seen = front && place_shows(at, shown)
+    waiting = asks_waiting(s)
+    for it in waiting
+      it in kept.asks || seen || agent_asks!(s, it, place_path(at))
+      push!(asks, it)
+    end
+    state = agent_state(s)
+    if state == :working || (s in kept.sessions && !isempty(waiting))
+      push!(working, s)
+    elseif s in kept.sessions && !s.held && !seen   # `held`: you stopped it
+      agent_done!(s, state, place_path(at))
+    end
+  end
+  kept.sessions, kept.asks = working, asks
+  nothing
+end
+
+"""
+Tell you with a notification that the agent of the session `s` asks to take
+the step `it`, and waits for you to allow or refuse it. `path` is its tab's.
+A tool that asks you a question gives its question.
+"""
+agent_asks!(s, it, path) = begin
+  name = isempty(s.agent) ? "The agent" : s.agent
+  title, text = it.tool in ASKS_YOU ? ("$name has a question", question_of(it.input)) : ("$name asks to do this", asked_step(it))
+  notice!(:agent, path, title, isempty(path) ? "" : tab_name(path), text; group="agents")
+end
+
+"What the step `it` that an agent asks to take does, as its pane says it, with the first line of its command under that"
+asked_step(it) = begin
+  words = uppercasefirst(it.words)
+  line = String(strip(first(split(it.detail, '\n'))))
+  words_cut(isempty(line) || occursin(line, words) ? words : words * "\n" * line, 180)
+end
+
+"The first question that a tool that asks you questions, like Claude Code's AskUserQuestion, is given in `input`, or \"\""
+question_of(input) = begin
+  qs = json_field(input, "questions")
+  q = qs isa AbstractVector && !isempty(qs) ? json_field(first(qs), "question") : nothing
+  q isa AbstractString ? plain_start(String(q)) : ""
+end
+
+"""
+Tell you with a notification that the agent of the session `s` has finished
+its turn, as `state` says: `:done`, `:asking` when its last words ask you a
+question, or `:none` when a fault stopped its program. `path` is its tab's.
+"""
+agent_done!(s, state, path) = begin
+  name = isempty(s.agent) ? "The agent" : s.agent
+  title = state == :asking ? "$name has a question" : state == :none ? "$name stopped" : "$name has finished"
+  notice!(:agent, path, title, isempty(path) ? "" : tab_name(path), said_last(s, name); group="agents")
+end
+
+"What the agent of the session `s`, called `name`, said last in its turn, in plain words: its last reply, or the fault that stopped it"
+said_last(s, name) = begin
+  k = something(findlast(it -> it isa YouSaid, s.items), 0)
+  for it in Iterators.reverse(@view s.items[k+1:end])
+    it isa SessionNote && it.bad && return uppercasefirst(String(chopprefix(it.words, "$name stopped: ")))
+    it isa AgentReply && !isempty(strip(it.text)) && return plain_start(it.text)
+  end
+  ""
+end
+
+"""
+The start of the Markdown `text` in plain words, as a notification shows it:
+no marks, no code blocks, no tables, and its lines run together, cut at
+`most` characters. A heading or an item of a list ends with a full stop when
+it has none, so that it reads as a sentence. A question in an `ask` block
+keeps its words, but not the answers under them.
+"""
+plain_start(text; most=180) = begin
+  words = String[]
+  fence, asks = "", false   # the fence of the code block that a line is in, and whether the block asks you a question
+  for line in eachsplit(text, '\n')
+    s = strip(line)
+    m = match(r"^(`{3,}|~{3,})\s*([^\s`]*)", s)
+    if m !== nothing
+      isempty(fence) ? ((fence, asks) = (m[1], m[2] == "ask")) : startswith(s, fence) && ((fence, asks) = ("", false))
+      continue
+    end
+    if !isempty(fence)
+      asks && occursin(r"^[(\[][ xX]?[)\]]", s) && (asks = false)   # the first answer: ( ) or [ ]
+      asks || continue
+    end
+    (isempty(s) || startswith(s, '|') || occursin(r"^([-*_])(\s*\1){2,}$", s)) && continue   # a table's row, or a rule
+    own_line = occursin(r"^(?:#+|[-*+]|\d+[.)])\s", s)   # a heading or an item of a list
+    s = replace(s, r"^#+\s+" => "")
+    s = replace(s, r"^(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)+" => "")
+    s = replace(s, r"!?\[([^\]]*)\]\([^)]*\)" => s"\1")
+    s = String(strip(replace(s, r"\*+|`+|(?<!\w)_+|_+(?!\w)" => "")))
+    isempty(s) && continue
+    own_line && !occursin(r"[.!?:;…]$", s) && (s *= ".")
+    push!(words, s)
+    sum(length, words) > most && break
+  end
+  words_cut(join(words, " "), most)
+end
+
+"The words `s`, cut at a space before `most` characters, with … after them when they're cut"
+words_cut(s, most) = begin
+  length(s) <= most && return s
+  t = first(s, most)
+  k = findlast(' ', t)
+  rstrip(k === nothing ? t : t[1:prevind(t, k)], [',', ';', ':', ' ']) * "…"
+end
+
+"""
+A click on the notification of an agent that has finished shows the tab at
+`path`, in the window that has it: the window of `e`, which is in front, or
+another, which comes to the front. A tab that has closed opens again in the
+window of `e`, while its file is there.
+"""
+show_agent_tab!(e, path) = begin
+  isempty(path) && return nothing
+  e = top_editor(e)
+  if has_tab(e, path)
+    choose_tab!(e, path)
+  elseif (i = findfirst(o -> has_tab(o, path), editors)) !== nothing
+    choose_tab!(editors[i], path)
+    w = window_of(editors[i])
+    w === nothing || raise!(w)
+  elseif isremote(path) || ispath(path)
+    show_tab_page!(e, path)
+    focus(e)
+  end
   nothing
 end
 
@@ -901,6 +1095,7 @@ describe_window(e::Editor) = begin
   ask_tick!(e)
   session_tick!(e)
   chat_tick!(e)
+  behind || agents_done_tick!(e)   # after the agents' tasks have had their turn, and after all that can show another tab
   live_checks_tick!(e)   # before file_checks_tick!: the checks of a function that it ran again run in the same frame. It reads the checks that the last frame found.
   file_checks_tick!(e)   # after all that changes the text or runs code
   line_tick!(e)     # after all that moves the caret, scrolls or changes the text: git's words about a line go when one of those happens
