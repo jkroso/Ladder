@@ -5,7 +5,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme light describe rect TextInput
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme light describe rect TextInput window_of
 @use "./markdown" Cell Line words
 @use "./blocks/spreadsheet" Value
 @use "github.com/jkroso/URI.jl" URI
@@ -29,7 +29,7 @@ export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top,
        Item, Live, Grid, isspread, Glide, FlowStore, page_cache, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
        ToolButton, TableButton, Mode, Levels, Stop, Way, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
-       FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, Behind, button, FileView,
+       FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, window_editor, Behind, button, FileView,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
        GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, PlainCache, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
@@ -760,6 +760,21 @@ hosted(e) = ties(e).host
 
 "The editor of the window that `e` is in: `e`, or the editor of the page that shows the part that `e` edits, and so on up"
 top_editor(e) = (h = hosted(e); h === nothing ? e : top_editor(h))
+
+"""
+The window's own editor, for the editor `e` of a part of the window. A part
+can show a page in an editor that isn't tied to the window's page, like the
+email beside a list of emails. A file that the part opens shows in the window,
+and the back button comes back from it. It's `e` when `e` isn't in a window.
+"""
+window_editor(e) = begin
+  e = top_editor(e)
+  any(o -> o === e, editors) && return e
+  w = window_of(e)
+  w === nothing && return e
+  i = findfirst(o -> window_of(o) === w, editors)
+  i === nothing ? e : editors[i]
+end
 
 button(e, action, icon) = node!(() -> ToolButton(icon=icon, action=action), e, action)
 

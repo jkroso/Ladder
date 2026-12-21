@@ -42,6 +42,7 @@
 @use "../base" exports...
 @use "../blocks/map_view" exports...
 @use "./file_view" exports...
+@use "../window/showed_before" in_tab!
 
 export SENT_LINE, SENT_QUICK, SENT_FAILED, SENT_FRAME, SENT_PAGE, SentEmail, SentPage, sent_dir, sent_mark,
        picture_senders_file, picture_senders, picture_sender!, sent_html, sent_email, sent_page!, sent_bytes,
@@ -636,9 +637,12 @@ cursor(::AttachedFile) = :hand
 onmouse(f::AttachedFile, ev::MouseMove) = f.cut ?
   (r = rect(f); show_tooltip!(ev.window, tip_label(f.name), r.left, r.top, r.width, r.height, placement=:bottom, gap=6px)) : nothing
 
-# A click opens the file, as a click on its link did. A click with ⌥ held is the page's.
+# A click opens the file in the window, as a click on its link did. It takes the place of the email in its tab, and
+# the back button shows the email again. An email beside a list of emails is in an editor of its own, and the file
+# shows in the window's. A click with ⌥ held is the page's.
 onkey(f::AttachedFile, ::KeyPress{Keys.mouse_left}) = begin
   only_held(f, Keys.opt) && return nothing
-  isfile(f.path) && open!(editor(f), f.path)
+  e = window_editor(editor(f))
+  isfile(f.path) && in_tab!(() -> open!(e, f.path), e)
   handled
 end
