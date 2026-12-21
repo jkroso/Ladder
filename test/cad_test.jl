@@ -14,6 +14,8 @@
 @use "../cad/engine" => Engines
 @use "../cad/view" => V
 @use "../cad/right_menu" => RightMenu
+@use "../cad/agent" => CadAgent
+@use "github.com/jkroso/UI.jl" theme
 
 @testset "JSON" begin
   @test JSON.parse_json("""{"a": [1, 2.5, null, true], "b": "x\\n\\u00e9"}""", JSON.Object) == JSON.Object("a" => Any[1.0, 2.5, nothing, true], "b" => "x\né")
@@ -570,6 +572,229 @@ end
     finally
       V.GLs.drop!(s)
     end
+  end
+end
+
+@testset "thin 2 mm sheet hides ribs and inner edges behind it at grazing angles" begin
+  s = V.GLs.Stage()
+  if s === nothing
+    @info "macOS gave no OpenGL context, so thin-sheet edge occlusion isn't checked"
+  else
+    try
+      quad(x0, x1, y0, y1, z, nx, ny, nz, face) = Float32[
+        x0, y0, z, nx, ny, nz, face,  x1, y0, z, nx, ny, nz, face,  x1, y1, z, nx, ny, nz, face,
+        x0, y0, z, nx, ny, nz, face,  x1, y1, z, nx, ny, nz, face,  x0, y1, z, nx, ny, nz, face,
+      ]
+      # A 10 m x 4 m x 2 mm bright plate at z = 0 (face 1) with an inner face at z = -2 mm (face 2)
+      plate_tris = vcat(
+        quad(-5000, 5000, -2000, 2000, 0, 0, 0, 1, 1),
+        quad(-5000, 5000, -2000, 2000, -2, 0, 0, -1, 2),
+      )
+      # One rib sitting flush 2 mm behind the outer skin (at z = -2 mm)
+      rib_tris = quad(-50, 50, -2000, 2000, -2, 0, 0, 1, 1)
+      rib_edges = Float32[-50, -1800, -2, -50, 1800, -2,  50, -1800, -2, 50, 1800, -2]
+      rib_faces = Float32[1, 2, 1, 2]
+      # Plate's own inner edge 2 mm behind its outer face (same owner, different face ids 2 and 3)
+      plate_inner_edge = Float32[-1000, -1800, -2, -1000, 1800, -2]
+      plate_inner_faces = Float32[2, 3]
+      # Plate's own visible front seam edge at z = 0 (face 1 and face 4)
+      plate_front_edge = Float32[1500, -1800, 0, 1500, 1800, 0]
+      plate_front_faces = Float32[1, 4]
+
+      plate_solid = V.GLs.Solid((:solid, :plate), plate_tris, (0.9f0, 0.2f0, 0.2f0, 1f0))
+      rib_solid = V.GLs.Solid((:solid, :rib), rib_tris, (0.5f0, 0.5f0, 0.5f0, 1f0))
+      black = (0.02f0, 0.02f0, 0.02f0, 1f0)
+      green = (0.05f0, 0.95f0, 0.05f0, 1f0)
+      things = Any[
+        plate_solid,
+        rib_solid,
+        V.GLs.Lines((:edges, :rib), rib_edges, black, 3f0; owner=(:solid, :rib), faces=rib_faces),
+        V.GLs.Lines((:edges, :plate_inner), plate_inner_edge, black, 3f0; owner=(:solid, :plate), faces=plate_inner_faces),
+        V.GLs.Lines((:edges, :plate_front), plate_front_edge, green, 3f0; owner=(:solid, :plate), faces=plate_front_faces),
+      ]
+
+      # Shallow 30 deg grazing angle from 25 m away (like viewing the 21 m ship hull from below)
+      w, h = 256, 256
+      for wide in (35.0, 0.0)
+        eye = Scenes.Eye((0.0, 0.0, 0.0), 0.0, 30.0, wide > 0 ? 25000.0 : 12000.0, wide)
+        px = V.GLs.picture!(s, w, h, eye, things, (0.2f0, 0.4f0, 0.9f0); reach=15000.0, read=true)
+        # Count pixels on the plate that turned black (bleeding hidden rib or inner edge) vs green (visible front edge)
+        black_on_plate = 0
+        green_on_plate = 0
+        red_on_plate = 0
+        for y in 1:h, x in 1:w
+          idx = 4 * ((y - 1) * w + (x - 1))
+          r, g, b = px[idx+1], px[idx+2], px[idx+3]
+          if r > 120 && g < 80 && b < 80
+            red_on_plate += 1
+          elseif g > 150 && r < 100
+            green_on_plate += 1
+          elseif r < 40 && g < 40 && b < 40
+            black_on_plate += 1
+          end
+        end
+        @test red_on_plate > 500
+        @test black_on_plate == 0
+        @test green_on_plate > 15
+      end
+    finally
+      V.GLs.drop!(s)
+    end
+  end
+end
+
+@testset "Lines depth modes and GPU polyline dashing" begin
+  @test V.GLs.Lines(:a, Float32[0, 0, 0, 1, 0, 0], (1f0, 1f0, 1f0, 1f0), 1f0; hidden=true).depth == :less
+  @test V.GLs.Lines(:b, Float32[0, 0, 0, 1, 0, 0], (1f0, 1f0, 1f0, 1f0), 1f0; hidden=false).depth == :none
+  s = V.GLs.Stage()
+  if s === nothing
+    @info "macOS gave no OpenGL context, so Lines depth/dash modes aren't checked"
+  else
+    try
+      quad(x0, x1, y0, y1, z, face) = Float32[
+        x0, y0, z, 0, 0, 1, face,  x1, y0, z, 0, 0, 1, face,  x1, y1, z, 0, 0, 1, face,
+        x0, y0, z, 0, 0, 1, face,  x1, y1, z, 0, 0, 1, face,  x0, y1, z, 0, 0, 1, face,
+      ]
+      plate = V.GLs.Solid((:solid, :front), quad(-20, 20, -20, 20, 0, 1), (0.85f0, 0.2f0, 0.2f0, 1f0))
+      # A multi-segment connected polyline behind the plate at z = -5 (40 segments of 0.5 mm each = 20 mm)
+      poly = Float32[]
+      for i in 0:39
+        append!(poly, (-10f0 + 0.5f0 * i, 0f0, -5f0, -10f0 + 0.5f0 * (i + 1), 0f0, -5f0))
+      end
+      poly_faces = fill(2f0, 80)
+      eye = Scenes.Eye((0.0, 0.0, 0.0), -90.0, 90.0, 40.0, 0.0)
+      w, h = 200, 200
+      count_green(px) = count(1:w) do x
+        idx = 4 * ((h ÷ 2) * w + (x - 1))
+        px[idx+2] > 170 && px[idx+1] < 100
+      end
+      green = (0.05f0, 0.95f0, 0.05f0, 1f0)
+      # depth=:less hides the occluded polyline completely
+      px_less = V.GLs.picture!(s, w, h, eye, Any[plate, V.GLs.Lines(:poly, poly, green, 3f0; depth=:less, owner=(:solid, :front), faces=poly_faces)], (0.1f0, 0.1f0, 0.1f0); read=true)
+      @test count_green(px_less) == 0
+      # depth=:none draws the full solid polyline unoccluded
+      px_none = V.GLs.picture!(s, w, h, eye, Any[plate, V.GLs.Lines(:poly, poly, green, 3f0; depth=:none, owner=(:solid, :front), faces=poly_faces)], (0.1f0, 0.1f0, 0.1f0); read=true)
+      n_solid = count_green(px_none)
+      @test n_solid > 80
+      # depth=:greater with dash draws the occluded polyline dashed continuously across its 40 tiny segments
+      px_dash = V.GLs.picture!(s, w, h, eye, Any[plate, V.GLs.Lines(:poly, poly, green, 3f0; depth=:greater, dash=(6f0, 6f0), owner=(:solid, :front), faces=poly_faces)], (0.1f0, 0.1f0, 0.1f0); read=true)
+      n_dash = count_green(px_dash)
+      @test 0.30 * n_solid < n_dash < 0.70 * n_solid
+      # A front visible edge on face 1 is drawn by :less and NOT double-drawn by :greater
+      front_edge = Float32[-10, 5, 0, 10, 5, 0]
+      front_faces = Float32[1, 3]
+      px_front_greater = V.GLs.picture!(s, w, h, eye, Any[plate, V.GLs.Lines(:fedge, front_edge, green, 3f0; depth=:greater, dash=(6f0, 6f0), owner=(:solid, :front), faces=front_faces)], (0.1f0, 0.1f0, 0.1f0); read=true)
+      n_front_greater = count(1:w) do x
+        # y corresponding to y_world = 5
+        idx = 4 * ((h ÷ 2 - 25) * w + (x - 1))
+        px_front_greater[idx+2] > 170 && px_front_greater[idx+1] < 100
+      end
+      @test n_front_greater == 0
+    finally
+      V.GLs.drop!(s)
+    end
+  end
+end
+
+@testset "visual styles rendering, picking, right-click menu, and agent API" begin
+  @test [s[1] for s in V.VISUAL_STYLES] == [:shaded_edges, :shaded, :wireframe, :shaded_hidden, :translucent]
+  @test [s[3] for s in V.VISUAL_STYLES] == ["Shaded with edges", "Shaded", "Wireframe", "Shaded with hidden edges", "Translucent"]
+  @test all(s -> V.Ink.own(s[2]) !== nothing, V.VISUAL_STYLES)
+
+  # Build a simple 10x10x10 box shape
+  corners = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0), (0, 0, 10), (10, 0, 10), (10, 10, 10), (0, 10, 10)]
+  sides = [((1, 4, 3, 2), (0, 0, -1)), ((5, 6, 7, 8), (0, 0, 1)), ((1, 2, 6, 5), (0, -1, 0)),
+           ((2, 3, 7, 6), (1, 0, 0)), ((3, 4, 8, 7), (0, 1, 0)), ((4, 1, 5, 8), (-1, 0, 0))]
+  points, normals, tris = [], [], []
+  for (around, out) in sides
+    n = length(points)
+    append!(points, corners[collect(around)])
+    append!(normals, fill(out, 4))
+    push!(tris, (n + 1, n + 2, n + 3), (n + 1, n + 3, n + 4))
+  end
+  box = Scenes.read_glb(glb(["Box" => [("Box", Scenes.PLAIN, points, normals, tris)]]))[1][1]
+  m = Models.Model("styles.sc")
+  m.shapes = [box]
+  v = V.DesignView(model=m, area=(0.0, 0.0, 400.0, 300.0))
+  v.eye = Scenes.fit(Scenes.Eye((5.0, 5.0, 5.0), -35.0, 28.0, 100.0, 32.0), Scenes.box(m.shapes), (400.0, 300.0))
+  t = theme()
+
+  was_default = V.VISUAL_STYLE[]
+  try
+    @test V.visual_style(v) == :shaded_edges
+
+    body_solids(list) = [x for x in list if x isa V.GLs.Solid]
+    body_edges(list) = [x for x in list if x isa V.GLs.Lines && x.key == (:edges, objectid(box))]
+
+    # Shaded with edges: opaque solid + 1 visible depth-tested edge pass
+    V.visual_style!(v, :shaded_edges)
+    l_se = V.things(v, (400.0, 300.0), 1.0, t)
+    @test length(body_solids(l_se)) == 1 && !only(body_solids(l_se)).bare && !only(body_solids(l_se)).through
+    @test length(body_edges(l_se)) == 1 && only(body_edges(l_se)).depth == :less && only(body_edges(l_se)).dash == (0f0, 0f0)
+
+    # Shaded: opaque solid + no body edge pass
+    V.visual_style!(v, :shaded)
+    l_s = V.things(v, (400.0, 300.0), 1.0, t)
+    @test length(body_solids(l_s)) == 1 && !only(body_solids(l_s)).bare && !only(body_solids(l_s)).through
+    @test isempty(body_edges(l_s))
+
+    # Wireframe: bare solid + unoccluded edges (tinted on body pick)
+    V.visual_style!(v, :wireframe)
+    @test V.VISUAL_STYLE[] == :wireframe
+    l_w = V.things(v, (400.0, 300.0), 1.0, t)
+    @test length(body_solids(l_w)) == 1 && only(body_solids(l_w)).bare && !only(body_solids(l_w)).through
+    @test length(body_edges(l_w)) == 1 && only(body_edges(l_w)).depth == :none
+    wire_idle = only(body_edges(l_w)).colour
+    v.picked = Any[(kind=:body, of="Box", n=0, at=(5.0, 5.0, 5.0))]
+    wire_picked = only(body_edges(V.things(v, (400.0, 300.0), 1.0, t))).colour
+    @test wire_picked != wire_idle
+    empty!(v.picked)
+
+    # Shaded with hidden edges: opaque solid + visible (:less solid) + hidden (:greater dashed) sharing the same key
+    V.visual_style!(v, :shaded_hidden)
+    l_sh = V.things(v, (400.0, 300.0), 1.0, t)
+    @test length(body_solids(l_sh)) == 1 && !only(body_solids(l_sh)).bare && !only(body_solids(l_sh)).through
+    es = body_edges(l_sh)
+    @test length(es) == 2
+    @test es[1].depth == :less && es[1].dash == (0f0, 0f0)
+    @test es[2].depth == :greater && es[2].dash[1] > 0 && es[2].dash[2] > 0
+    @test es[1].key == es[2].key
+
+    # Translucent: semi-transparent through solid + body edges
+    V.visual_style!(v, :translucent)
+    l_tr = V.things(v, (400.0, 300.0), 1.0, t)
+    @test length(body_solids(l_tr)) == 1 && !only(body_solids(l_tr)).bare && only(body_solids(l_tr)).through
+    @test isapprox(only(body_solids(l_tr)).colour[4], Float32(V.TRANSLUCENT), atol=1e-4)
+    @test length(body_edges(l_tr)) == 1 && only(body_edges(l_tr)).depth == :less
+
+    # Wireframe picking: an occluded back edge (0, 10, 5) is pickable in wireframe, occluded by front face in shaded_edges
+    back_pt = Scenes.at(v.eye, (400.0, 300.0), (0.0, 10.0, 5.0))[1:2]
+    V.visual_style!(v, :shaded_edges)
+    u_shaded = V.under(v, back_pt)
+    @test u_shaded !== nothing && u_shaded.kind == :face
+    V.visual_style!(v, :wireframe)
+    u_wire = V.under(v, back_pt)
+    @test u_wire !== nothing && u_wire.kind == :edge && isapprox(u_wire.at[1], 0.0, atol=0.5) && isapprox(u_wire.at[2], 10.0, atol=0.5)
+
+    # Right-click menu exposes Visual Style submenu with all 5 styles and ticks the active one
+    items = RightMenu.seen_items(v)
+    vs_menu = only(it for it in items if it.name == "Visual Style")
+    @test [it.name for it in vs_menu.items] == ["Shaded with edges", "Shaded", "Wireframe", "Shaded with hidden edges", "Translucent"]
+    @test [it.ticked for it in vs_menu.items] == [false, false, true, false, false]
+    vs_menu.items[4].act()
+    @test V.visual_style(v) == :shaded_hidden
+
+    # Agent style parser resolves canonical keys and display labels
+    @test CadAgent.parse_style("shaded_edges") == :shaded_edges
+    @test CadAgent.parse_style("Shaded with edges") == :shaded_edges
+    @test CadAgent.parse_style("shaded") == :shaded
+    @test CadAgent.parse_style("Wireframe") == :wireframe
+    @test CadAgent.parse_style("shaded_hidden") == :shaded_hidden
+    @test CadAgent.parse_style("Shaded with hidden edges") == :shaded_hidden
+    @test CadAgent.parse_style("translucent") == :translucent
+    @test CadAgent.parse_style("nonexistent") === nothing
+  finally
+    V.VISUAL_STYLE[] = was_default
   end
 end
 

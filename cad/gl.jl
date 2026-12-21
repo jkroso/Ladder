@@ -26,7 +26,7 @@
 # the window.
 
 @use ModernGL...
-@use "./scene" Eye axes place Vec3 dot
+@use "./scene" Eye axes place Vec3 dot scale
 
 const GL = "/System/Library/Frameworks/OpenGL.framework/OpenGL"
 
@@ -39,7 +39,7 @@ setcurrent(c) = Sys.isapple() ? ccall((:CGLSetCurrentContext, GL), Int32, (Ptr{C
 # thread, so the finalizer only lists what's gone. `destroy_gone!` frees it
 # later, as web/gl.jl does.
 const GONE = Ptr{Cvoid}[]
-const GONE_STAGES = Tuple{Ptr{Cvoid},UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,Vector{UInt32},Vector{UInt32}}[]
+const GONE_STAGES = Tuple{Ptr{Cvoid},UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,Vector{UInt32},Vector{UInt32}}[]
 const GONE_FBOS = Tuple{Ptr{Cvoid},UInt32}[]
 const GOING = Threads.SpinLock()
 
@@ -76,7 +76,7 @@ destroy_gone!() = begin
     end
   end
   for st in stages
-    c, fbo, colour, msfbo, mscolour, msdepth, solid, lines, vaos, vbos = st
+    c, fbo, colour, msfbo, mscolour, msdepth, msid, solid, lines, vaos, vbos = st
     if c == now
       lock(GOING)
       push!(GONE_STAGES, st)
@@ -90,6 +90,7 @@ destroy_gone!() = begin
         colour == 0 || glDeleteRenderbuffers(1, Ref(colour))
         mscolour == 0 || glDeleteRenderbuffers(1, Ref(mscolour))
         msdepth == 0 || glDeleteRenderbuffers(1, Ref(msdepth))
+        msid == 0 || glDeleteTextures(1, Ref(msid))
         solid == 0 || glDeleteProgram(solid)
         lines == 0 || glDeleteProgram(lines)
         isempty(vaos) || glDeleteVertexArrays(length(vaos), vaos)
@@ -134,17 +135,23 @@ struct Sheet
   colour::Colour
 end
 
-"Lines. `data` has 6 numbers for each: where it starts and where it ends."
+"Lines. `data` has 6 numbers for each: where it starts and where it ends. Optional `owner` names the `Solid.key` of the body they belong to, and `faces` has the two face numbers on each side of each segment (2 numbers per segment), so edges of a visible face get lifted while edges hidden behind a thin sheet stay strictly occluded. `depth` is `:less` (normal depth-tested), `:greater` (occluded/hidden edges only), or `:none` (unoccluded). `dash` is `(on_px, off_px)` in screen pixels, or `(0, 0)` for solid."
 struct Lines
   key::Any
   data::Vector{Float32}
   colour::Colour
   width::Float32                  # in pixels of the picture
   hidden::Bool                    # false: it shows through the bodies in front of it
+  depth::Symbol                   # :less (visible), :greater (occluded/hidden), or :none (unoccluded)
+  dash::NTuple{2,Float32}         # (on_px, off_px) screen-space dash pattern, or (0, 0) for solid
   fade::NTuple{5,Float32}         # it fades out between two distances from a point: the point, then the distances. (0, 0, 0, 0, 0) for none.
   cut::Bool                       # the picture's cut takes away the part of it that's on the eye's side, as it does of every solid
+  owner::Any                      # the Solid.key whose edges these are, or nothing for grid/sketches/axes
+  faces::Vector{Float32}          # two face ids per segment (2 floats per 6 floats of data), or empty
 end
-Lines(key, data, colour, width; hidden=true, fade=(0f0, 0f0, 0f0, 0f0, 0f0), cut=false) = Lines(key, data, colour, Float32(width), hidden, fade, cut)
+Lines(key, data, colour, width; hidden=true, depth=hidden ? :less : :none, dash=(0f0, 0f0),
+      fade=(0f0, 0f0, 0f0, 0f0, 0f0), cut=false, owner=nothing, faces=Float32[]) =
+  Lines(key, data, colour, Float32(width), depth != :none, depth, (Float32(dash[1]), Float32(dash[2])), fade, cut, owner, faces)
 
 mutable struct Kept
   vao::UInt32
@@ -164,8 +171,9 @@ struct SolidUniforms
   tint::GLint
   only::GLint
   plain::GLint
+  body_id::GLint
 end
-const EMPTY_SOLID_UNIFORMS = SolidUniforms(-1, -1, -1, -1, -1, -1, -1, -1)
+const EMPTY_SOLID_UNIFORMS = SolidUniforms(-1, -1, -1, -1, -1, -1, -1, -1, -1)
 
 "Cached uniform locations for the lines shader program of a `Stage`."
 struct LinesUniforms
@@ -178,8 +186,12 @@ struct LinesUniforms
   tint::GLint
   fade_at::GLint
   fade::GLint
+  owner::GLint
+  ids::GLint
+  dash::GLint
+  depth_mode::GLint
 end
-const EMPTY_LINES_UNIFORMS = LinesUniforms(-1, -1, -1, -1, -1, -1, -1, -1, -1)
+const EMPTY_LINES_UNIFORMS = LinesUniforms(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1)
 
 mutable struct Stage
   cgl::Ptr{Cvoid}
@@ -190,6 +202,7 @@ mutable struct Stage
   msfbo::UInt32          # what's drawn into, with 4 samples for each pixel
   mscolour::UInt32
   msdepth::UInt32
+  msid::UInt32           # 4-sample (body_id, face_id) texture for exact edge occlusion
   solid::UInt32          # the two programs
   lines::UInt32
   su::SolidUniforms      # cached uniform locations for `solid`
@@ -211,7 +224,7 @@ uniform mat4 mvp;
 uniform mat3 look;
 out vec3 facing;
 out vec3 world;
-out float away;
+sample out float away;
 flat out float of;
 void main() {
   gl_Position = mvp * vec4(p, 1.0);
@@ -239,7 +252,7 @@ const SOLID_F = """
 #version 410 core
 in vec3 facing;
 in vec3 world;
-in float away;
+sample in float away;
 flat in float of;
 uniform vec4 tint;
 uniform float only;
@@ -247,7 +260,9 @@ uniform float plain;
 uniform vec4 cuts[2];
 uniform vec2 cap;
 uniform vec3 depth;
-out vec4 colour;
+uniform uint body_id;
+layout(location = 0) out vec4 colour;
+layout(location = 1) out vec4 body_face;
 $DEPTH
 void main() {
   // Before any discard, since the slope needs the pixels round this one
@@ -255,6 +270,10 @@ void main() {
   if (only >= 0.0 && abs(of - only) > 0.5) discard;
   // What's on the side that a plane that cuts the picture faces doesn't show. A plane that cuts nothing is (0, 0, 0, -1).
   for (int i = 0; i < 2; i++) if (dot(world, cuts[i].xyz) + cuts[i].w > 0.0) discard;
+  uint fi = uint(max(of, 0.0) + 0.5);
+  body_face = body_id > 0u
+    ? vec4(float(body_id & 255u), float((body_id >> 8u) & 255u), float(fi & 255u), float((fi >> 8u) & 255u)) / 255.0
+    : vec4(0.0);
   // The face of a cut (see `cap!`) is flat, in the body's colour, with hatch lines `cap.y` pixels apart, or none for 0
   if (cap.x > 0.5) {
     float hatch = cap.y > 0.0 && mod(gl_FragCoord.x + gl_FragCoord.y, cap.y) < max(cap.y * 0.2, 1.0) ? 0.62 : 1.0;
@@ -274,32 +293,36 @@ const LINES_V = """
 layout(location = 0) in vec3 a;
 layout(location = 1) in vec3 b;
 layout(location = 2) in vec2 corner;
+layout(location = 3) in vec2 faces;
+layout(location = 4) in vec2 arc;
 uniform mat4 mvp;
 uniform vec2 view;
 uniform float width;
-uniform vec3 lift;
 out vec3 world;
 out float away;
+out vec2 center_px;
+out float arc_dist;
+flat out uvec2 ef;
 void main() {
   vec4 ca = mvp * vec4(a, 1.0), cb = mvp * vec4(b, 1.0);
   float eps = 1e-4;
-  if (ca.w < eps && cb.w < eps) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); world = a; away = 1.0; return; }
-  if (ca.w < eps) ca = mix(cb, ca, (cb.w - eps) / (cb.w - ca.w));
-  if (cb.w < eps) cb = mix(ca, cb, (ca.w - eps) / (ca.w - cb.w));
+  if (ca.w < eps && cb.w < eps) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); world = a; away = 1.0; center_px = vec2(-1.0); arc_dist = 0.0; ef = uvec2(0u); return; }
+  float aa = arc.x, ab = arc.y;
+  if (ca.w < eps) { float t = (cb.w - eps) / (cb.w - ca.w); ca = mix(cb, ca, t); aa = mix(ab, aa, t); }
+  if (cb.w < eps) { float t = (ca.w - eps) / (ca.w - cb.w); cb = mix(ca, cb, t); ab = mix(aa, ab, t); }
   vec2 sa = ca.xy / ca.w * view * 0.5, sb = cb.xy / cb.w * view * 0.5;
   vec2 d = sb - sa;
   float l = length(d);
   d = l > 0.0 ? d / l : vec2(1.0, 0.0);
   vec2 across = vec2(-d.y, d.x);
   vec4 c = corner.x < 0.5 ? ca : cb;
+  center_px = (c.xy / c.w * 0.5 + 0.5) * view;
   c.xy += across * corner.y * width * 0.5 / (view * 0.5) * c.w;
-  // A line on a face is drawn a little nearer than it is, so that the face doesn't hide it: lift.x of its distance
-  // from the eye. lift.y says whether far things look smaller, and lift.z is what the depth has that doesn't follow distance.
-  if (lift.y > 0.5) { c.z = (c.z - lift.z) * (1.0 - lift.x) + lift.z; c.xyw *= 1.0 - lift.x; }
-  else c.z -= lift.x * 2.0;
   gl_Position = c;
   away = c.w;
   world = corner.x < 0.5 ? a : b;
+  arc_dist = corner.x < 0.5 ? aa : ab;
+  ef = uvec2(max(faces.x, 0.0) + 0.5, max(faces.y, 0.0) + 0.5);
 }
 """
 
@@ -307,16 +330,54 @@ const LINES_F = """
 #version 410 core
 in vec3 world;
 in float away;
+in vec2 center_px;
+in float arc_dist;
+flat in uvec2 ef;
 uniform vec4 tint;
 uniform vec3 fade_at;
 uniform vec2 fade;
 uniform vec4 cuts[2];
 uniform vec3 depth;
+uniform vec3 lift;
+uniform uint owner;
+uniform sampler2DMS ids;
+uniform vec3 dash;
+uniform int depth_mode;
 out vec4 colour;
 $DEPTH
+bool has_owner_face(ivec2 q, out bool occupied) {
+  occupied = false;
+  for (int s = 0; s < 4; s++) {
+    uvec4 b4 = uvec4(texelFetch(ids, q, s) * 255.0 + 0.5);
+    uint bid = b4.r | (b4.g << 8u);
+    uint fid = b4.b | (b4.a << 8u);
+    if (bid != 0u) occupied = true;
+    if (bid == owner && ((ef.x == 0u && ef.y == 0u) || fid == ef.x || fid == ef.y)) return true;
+  }
+  return false;
+}
 void main() {
-  gl_FragDepth = depth_of(away, depth);
+  // Body edges are lifted only where their own body (and adjacent face, when known) is the frontmost surface at this pixel.
+  // In :less mode (depth_mode == 1), if neither this pixel nor the edge's own centerline exposes the edge's body/face and another
+  // solid occupies the centerline, the edge is occluded behind that solid.
+  // In :greater mode (depth_mode == 2), visible edges still take lift.z so they fail GL_GREATER, while occluded edges keep
+  // zero bias and pass GL_GREATER to draw as dashed hidden lines.
+  float bias = 0.0;
+  if (depth_mode == 0 || owner == 0u) {
+    bias = lift.x;
+  } else {
+    ivec2 px = ivec2(gl_FragCoord.xy);
+    ivec2 cx = clamp(ivec2(center_px), ivec2(0), textureSize(ids) - ivec2(1));
+    bool occ_px = false, occ_cx = false;
+    if (has_owner_face(px, occ_px)) {
+      bias = lift.z;
+    } else if (depth_mode == 1 && !has_owner_face(cx, occ_cx) && occ_cx) {
+      discard;
+    }
+  }
+  gl_FragDepth = lift.y > 0.5 ? depth_of(away * (1.0 - bias), depth) : max(0.0, gl_FragCoord.z - bias);
   for (int i = 0; i < 2; i++) if (dot(world, cuts[i].xyz) + cuts[i].w > 0.0) discard;
+  if (dash.x > 0.0 && mod(arc_dist * dash.z, dash.x + dash.y) > dash.x) discard;
   colour = tint;
   if (fade.y > 0.0) colour.a *= 1.0 - smoothstep(fade.x, fade.y, distance(world, fade_at));
 }
@@ -377,7 +438,7 @@ Stage(share::Ptr{Cvoid}=C_NULL) = begin
   (failed == 0 && ctx[] != C_NULL) || return nothing
   # A context that was destroyed can leave its address to this one, with places of uniforms that aren't this one's
   filter!(p -> p.first[1] != ctx[], PLACES)
-  s = Stage(ctx[], 0, 0, 0, 0, 0, 0, 0, 0, 0, EMPTY_SOLID_UNIFORMS, EMPTY_LINES_UNIFORMS, 0, 0, Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
+  s = Stage(ctx[], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, EMPTY_SOLID_UNIFORMS, EMPTY_LINES_UNIFORMS, 0, 0, Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
   was = current()
   setcurrent(s.cgl)
   try
@@ -393,6 +454,7 @@ Stage(share::Ptr{Cvoid}=C_NULL) = begin
       glGetUniformLocation(p, "tint"),
       glGetUniformLocation(p, "only"),
       glGetUniformLocation(p, "plain"),
+      glGetUniformLocation(p, "body_id"),
     )
     lp = s.lines
     s.lu = LinesUniforms(
@@ -405,6 +467,10 @@ Stage(share::Ptr{Cvoid}=C_NULL) = begin
       glGetUniformLocation(lp, "tint"),
       glGetUniformLocation(lp, "fade_at"),
       glGetUniformLocation(lp, "fade"),
+      glGetUniformLocation(lp, "owner"),
+      glGetUniformLocation(lp, "ids"),
+      glGetUniformLocation(lp, "dash"),
+      glGetUniformLocation(lp, "depth_mode"),
     )
   finally
     setcurrent(was)
@@ -422,9 +488,9 @@ retire!(s::Stage) = begin
   lock(GOING)
   c = s.cgl
   if c != C_NULL
-    push!(GONE_STAGES, (c, s.fbo, s.colour, s.msfbo, s.mscolour, s.msdepth, s.solid, s.lines, vaos, vbos))
+    push!(GONE_STAGES, (c, s.fbo, s.colour, s.msfbo, s.mscolour, s.msdepth, s.msid, s.solid, s.lines, vaos, vbos))
     s.cgl = C_NULL
-    s.fbo = s.colour = s.msfbo = s.mscolour = s.msdepth = s.solid = s.lines = s.cap_vao = s.cap_vbo = 0
+    s.fbo = s.colour = s.msfbo = s.mscolour = s.msdepth = s.msid = s.solid = s.lines = s.cap_vao = s.cap_vbo = 0
     s.wide = s.high = 0
     empty!(s.kept)
     empty!(s.pixels)
@@ -441,7 +507,8 @@ size!(s::Stage, w, h) = begin
   (s.wide, s.high) == (w, h) && return
   s.wide, s.high = w, h
   s.fbo == 0 && (s.fbo = made(glGenFramebuffers); s.colour = made(glGenRenderbuffers);
-                 s.msfbo = made(glGenFramebuffers); s.mscolour = made(glGenRenderbuffers); s.msdepth = made(glGenRenderbuffers))
+                 s.msfbo = made(glGenFramebuffers); s.mscolour = made(glGenRenderbuffers);
+                 s.msdepth = made(glGenRenderbuffers); s.msid = made(glGenTextures))
   glBindRenderbuffer(GL_RENDERBUFFER, s.colour)
   glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, w, h)
   glBindFramebuffer(GL_FRAMEBUFFER, s.fbo)
@@ -451,6 +518,9 @@ size!(s::Stage, w, h) = begin
   glBindRenderbuffer(GL_RENDERBUFFER, s.msdepth)
   # With a stencil, which counts the faces of a body in front of each pixel: see `cap!`
   glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_DEPTH32F_STENCIL8, w, h)
+  glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, s.msid)
+  glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, 4, GL_RGBA8, w, h, GL_TRUE)
+  glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0)
   glBindFramebuffer(GL_FRAMEBUFFER, s.msfbo)
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, s.mscolour)
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, s.msdepth)
@@ -485,13 +555,14 @@ matrices(e::Eye, w, h, reach) = begin
   # the build crashed as it drew the welcome page's design.
   both = [sum(proj[i, k] * view[k, j] for k in 1:4) for i in 1:4, j in 1:4]
   (Float32.(vec(both)), Float32[right[1], up[1], back[1], right[2], up[2], back[2], right[3], up[3], back[3]],
-   (LIFT, e.wide > 0 ? 1f0 : 0f0, Float32(proj[3, 4]), e.wide > 0 ? Float32(1 / log2(1 + far)) : 0f0))
+   (LIFT, e.wide > 0 ? 1f0 : 0f0, LIFT_OWN, e.wide > 0 ? Float32(1 / log2(1 + far)) : 0f0))
 end
 
 "Give the program `p` its depth: `lift[4]` from `matrices`, then how far back it goes, as `glPolygonOffset` takes it"
 depth!(p, lift, slope=0f0, steps=0f0) = glUniform3f(uniform(p, "depth"), lift[4], slope, steps)
 
-const LIFT = 4f-4   # how much nearer than it is a line is drawn, as a part of its distance from the eye
+const LIFT = 4f-4       # how much nearer than it is a non-body line (sketch, grid) is drawn
+const LIFT_OWN = 1.5f-3 # lift for a body's own edge on a pixel where its own face is frontmost
 
 const CORNERS = Float32[0 -1; 1 -1; 1 1; 0 -1; 1 1; 0 1]
 
@@ -531,18 +602,35 @@ kept!(s::Stage, t) = begin
       end
       k = Kept(vao, buffer, n, s.frame, Dict{Int,NTuple{2,Int32}}())
     else
-      # Each line is two triangles, whose six corners each know both ends of the line
+      # Each line is two triangles, whose six corners each know both ends, its two adjacent faces, and cumulative polyline arc length
       n = length(t.data) ÷ 6
-      data = Vector{Float32}(undef, 48n)
-      for i in 0:n-1, c in 1:6
-        at = 48i + 8(c - 1)
-        copyto!(data, at + 1, t.data, 6i + 1, 6)
-        data[at+7], data[at+8] = CORNERS[c, 1], CORNERS[c, 2]
+      has_faces = length(t.faces) == 2n
+      data = Vector{Float32}(undef, 72n)
+      run = 0f0
+      px, py, pz = NaN32, NaN32, NaN32
+      for i in 0:n-1
+        ax, ay, az = t.data[6i+1], t.data[6i+2], t.data[6i+3]
+        bx, by, bz = t.data[6i+4], t.data[6i+5], t.data[6i+6]
+        if i == 0 || ax != px || ay != py || az != pz
+          run = 0f0
+        end
+        seg = sqrt((bx - ax)^2 + (by - ay)^2 + (bz - az)^2)
+        a0, a1 = run, run + seg
+        run = a1
+        px, py, pz = bx, by, bz
+        f1, f2 = has_faces ? (t.faces[2i+1], t.faces[2i+2]) : (0f0, 0f0)
+        for c in 1:6
+          at = 72i + 12(c - 1)
+          copyto!(data, at + 1, t.data, 6i + 1, 6)
+          data[at+7], data[at+8] = CORNERS[c, 1], CORNERS[c, 2]
+          data[at+9], data[at+10] = f1, f2
+          data[at+11], data[at+12] = a0, a1
+        end
       end
       glBufferData(GL_ARRAY_BUFFER, sizeof(data), data, GL_STATIC_DRAW)
-      for (i, (m, from)) in enumerate(((3, 0), (3, 12), (2, 24)))
+      for (i, (m, from)) in enumerate(((3, 0), (3, 12), (2, 24), (2, 32), (2, 40)))
         glEnableVertexAttribArray(i - 1)
-        glVertexAttribPointer(i - 1, m, GL_FLOAT, GL_FALSE, 32, Ptr{Cvoid}(from))
+        glVertexAttribPointer(i - 1, m, GL_FLOAT, GL_FALSE, 48, Ptr{Cvoid}(from))
       end
       k = Kept(vao, buffer, 6n, s.frame, Dict{Int,NTuple{2,Int32}}())
     end
@@ -588,7 +676,7 @@ end
 "Give the program `p` the planes that cut the picture"
 cuts!(p, c::Cutting) = glUniform4fv(uniform(p, "cuts"), 2, c.planes)
 
-draw!(s::Stage, t::Solid, mvp, look, lift, cut=UNCUT) = begin
+draw!(s::Stage, t::Solid, mvp, look, lift, cut=UNCUT, body_id::UInt32=UInt32(0)) = begin
   k = kept!(s, t)
   k.count == 0 && return
   u = s.su
@@ -597,19 +685,20 @@ draw!(s::Stage, t::Solid, mvp, look, lift, cut=UNCUT) = begin
   glUniform2f(u.cap, 0f0, 0f0)
   glUniformMatrix4fv(u.mvp, 1, GL_FALSE, mvp)
   glUniformMatrix3fv(u.look, 1, GL_FALSE, look)
+  glUniform1ui(u.body_id, body_id)
   glBindVertexArray(k.vao)
   glEnable(GL_DEPTH_TEST)
   glDepthFunc(GL_LEQUAL)
-  # A body that shows through goes a little further back, so that a solid on its surface, like a piece that a fillet takes away, shows in front of it
-  glUniform3f(u.depth, lift[4], t.through ? 3f0 : 1f0, t.through ? 4f0 : 1f0)
+  # Opaque solids write exact true depth (zero slope bias) so thin sheets hide edges immediately behind them;
+  # translucent bodies go further back so solids on their surface show in front.
+  glUniform3f(u.depth, lift[4], t.through ? 3f0 : 0f0, t.through ? 4f0 : 0f0)
   glDepthMask(t.through ? GL_FALSE : GL_TRUE)
   glUniform1f(u.plain, 0f0)
   if !t.bare
     glUniform4f(u.tint, t.colour...)
     glUniform1f(u.only, -1f0)
     glDrawArrays(GL_TRIANGLES, 0, k.count)
-    # A face with a colour of its own is drawn again in that colour, just in front of the body's
-    glUniform3f(u.depth, lift[4], 0.5f0, 0.5f0)
+    # A face with a colour of its own is drawn again on the exact same triangles (GL_LEQUAL passes with zero bias)
     for (face, colour) in t.painted
       span = get(k.faces, face, nothing)
       span === nothing && continue
@@ -618,16 +707,20 @@ draw!(s::Stage, t::Solid, mvp, look, lift, cut=UNCUT) = begin
       glDrawArrays(GL_TRIANGLES, span[1], span[2])
     end
   end
-  # A face with a colour over its own is drawn once more, in front of both
-  glDepthMask(GL_FALSE)
-  glUniform3f(u.depth, lift[4], 0f0, 0f0)
-  for (face, colour) in t.lit
-    span = get(k.faces, face, nothing)
-    span === nothing && continue
-    glUniform4f(u.tint, colour...)
-    glUniform1f(u.only, Float32(face))
-    glUniform1f(u.plain, 0.55f0)
-    glDrawArrays(GL_TRIANGLES, span[1], span[2])
+  # A face with a colour over its own is drawn once more, blending onto colour without changing the ID buffer
+  if !isempty(t.lit)
+    glDepthMask(GL_FALSE)
+    body_id > 0 && glDrawBuffers(1, UInt32[GL_COLOR_ATTACHMENT0])
+    glUniform3f(u.depth, lift[4], 0f0, 0f0)
+    for (face, colour) in t.lit
+      span = get(k.faces, face, nothing)
+      span === nothing && continue
+      glUniform4f(u.tint, colour...)
+      glUniform1f(u.only, Float32(face))
+      glUniform1f(u.plain, 0.55f0)
+      glDrawArrays(GL_TRIANGLES, span[1], span[2])
+    end
+    body_id > 0 && glDrawBuffers(2, UInt32[GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1])
   end
   glDepthMask(GL_TRUE)
 end
@@ -641,6 +734,7 @@ draw!(s::Stage, t::Sheet, mvp, look, lift, cut=UNCUT) = begin
   glUniform2f(u.cap, 0f0, 0f0)
   glUniformMatrix4fv(u.mvp, 1, GL_FALSE, mvp)
   glUniformMatrix3fv(u.look, 1, GL_FALSE, look)
+  glUniform1ui(u.body_id, UInt32(0))
   glUniform3f(u.depth, lift[4], 0f0, 0f0)
   glBindVertexArray(k.vao)
   glEnable(GL_DEPTH_TEST)
@@ -653,7 +747,7 @@ draw!(s::Stage, t::Sheet, mvp, look, lift, cut=UNCUT) = begin
   glDepthMask(GL_TRUE)
 end
 
-draw!(s::Stage, t::Lines, mvp, look, lift, cut=UNCUT) = begin
+draw!(s::Stage, t::Lines, mvp, look, lift, cut=UNCUT, owner_id::UInt32=UInt32(0), px_per_mm::Float32=1f0) = begin
   k = kept!(s, t)
   k.count == 0 && return
   u = s.lu
@@ -667,9 +761,17 @@ draw!(s::Stage, t::Lines, mvp, look, lift, cut=UNCUT) = begin
   glUniform4f(u.tint, t.colour...)
   glUniform3f(u.fade_at, t.fade[1], t.fade[2], t.fade[3])
   glUniform2f(u.fade, t.fade[4], t.fade[5])
+  glUniform1ui(u.owner, owner_id)
+  glUniform1i(u.ids, 0)
+  glUniform3f(u.dash, t.dash[1], t.dash[2], px_per_mm)
+  glUniform1i(u.depth_mode, Int32(t.depth == :none ? 0 : t.depth == :greater ? 2 : 1))
   glBindVertexArray(k.vao)
-  t.hidden ? glEnable(GL_DEPTH_TEST) : glDisable(GL_DEPTH_TEST)
-  glDepthFunc(GL_LEQUAL)
+  if t.depth == :none
+    glDisable(GL_DEPTH_TEST)
+  else
+    glEnable(GL_DEPTH_TEST)
+    glDepthFunc(t.depth == :greater ? GL_GREATER : GL_LEQUAL)
+  end
   glDepthMask(GL_FALSE)
   glDrawArrays(GL_TRIANGLES, 0, k.count)
   glDepthMask(GL_TRUE)
@@ -698,6 +800,7 @@ cap!(s::Stage, t::Solid, mvp, look, lift, cut::Cutting, target, reach) = begin
   glUseProgram(s.solid)
   glUniformMatrix4fv(u.mvp, 1, GL_FALSE, mvp)
   glUniformMatrix3fv(u.look, 1, GL_FALSE, look)
+  glUniform1ui(u.body_id, UInt32(0))
   glUniform3f(u.depth, lift[4], 0f0, 0f0)
   glUniform1f(u.only, -1f0)
   # Count the faces: each one flips the stencil, so its lowest bit is 1 where there's an odd number
@@ -805,24 +908,53 @@ picture!(s::Stage, w::Int, h::Int, e::Eye, things, background; reach=1000.0, cut
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
     glEnable(GL_BLEND)
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+    # Attach the 4x MSAA (body_id, face_id) texture during the opaque solid pass so each pixel records which body & face won depth.
+    # Because SOLID_F writes gl_FragDepth (logarithmic depth), per-sample shading ensures all 4 MSAA samples get their exact
+    # sub-pixel depth so partial-coverage hidden triangles behind a thin grazing sheet cannot beat the sheet on individual samples.
+    glEnable(GL_SAMPLE_SHADING)
+    glMinSampleShading(1f0)
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D_MULTISAMPLE, s.msid, 0)
+    glDrawBuffers(2, UInt32[GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1])
+    glDisablei(GL_BLEND, 1)
+    glClearBufferfv(GL_COLOR, 1, Float32[0f0, 0f0, 0f0, 0f0])
+    owners = Dict{Any,UInt32}()
+    next_id = UInt32(0)
     # What's solid first, then the lines over it, then what shows through: the sheets, and the bodies that do
     for t in things
-      t isa Solid && !t.through && !t.bare && draw!(s, t, mvp, look, lift, plane)
+      if t isa Solid && !t.through && !t.bare
+        next_id = next_id < UInt32(0xfffe) ? next_id + UInt32(1) : UInt32(1)
+        owners[t.key] = next_id
+        draw!(s, t, mvp, look, lift, plane, next_id)
+      end
     end
+    glDrawBuffers(1, UInt32[GL_COLOR_ATTACHMENT0])
     for t in things
       t isa Solid && !t.through && t.bare && draw!(s, t, mvp, look, lift, plane)
     end
     if capped !== nothing
+      glDrawBuffers(2, UInt32[GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1])
       glStencilMask(0xff)
       glClearStencil(0)
       glClear(GL_STENCIL_BUFFER_BIT)
       for t in things
         t isa Solid && !t.through && !t.bare && cap!(s, t, mvp, look, lift, plane, e.target, reach)
       end
+      glDrawBuffers(1, UInt32[GL_COLOR_ATTACHMENT0])
     end
+    glDisable(GL_SAMPLE_SHADING)
+    # Detach the ID texture from the FBO and flush writes before sampling it in the lines pass
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D_MULTISAMPLE, 0, 0)
+    glFlush()
+    glActiveTexture(GL_TEXTURE0)
+    glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, s.msid)
+    px_per_mm = Float32(scale(e, (w, h)))
     for t in things
-      t isa Lines && draw!(s, t, mvp, look, lift, plane)
+      if t isa Lines
+        oid = t.owner === nothing ? UInt32(0) : get(owners, t.owner, UInt32(0))
+        draw!(s, t, mvp, look, lift, plane, oid, px_per_mm)
+      end
     end
+    glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0)
     for t in things
       t isa Sheet && draw!(s, t, mvp, look, lift, plane)
     end

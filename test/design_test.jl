@@ -296,6 +296,41 @@ else
     @test isempty(v.picked)
   end
 
+  @testset "the visual style button switches between all five SolidCraft styles" begin
+    v = view()
+    v.eye = V.Scenes.Eye(v.eye.target, -35.0, 28.0, v.eye.distance, v.eye.wide)
+    V.fit!(v); frame(w)
+    @test V.visual_style(v) == :shaded_edges
+    click(v.parts[:styles])
+    menu = only(p for p in popups(w) if p.key == V.MENU_KEY).content
+    @test [m.second for m in menu.items] == ["Shaded with edges", "Shaded", "Wireframe", "Shaded with hidden edges", "Translucent"]
+    @test menu.now == 1 && menu.title == "Visual style"
+    shot("design-style-menu.png")
+    # Switch to Shaded
+    click(menu.lines[2]); frame(w)
+    @test V.visual_style(v) == :shaded && V.VISUAL_STYLE[] == :shaded && !any(p -> p.key == V.MENU_KEY, popups(w))
+    shot("design-style-shaded.png")
+    # Switch to Wireframe
+    click(v.parts[:styles])
+    click(only(p for p in popups(w) if p.key == V.MENU_KEY).content.lines[3]); frame(w)
+    @test V.visual_style(v) == :wireframe && V.VISUAL_STYLE[] == :wireframe
+    shot("design-style-wireframe.png")
+    # Switch to Shaded with hidden edges
+    click(v.parts[:styles])
+    click(only(p for p in popups(w) if p.key == V.MENU_KEY).content.lines[4]); frame(w)
+    @test V.visual_style(v) == :shaded_hidden && V.VISUAL_STYLE[] == :shaded_hidden
+    shot("design-style-shaded-hidden.png")
+    # Switch to Translucent
+    click(v.parts[:styles])
+    click(only(p for p in popups(w) if p.key == V.MENU_KEY).content.lines[5]); frame(w)
+    @test V.visual_style(v) == :translucent && V.VISUAL_STYLE[] == :translucent
+    shot("design-style-translucent.png")
+    # Restore Shaded with edges
+    click(v.parts[:styles])
+    click(only(p for p in popups(w) if p.key == V.MENU_KEY).content.lines[1]); frame(w)
+    @test V.visual_style(v) == :shaded_edges && V.VISUAL_STYLE[] == :shaded_edges
+  end
+
   @testset "a drag of the left button draws a box that picks what's in it, as in SolidCraft" begin
     v = view()
     v.eye = V.Scenes.Eye(v.eye.target, -35.0, 28.0, v.eye.distance, v.eye.wide)

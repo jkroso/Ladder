@@ -56,9 +56,12 @@ end
 "The items that change how the design is seen"
 seen_items(v) = begin
   look(turn, tilt) = () -> (v.eye = Scenes.fit(Scenes.Eye(v.eye.target, turn, tilt, v.eye.distance, v.eye.wide), Scenes.box(showing(v)), (v.area[3], v.area[4])))
+  now = Views.visual_style(v)
   [MenuItem("Show All of It", () -> fit!(v), icon="fit"),
    MenuItem("View", icon="eye", items=[MenuItem("First View", look(-35.0, 28.0), icon="house"), "-", "Front" => look(-90.0, 0.0), "Back" => look(90.0, 0.0),
-                                       "Left" => look(180.0, 0.0), "Right" => look(0.0, 0.0), "Top" => look(-90.0, 90.0), "Bottom" => look(-90.0, -90.0)])]
+                                       "Left" => look(180.0, 0.0), "Right" => look(0.0, 0.0), "Top" => look(-90.0, 90.0), "Bottom" => look(-90.0, -90.0)]),
+   MenuItem("Visual Style", icon=design_icon(Views.style_icon(now)),
+            items=[MenuItem(label, () -> Views.visual_style!(v, mode), icon=design_icon(icon), ticked=(mode == now)) for (mode, icon, label) in Views.VISUAL_STYLES])]
 end
 
 "The items of a sketch that's open, with what's selected in it"

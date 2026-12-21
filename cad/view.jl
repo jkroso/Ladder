@@ -1916,7 +1916,51 @@ views(v::DesignView) = begin
       icon_button(v, :wide, "perspective", v.eye.wide > 0 ? "Draw far things as big as near ones" : "Draw far things smaller"; on=v.eye.wide > 0,
                   act=e -> (v.eye = flat_or_deep(v.eye, (v.area[3], v.area[4])))),
       Box(width(1px), height(20px), background(t.line)),
+      visual_style_button(v),
+      Box(width(1px), height(20px), background(t.line)),
       pick_mode_button(v))
+  end
+end
+
+# --- visual styles ---------------------------------------------------------------
+#
+# As SolidCraft's visual style menu does, a button in the bar under the design
+# chooses how bodies and their edges are drawn: shaded with edges, shaded,
+# wireframe, shaded with hidden edges, or translucent.
+
+"Each visual style: its name, its icon and its words, in the order of SolidCraft's menu"
+const VISUAL_STYLES = [
+  (:shaded_edges, "style_shaded_edges", "Shaded with edges"),
+  (:shaded, "style_shaded", "Shaded"),
+  (:wireframe, "style_wireframe", "Wireframe"),
+  (:shaded_hidden, "style_shaded_hidden", "Shaded with hidden edges"),
+  (:translucent, "style_translucent", "Translucent"),
+]
+
+"The visual style that a design opened from now on starts with: the last one chosen"
+const VISUAL_STYLE = Ref(:shaded_edges)
+
+"How solid bodies show in the Translucent visual style"
+const TRANSLUCENT = 0.32
+
+"How the design `v` is drawn: one of the names in `VISUAL_STYLES`"
+visual_style(v::DesignView) = get(v.parts, :visual_style, VISUAL_STYLE[])
+
+"Draw the design `v` in `style`, and the next design that opens too"
+visual_style!(v::DesignView, style::Symbol) = (v.parts[:visual_style] = VISUAL_STYLE[] = style; v)
+
+"The icon of the visual style `style`"
+style_icon(style::Symbol) = (i = findfirst(s -> s[1] == style, VISUAL_STYLES); VISUAL_STYLES[something(i, 1)][2])
+
+"The button that shows the visual style, and lists the styles in a menu over it"
+visual_style_button(v::DesignView) = begin
+  t = theme(v)
+  now = something(findfirst(s -> s[1] == visual_style(v), VISUAL_STYLES), 1)
+  press!(v, :styles; tip="Visual style: " * VISUAL_STYLES[now][3],
+         act=e -> menu!(e.window, [icon => label for (_, icon, label) in VISUAL_STYLES], i -> visual_style!(v, VISUAL_STYLES[i][1]);
+                        anchor=v.parts[:styles], placement=:top, width=215px, title="Visual style", now, t)) do hovered
+    Row(height(28px), padding(6px, 0px), radius(6px), child_gap=3px, Alignment.Center, background(hovered ? t.hover : clear),
+      Glyph(VISUAL_STYLES[now][2], size=16px, color=t.dim, accent=Ink.faded(t.dim, 0.65)), Glyph("caret-up-fill", size=8px, color=t.dim))
   end
 end
 
@@ -3585,21 +3629,25 @@ arrays(v::DesignView, s::Scenes.Shape) = get!(v.data, s) do
     nseg += max(0, length(e.points) - 1)
   end
   lines = Vector{Float32}(undef, 6nseg)
+  faces = Vector{Float32}(undef, 2nseg)
   at = 0
+  fat = 0
   @inbounds for e in s.edges, i in 1:length(e.points)-1
     p, q = e.points[i], e.points[i+1]
     lines[at+1], lines[at+2], lines[at+3] = Float32(p[1]), Float32(p[2]), Float32(p[3])
     lines[at+4], lines[at+5], lines[at+6] = Float32(q[1]), Float32(q[2]), Float32(q[3])
+    faces[fat+1], faces[fat+2] = Float32(e.faces[1]), Float32(e.faces[2])
     at += 6
+    fat += 2
   end
-  (solid=solid, lines=lines)
+  (solid=solid, lines=lines, faces=faces)
 end
 
 "The CPU vertex/edge buffers for `s`, or empty vectors when both are already on `v`'s graphics card"
 shape_data(v::DesignView, s::Scenes.Shape, need_edges::Bool) = begin
   sid, eid = (:solid, objectid(s)), (:edges, objectid(s))
   if on_card(v, sid) && (!need_edges || on_card(v, eid))
-    (solid=EMPTY_F32, lines=EMPTY_F32)
+    (solid=EMPTY_F32, lines=EMPTY_F32, faces=EMPTY_F32)
   else
     arrays(v, s)
   end
@@ -3675,6 +3723,18 @@ edge_lines(e::Scenes.Edge) = begin
     append!(data, e.points[i+1])
   end
   data
+end
+
+"The two adjacent face ids for every segment of `e`"
+edge_faces(e::Scenes.Edge) = begin
+  n = max(0, length(e.points) - 1)
+  out = Vector{Float32}(undef, 2n)
+  f1, f2 = Float32(e.faces[1]), Float32(e.faces[2])
+  @inbounds for i in 0:n-1
+    out[2i+1] = f1
+    out[2i+2] = f2
+  end
+  out
 end
 
 "How many mm one px is at the point `p` of the design"
@@ -3799,10 +3859,30 @@ region_sheet(v::DesignView, s, n) = begin
   end
 end
 
+"Push the body edge pass(es) for `style` onto `out`, reusing the same GPU edge buffer key `key`"
+body_edges!(out, key, lines, faces, owner, edge_colour, wire_colour, dense, is_dark, style; cut=true) = begin
+  if style == :shaded_edges
+    push!(out, GLs.Lines(key, lines, edge_colour, 1.5dense; cut, owner, faces))
+  elseif style == :wireframe
+    push!(out, GLs.Lines(key, lines, wire_colour, 1.4dense; depth=:none, cut))
+  elseif style == :shaded_hidden
+    push!(out, GLs.Lines(key, lines, edge_colour, 1.5dense; cut, owner, faces))
+    hidden_colour = (edge_colour[1], edge_colour[2], edge_colour[3], is_dark ? 0.42f0 : 0.35f0)
+    push!(out, GLs.Lines(key, lines, hidden_colour, 1.1dense; depth=:greater, dash=(5f0 * dense, 4f0 * dense), cut, owner, faces))
+  elseif style == :translucent
+    trans_colour = is_dark ? (0.78f0, 0.80f0, 0.85f0, 0.55f0) : (edge_colour[1], edge_colour[2], edge_colour[3], 0.68f0)
+    push!(out, GLs.Lines(key, lines, trans_colour, 1.3dense; cut))
+  end
+  out
+end
+
 "Everything that the graphics card draws: the grid, the bodies and their edges, the sketches that aren't edited, the planes, and what's lit"
 things(v::DesignView, size, dense, t) = begin
   m = v.model
   c = palette(t)
+  is_dark = dark(t)
+  style = visual_style(v)
+  is_wire = style == :wireframe
   out = Any[]
   if show_grid(v)
     g = grid(v, ground(v), size)
@@ -3827,7 +3907,7 @@ things(v::DesignView, size, dense, t) = begin
     # A piece shows in the place of a body that the command takes away or replaces
     made !== nothing && s.name in made.hide && continue
     replaced = trial !== nothing && made === nothing && (s.name in trial.changed || !any(b -> b.name == s.name, trial.shapes))
-    a = shape_data(v, s, !replaced)
+    a = shape_data(v, s, !replaced && style != :shaded)
     faces = Pair{Int,GLs.Colour}[]
     whole = among(marked, (kind=:body, of=s.name, n=0))
     for p in marked
@@ -3847,8 +3927,12 @@ things(v::DesignView, size, dense, t) = begin
     # A body that overlaps another shows red while Interference shows what it found, as in SolidCraft
     s.name in clash && (base = Ink.mixed(base, WRONG, 0.7))
     # A body that a piece is cut from shows faintly, so that the piece shows in it
-    solid = get(m.opacity, s.name, 1.0) * (made !== nothing && s.name in made.ghost ? GHOST : 1.0)
+    solid = get(m.opacity, s.name, 1.0) * (made !== nothing && s.name in made.ghost ? GHOST : 1.0) * (style == :translucent ? TRANSLUCENT : 1.0)
     body = rgba(whole ? Ink.mixed(base, t.accent, 0.45) : over ? Ink.mixed(base, t.accent, 0.2) : base, solid)
+    wire_base = own === nothing ? (is_dark ? RGB(0.78, 0.80, 0.85) : RGB(c.edge[1:3]...)) :
+                is_dark ? Ink.mixed(RGB(own...), colorant"white", 0.25) : Ink.mixed(RGB(own...), RGB(c.edge[1:3]...), 0.45)
+    s.name in clash && (wire_base = Ink.mixed(wire_base, WRONG, 0.75))
+    wire_colour = rgba(whole ? Ink.mixed(wire_base, t.accent, 0.75) : over ? Ink.mixed(wire_base, t.accent, 0.45) : wire_base, 0.92)
     painted = Pair{Int,GLs.Colour}[]
     for f in m.painted
       f.body == s.name || continue
@@ -3858,34 +3942,41 @@ things(v::DesignView, size, dense, t) = begin
     # While a command's result shows, a body that it changes shows as the command leaves it: see below.
     # Of the body as it is now, only what's lit and what's selected shows.
     # What Ladder makes is only pieces, so every body shows as it is.
-    push!(out, GLs.Solid((:solid, objectid(s)), a.solid, body; painted, lit=faces, bare=replaced, through=replaced ? false : body[4] < 1))
-    replaced || push!(out, GLs.Lines((:edges, objectid(s)), a.lines, c.edge, 1.5dense; cut=true))
+    bare = replaced || is_wire
+    push!(out, GLs.Solid((:solid, objectid(s)), a.solid, body; painted, lit=faces, bare, through=bare ? false : body[4] < 1))
+    replaced || body_edges!(out, (:edges, objectid(s)), a.lines, a.faces, (:solid, objectid(s)), c.edge, wire_colour, dense, is_dark, style)
     edge(p, wide, hidden) = begin
       (p !== nothing && p.kind == :edge && p.of == s.name && 1 <= p.n <= length(s.edges)) || return
-      push!(out, GLs.Lines((:edge, objectid(s), p.n), edge_lines(s.edges[p.n]), rgba(t.accent), wide * dense; hidden))
+      push!(out, GLs.Lines((:edge, objectid(s), p.n), edge_lines(s.edges[p.n]), rgba(t.accent), wide * dense; hidden, owner=(:solid, objectid(s)), faces=edge_faces(s.edges[p.n])))
     end
     foreach(p -> edge(p, 4.0, false), marked)
-    h === nothing || among(marked, h) || edge(h, 3.5, true)
+    h === nothing || among(marked, h) || edge(h, 3.5, !is_wire)
   end
   # What the command of the open form would make
   if trial !== nothing && made !== nothing
     # The pieces that Ladder made: what's added in the accent colour, what's taken away in red
     for s in trial.shapes
-      a = shape_data(v, s, true)
+      a = shape_data(v, s, style != :shaded)
       tint = get(made.tints, s.name, :add)
       colour = tint == :cut ? WRONG : t.accent
-      push!(out, GLs.Solid((:solid, objectid(s)), a.solid, rgba(Ink.mixed(RGB(c.body[1:3]...), colour, 0.55), tint == :around ? GHOST : 1.0)))
-      push!(out, GLs.Lines((:edges, objectid(s)), a.lines, rgba(Ink.mixed(RGB(c.edge[1:3]...), colour, 0.55)), 1.5dense))
+      alpha = (tint == :around ? GHOST : 1.0) * (style == :translucent ? TRANSLUCENT : 1.0)
+      push!(out, GLs.Solid((:solid, objectid(s)), a.solid, rgba(Ink.mixed(RGB(c.body[1:3]...), colour, 0.55), alpha); bare=is_wire, through=is_wire ? false : alpha < 1))
+      ec = rgba(Ink.mixed(RGB(c.edge[1:3]...), colour, 0.55))
+      wc = rgba(Ink.mixed(is_dark ? RGB(0.78, 0.80, 0.85) : RGB(c.edge[1:3]...), colour, 0.7), 0.92)
+      body_edges!(out, (:edges, objectid(s)), a.lines, a.faces, (:solid, objectid(s)), ec, wc, dense, is_dark, style; cut=false)
     end
     isempty(made.lines) || push!(out, GLs.Lines((:made_lines, objectid(made)), made.lines, rgba(t.accent), 2.5dense; hidden=false))
   elseif trial !== nothing
     for s in trial.shapes
       (s.name in trial.changed && visible(s)) || continue
-      a = shape_data(v, s, true)
+      a = shape_data(v, s, style != :shaded)
       own = get(trial.colours, s.name, nothing)
       base = own === nothing ? RGB(c.body[1:3]...) : RGB(own...)
-      push!(out, GLs.Solid((:solid, objectid(s)), a.solid, rgba(Ink.mixed(base, t.accent, 0.18), get(m.opacity, s.name, 1.0))))
-      push!(out, GLs.Lines((:edges, objectid(s)), a.lines, rgba(Ink.mixed(RGB(c.edge[1:3]...), t.accent, 0.55)), 1.5dense))
+      alpha = get(m.opacity, s.name, 1.0) * (style == :translucent ? TRANSLUCENT : 1.0)
+      push!(out, GLs.Solid((:solid, objectid(s)), a.solid, rgba(Ink.mixed(base, t.accent, 0.18), alpha); bare=is_wire, through=is_wire ? false : alpha < 1))
+      ec = rgba(Ink.mixed(RGB(c.edge[1:3]...), t.accent, 0.55))
+      wc = rgba(Ink.mixed(is_dark ? RGB(0.78, 0.80, 0.85) : RGB(c.edge[1:3]...), t.accent, 0.7), 0.92)
+      body_edges!(out, (:edges, objectid(s)), a.lines, a.faces, (:solid, objectid(s)), ec, wc, dense, is_dark, style; cut=false)
     end
   end
   # The sketches that aren't being edited. A body in front of one hides it.
@@ -3970,10 +4061,11 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
   if v.stage !== false
     section = shown_section(v)
     clash = (got = interference(v); got === nothing ? nothing : (got.key, got.answer === nothing))
+    style = visual_style(v)
     of = (m.version, v.eye, w, h, v.hover, hash(v.picked), v.form === nothing ? UInt(0) : hash((v.form.shows, v.form.active, v.form.key)), c, t.accent, Designs.editing(m), v.slice, v.stage,
-          section, clash, direct)
+          section, clash, direct, style)
     # Where a section cuts a body, the face of the cut shows, hatched as SolidCraft hatches it
-    capped = section === nothing ? nothing : (section.origin, section.normal)
+    capped = (section === nothing || style in (:wireframe, :translucent)) ? nothing : (section.origin, section.normal)
     hatch = section === nothing || !section.hatch ? 0.0 : 7.0 * dense
     if shot.of != of || (direct && (shot.image == C_NULL || get(v.parts, :direct_gpu, nothing) !== gpu))
       if shot.of != of
@@ -4494,7 +4586,7 @@ under(v::DesignView, at) = begin
     return flat_one[1]
   end
   if kind in (:any, :edges, :items)
-    e = Scenes.edge_at(m.shapes, v.eye, size, at, hit; shown)
+    e = Scenes.edge_at(m.shapes, v.eye, size, at, visual_style(v) == :wireframe ? nothing : hit; shown)
     e === nothing || return (kind=:edge, of=m.shapes[e[1]].name, n=e[2], at=e[3])
     kind == :edges && return nothing
   end

@@ -363,6 +363,15 @@ save!(v::DesignView) = (on_main(() -> (model(v); Views.save!(v))); settle(v))
 
 const SIDES = Dict("front" => (-90.0, 0.0), "top" => (-90.0, 90.0), "right" => (0.0, 0.0), "home" => (-35.0, 28.0))
 
+"Map a visual style name or label to its canonical symbol in `Views.VISUAL_STYLES`, or nothing"
+parse_style(name::AbstractString) = begin
+  key = replace(lowercase(strip(name)), r"[\s-]+" => "_")
+  for (mode, _, label) in Views.VISUAL_STYLES
+    (key == String(mode) || key == replace(lowercase(label), r"[\s-]+" => "_")) && return mode
+  end
+  nothing
+end
+
 "Turn the design in the window to be seen from `side`: \"front\", \"top\", \"right\" or \"home\", with all of it in view. Call it before `look()` to see another side."
 see!(v::DesignView, side::AbstractString) = on_main() do
   model(v)
@@ -371,6 +380,15 @@ see!(v::DesignView, side::AbstractString) = on_main() do
   v.eye = Scenes.fit(Scenes.Eye(v.eye.target, turn, tilt, v.eye.distance, v.eye.wide), Scenes.box(Views.showing(v)), (max(v.area[3], 100.0), max(v.area[4], 100.0)))
   window_of(v) === nothing || redraw_in!(v, 0.001)
   nothing
+end
+
+"Switch the viewport's visual style: \"shaded_edges\", \"shaded\", \"wireframe\", \"shaded_hidden\", or \"translucent\" (or their menu labels). Call before `look()`."
+style!(v::DesignView, name::AbstractString) = on_main() do
+  mode = parse_style(name)
+  mode === nothing && error("A visual style is one of: " * join([label for (_, _, label) in Views.VISUAL_STYLES], ", ") * ".")
+  Views.visual_style!(v, mode)
+  window_of(v) === nothing || redraw_in!(v, 0.001)
+  String(mode)
 end
 
 # --- what an agent calls for a design with no window ---
@@ -490,6 +508,7 @@ Offer.tools(v::DesignView) = Tool[
   Tool(redo!, "redo!(shown)", "Do again the change that was taken back."),
   Tool(save!, "save!(shown)", "Write the design to its file. Only when the user asks."),
   Tool(see!, "see!(shown, side)", "Turn the design to be seen from \"front\", \"top\", \"right\" or \"home\", for the next look()."),
+  Tool(style!, "style!(shown, style)", "Switch the viewport's visual style: \"shaded_edges\" (Shaded with edges), \"shaded\", \"wireframe\", \"shaded_hidden\" (Shaded with hidden edges), or \"translucent\"."),
   Tool(reference, "reference(shown, file=\"reference.md\")", "SolidCraft's own long guides: reference(shown) to its commands, reference(shown, \"code-mode.md\") to the programs of script!, reference(shown, \"SKILL.md\") to the way to work. Give one a name, and read parts of it.")]
 
 "How many of something, in words: 1 body, 3 bodies"
