@@ -590,10 +590,25 @@ end
         quad(-5000, 5000, -2000, 2000, 0, 0, 0, 1, 1),
         quad(-5000, 5000, -2000, 2000, -2, 0, 0, -1, 2),
       )
-      # One rib sitting flush 2 mm behind the outer skin (at z = -2 mm)
-      rib_tris = quad(-50, 50, -2000, 2000, -2, 0, 0, 1, 1)
-      rib_edges = Float32[-50, -1800, -2, -50, 1800, -2,  50, -1800, -2, 50, 1800, -2]
-      rib_faces = Float32[1, 2, 1, 2]
+      # One rib sitting flush 2 mm behind the outer skin (at z = -2 mm), including a perpendicular web
+      # extending back to z = -300 mm: in orthographic mode, pixel-center depth extrapolation on the steep
+      # web would beat the 2 mm plate on partial-coverage MSAA samples unless solid depth is per-sample.
+      vquad(x, y0, y1, z0, z1, nx, ny, nz, face) = Float32[
+        x, y0, z0, nx, ny, nz, face,  x, y1, z0, nx, ny, nz, face,  x, y1, z1, nx, ny, nz, face,
+        x, y0, z0, nx, ny, nz, face,  x, y1, z1, nx, ny, nz, face,  x, y0, z1, nx, ny, nz, face,
+      ]
+      rib_tris = vcat(
+        quad(-50, 50, -2000, 2000, -2, 0, 0, 1, 1),
+        vquad(-50, -2000, 2000, -300, -2, -1, 0, 0, 2),
+        vquad(50, -2000, 2000, -300, -2, 1, 0, 0, 3),
+        vquad(-400, -2000, 2000, -300, -2, 1, 0, 0, 4),
+      )
+      rib_edges = Float32[
+        -50, -1800, -2, -50, 1800, -2,
+         50, -1800, -2,  50, 1800, -2,
+       -400, -1800, -2, -400, 1800, -2,
+      ]
+      rib_faces = Float32[1, 2, 1, 3, 4, 4]
       # Plate's own inner edge 2 mm behind its outer face (same owner, different face ids 2 and 3)
       plate_inner_edge = Float32[-1000, -1800, -2, -1000, 1800, -2]
       plate_inner_faces = Float32[2, 3]
@@ -834,6 +849,81 @@ end
         "face" => JSON.Object("type" => "array")))))
   @test s.title == "Thread" && s.help == "face: cylindrical"
   @test any(f -> f.key == "face" && f.kind == :face, s.fields)
+end
+
+@testset "thin-walled curved shells are cut finer even with a large bounding box" begin
+  # Build a closed curved trough shell (length L along X, radius R in YZ, wall thickness t)
+  curved_shell(L, R, t; n=16) = begin
+    pts = Scenes.Vec3[]
+    tris = NTuple{3,Int}[]
+    nrms = Scenes.Vec3[]
+    faces = Int[]
+    add_tri!(a, b, c, na, nb, nc, f) = begin
+      ia = (push!(pts, a); length(pts))
+      ib = (push!(pts, b); length(pts))
+      ic = (push!(pts, c); length(pts))
+      push!(tris, (ia, ib, ic))
+      push!(nrms, na, nb, nc)
+      push!(faces, f)
+    end
+    add_quad!(a, b, c, d, na, nb, nc, nd, f) = (add_tri!(a, b, c, na, nb, nc, f); add_tri!(a, c, d, na, nc, nd, f))
+    p_ring(r, x, θ) = (x, r * sin(θ), -r * cos(θ))
+    n_out(θ) = (0.0, sin(θ), -cos(θ))
+    for i in 1:n
+      θ0 = -π/2 + π * (i - 1) / n
+      θ1 = -π/2 + π * i / n
+      no0, no1 = n_out(θ0), n_out(θ1)
+      ni0, ni1 = .-no0, .-no1
+      # Outer curved wall (face 1)
+      add_quad!(p_ring(R, 0.0, θ0), p_ring(R, L, θ0), p_ring(R, L, θ1), p_ring(R, 0.0, θ1), no0, no0, no1, no1, 1)
+      # Inner curved wall (face 2)
+      add_quad!(p_ring(R - t, 0.0, θ1), p_ring(R - t, L, θ1), p_ring(R - t, L, θ0), p_ring(R - t, 0.0, θ0), ni1, ni1, ni0, ni0, 2)
+      # End caps at x = 0 (face 3) and x = L (face 4)
+      add_quad!(p_ring(R, 0.0, θ1), p_ring(R - t, 0.0, θ1), p_ring(R - t, 0.0, θ0), p_ring(R, 0.0, θ0),
+                (-1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), 3)
+      add_quad!(p_ring(R, L, θ0), p_ring(R - t, L, θ0), p_ring(R - t, L, θ1), p_ring(R, L, θ1),
+                (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 4)
+    end
+    # Top rims closing the shell at θ = -π/2 (face 5) and θ = +π/2 (face 6)
+    add_quad!(p_ring(R, 0.0, -π/2), p_ring(R - t, 0.0, -π/2), p_ring(R - t, L, -π/2), p_ring(R, L, -π/2),
+              (0.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 0.0, 1.0), 5)
+    add_quad!(p_ring(R, L, π/2), p_ring(R - t, L, π/2), p_ring(R - t, 0.0, π/2), p_ring(R, 0.0, π/2),
+              (0.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 0.0, 1.0), 6)
+    Scenes.Shape("Shell", pts, tris, nrms, faces)
+  end
+
+  # A 20 m x 4 m x 2 m curved ship-hull shell with a 2 mm wall has a huge bounding box (min side 2 m),
+  # yet its wall thickness is only 2 mm while standard chord error is ~4.1 mm: it must be cut at "finest".
+  hull = curved_shell(20000.0, 2000.0, 2.0)
+  @test minimum(hull.high .- hull.low) > 1900.0
+  @test Models.finer(hull) == "finest"
+
+  # A 20 m curved shell with a 6 mm wall (wall/4 = 1.5 mm < standard 4.1 mm, >= fine 1.02 mm) gets "fine".
+  mid_shell = curved_shell(20000.0, 2000.0, 6.0)
+  @test Models.finer(mid_shell) == "fine"
+
+  # A thick curved shell (200 mm wall on a 20 m body) needs no refinement beyond standard.
+  thick_shell = curved_shell(20000.0, 2000.0, 200.0)
+  @test Models.finer(thick_shell) === nothing
+
+  # An open single-sided curved sheet (zero enclosed volume) isn't mistaken for a zero-thickness closed wall.
+  pts = Scenes.Vec3[]
+  tris = NTuple{3,Int}[]
+  nrms = Scenes.Vec3[]
+  faces = Int[]
+  for i in 1:8
+    θ0, θ1 = -π/2 + π * (i - 1) / 8, -π/2 + π * i / 8
+    p00, p10 = (0.0, 2000.0 * sin(θ0), -2000.0 * cos(θ0)), (20000.0, 2000.0 * sin(θ0), -2000.0 * cos(θ0))
+    p11, p01 = (20000.0, 2000.0 * sin(θ1), -2000.0 * cos(θ1)), (0.0, 2000.0 * sin(θ1), -2000.0 * cos(θ1))
+    n0, n1 = (0.0, sin(θ0), -cos(θ0)), (0.0, sin(θ1), -cos(θ1))
+    k = length(pts)
+    append!(pts, (p00, p10, p11, p01))
+    push!(tris, (k+1, k+2, k+3), (k+1, k+3, k+4))
+    append!(nrms, (n0, n0, n1, n0, n1, n1))
+    push!(faces, 1, 1)
+  end
+  open_sheet = Scenes.Shape("OpenSheet", pts, tris, nrms, faces)
+  @test Models.finer(open_sheet) === nothing
 end
 
 if !Engines.available()

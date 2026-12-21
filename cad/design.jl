@@ -521,17 +521,40 @@ write!(then, e, file, quality, names) = begin
   end
 end
 
+"Mean wall thickness `2 * volume / area` of a closed solid body, or `Inf` when open or empty"
+wall_thickness(s::Shape) = begin
+  isempty(s.triangles) && return Inf
+  o = s.low
+  vol6 = 0.0
+  area2 = 0.0
+  nsum = (0.0, 0.0, 0.0)
+  @inbounds for t in s.triangles
+    a, b, c = s.points[t[1]] .- o, s.points[t[2]] .- o, s.points[t[3]] .- o
+    cr = Scenes.cross(b .- a, c .- a)
+    nsum = nsum .+ cr
+    area2 += Scenes.len(cr)
+    vol6 += Scenes.dot(a, Scenes.cross(b, c))
+  end
+  # By the divergence theorem, a closed surface's directed triangle areas sum to zero even with GLB T-junctions
+  (area2 > 0 && Scenes.len(nsum) <= 0.05 * area2) || return Inf
+  vol = abs(vol6) / 6.0
+  vol > 0 ? 2.0 * vol / (area2 / 2.0) : Inf
+end
+
 """
 The quality that SolidCraft should write the body `s` with, when "standard"
 is too coarse for it, or nothing. The three qualities let a flat piece be
 2/10,000, 5/100,000 and 1/100,000 of the body's size away from a curve. A
-piece should be within a 40th of the body's thinnest side.
+piece should stay within a 40th of the body's thinnest side and a quarter of
+its mean wall thickness, so curved thin-walled shells and frames don't cross
+adjacent bodies.
 """
 finer(s::Shape) = begin
   all(s.flat) && return nothing
   size, thin = Scenes.len(s.high .- s.low), minimum(s.high .- s.low)
   size > 0 || return nothing
-  thin / 40 >= 2e-4 * size ? nothing : thin / 40 >= 5e-5 * size ? "fine" : "finest"
+  tol = min(thin / 40, wall_thickness(s) / 4)
+  tol >= 2e-4 * size ? nothing : tol >= 5e-5 * size ? "fine" : "finest"
 end
 
 """

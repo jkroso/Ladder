@@ -225,12 +225,14 @@ uniform mat3 look;
 out vec3 facing;
 out vec3 world;
 sample out float away;
+sample out float z_win;
 flat out float of;
 void main() {
   gl_Position = mvp * vec4(p, 1.0);
   facing = look * n;
   world = p;
   away = gl_Position.w;
+  z_win = gl_Position.z / gl_Position.w * 0.5 + 0.5;
   of = face;
 }
 """
@@ -242,8 +244,8 @@ void main() {
 # `depth.yz` moves the depth back as `glPolygonOffset` does, which has no effect on a depth that a shader writes:
 # by `depth.y` times how fast the depth changes across the pixel, and by `depth.z` of the smallest step.
 const DEPTH = """
-float depth_of(float away, vec3 depth) {
-  float d = depth.x > 0.0 ? log2(1.0 + max(away, 0.0)) * depth.x : gl_FragCoord.z;
+float depth_of(float away, float z_win, vec3 depth) {
+  float d = depth.x > 0.0 ? log2(1.0 + max(away, 0.0)) * depth.x : z_win;
   return d + depth.y * max(abs(dFdx(d)), abs(dFdy(d))) + depth.z * 1.2e-7;
 }
 """
@@ -253,6 +255,7 @@ const SOLID_F = """
 in vec3 facing;
 in vec3 world;
 sample in float away;
+sample in float z_win;
 flat in float of;
 uniform vec4 tint;
 uniform float only;
@@ -266,7 +269,7 @@ layout(location = 1) out vec4 body_face;
 $DEPTH
 void main() {
   // Before any discard, since the slope needs the pixels round this one
-  gl_FragDepth = depth_of(away, depth);
+  gl_FragDepth = depth_of(away, z_win, depth);
   if (only >= 0.0 && abs(of - only) > 0.5) discard;
   // What's on the side that a plane that cuts the picture faces doesn't show. A plane that cuts nothing is (0, 0, 0, -1).
   for (int i = 0; i < 2; i++) if (dot(world, cuts[i].xyz) + cuts[i].w > 0.0) discard;
@@ -300,7 +303,7 @@ uniform vec2 view;
 uniform float width;
 out vec3 world;
 out float away;
-out vec2 center_px;
+noperspective out vec2 center_px;
 out float arc_dist;
 flat out uvec2 ef;
 void main() {
@@ -330,7 +333,7 @@ const LINES_F = """
 #version 410 core
 in vec3 world;
 in float away;
-in vec2 center_px;
+noperspective in vec2 center_px;
 in float arc_dist;
 flat in uvec2 ef;
 uniform vec4 tint;
@@ -375,7 +378,7 @@ void main() {
       discard;
     }
   }
-  gl_FragDepth = lift.y > 0.5 ? depth_of(away * (1.0 - bias), depth) : max(0.0, gl_FragCoord.z - bias);
+  gl_FragDepth = lift.y > 0.5 ? depth_of(away * (1.0 - bias), gl_FragCoord.z, depth) : max(0.0, gl_FragCoord.z - bias);
   for (int i = 0; i < 2; i++) if (dot(world, cuts[i].xyz) + cuts[i].w > 0.0) discard;
   if (dash.x > 0.0 && mod(arc_dist * dash.z, dash.x + dash.y) > dash.x) discard;
   colour = tint;
