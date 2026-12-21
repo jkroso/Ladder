@@ -49,7 +49,7 @@ export search_text, search_shows, end_search!, table_scroll, FolderItem, FolderT
        unread_field, folder_filtered, folder_was, field_keys, clear_filters!, folder_head, folder_part!,
        close_folder_menu!, field_help, folder_item_row, size_cell, Favourite, go_to_favourite!,
        TableRow, table_band, chosen_rows, on_name, RowDrag, DragCard, rows_dragged, drag_over, drop_folder,
-       spring_target, spring_open!, row_drag_move!, SPRING_WAIT, show_row!
+       spring_target, spring_open!, row_drag_move!, SPRING_WAIT, show_row!, dropped_into, copy_into!
 
 "A folder or a file in the table of a folder"
 @def struct FolderItem
@@ -886,6 +886,54 @@ move_into!(t::FolderTable, paths, into) = begin
   isempty(t.chosen) && w !== nothing && w.focus === t && focus(e)
   isempty(kept) || say_result!(e, "$(basename(into)) already has $(join(kept, ", ", " and ")), so $(length(kept) == 1 ? "it" : "they") didn't move")
   nothing
+end
+
+# --- files dropped from other apps ---
+#
+# A file or a folder that's dropped from the Finder, or a photo from Photos,
+# is copied into the folder that it's dropped on, wherever rows that are
+# dragged would go: see "moving rows". Its page lists the copies at once,
+# and its table chooses them. A copy gets a number after its name when the
+# folder has that name already, as the Finder does. The window gets a photo
+# from Photos as the file that Photos writes for a drop on the Finder: a JPEG,
+# with the photo's edits. See "a drop that holds no file" in UI.jl's window.jl.
+
+"The folder that files that are dropped on the window `w` go into: the one under the mouse, or \"\" for none"
+dropped_into(w) = (f = ask_up(drop_folder, hittest(w, w.mouse)); !isempty(f) && isdir(f) ? f : "")
+
+"""
+Copy the files and folders at `paths` into the folder at `into`, as a drop of
+them does: see "files dropped from other apps". One that's in the folder
+already, or that holds the folder, isn't copied. It gives the paths of the copies.
+"""
+copy_into!(e, paths, into) = begin
+  copies, failed = String[], String[]
+  for p in (String(rstrip(String(p), '/')) for p in paths)
+    (ispath(p) && dirname(p) != into && p != into && !startswith(into, p * "/")) || continue
+    folder = isdir(p)
+    to = free_path(e, into, folder ? basename(p) : splitext(basename(p))[1], folder ? "" : splitext(p)[2])
+    try
+      cp(p, to)
+      push!(copies, to)
+    catch
+      push!(failed, basename(p))
+    end
+  end
+  # The page that shows the folder reads it again at once: its table, the list of Downloads, the grid of Pictures, or a desktop
+  for kind in (:folder_table, :filelist, :tiles, :desktop)
+    n = get(e.nodes, (kind, into), nothing)
+    n === nothing || (n.read = 0.0)
+  end
+  t = get(e.nodes, (:folder_table, into), nothing)
+  if t isa FolderTable && !isempty(copies)
+    folder_items!(e, t)
+    foreach(p -> show_row!(t, p), copies)
+    t.chosen, t.last = Set(copies), last(copies)
+  end
+  isempty(copies) || list_files!(e)   # the sidebar lists them too
+  isempty(failed) || say_result!(e, "Ladder couldn't copy $(join(failed, ", ", " and ")) into $(basename(into))")
+  redraw_in!(e, 0)
+  copies
 end
 
 onkey(t::FolderTable, ev::KeyPress{K}) where K = folder_table_key!(t, ev.window, K)

@@ -43,6 +43,7 @@
 @use "./folders" => Folders
 @use "./sites" => Sites
 @use "../window/showed_before" in_tab!
+@use "./folder_table" drop_folder
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use Colors: RGBA
@@ -363,6 +364,20 @@ desktop_remove!(v::DesktopView, names) = desktop_trash!(v, names)
 "True when icons that are dropped on the icon called `name` of the desktop `v` go into it, as they go into a folder"
 takes_drops(v::DesktopView, name) = isdir(joinpath(v.path, name))
 takes_drops(::AbstractDesktop, name) = false
+
+"""
+The folder that a file that's dropped on the desktop `v` from another app goes
+into: the folder of the icon under the mouse, or else the desktop's own. See
+"files dropped from other apps". A kind of desktop that isn't a folder's, like
+the one of web sites, takes none.
+"""
+drop_folder(v::DesktopView) = begin
+  w = window_of(v)
+  at = w === nothing ? nothing : desktop_at(v, w.mouse)
+  under = at === nothing ? nothing : icon_at(v, at)
+  under !== nothing && takes_drops(v, under) ? joinpath(v.path, under) : v.path
+end
+drop_folder(::AbstractDesktop) = ""
 
 onkey(v::AbstractDesktop, ev::KeyPress{Keys.mouse_left}) = begin
   w = ev.window

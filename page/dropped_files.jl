@@ -12,6 +12,7 @@
 @use "../agent/pane" exports...
 @use "./page_mouse" exports...
 @use "../files/media_view" istable
+@use "../folders/folder_table" dropped_into copy_into!
 
 export markdown_for, put_files!
 
@@ -23,6 +24,14 @@ export markdown_for, put_files!
 # the page shows it as a table. A Markdown file goes in where it's
 # dropped as a link to it. Any other file, and a folder, goes in there as a
 # path that shows as a breadcrumb: !`fs"path"`.
+#
+# A file that an app wrote for the drop, like a photo from Photos, is in a
+# temporary folder, which macOS empties. So it's kept beside the page first,
+# as a picture that's pasted is.
+#
+# A file or a folder that's dropped on a folder is copied into it: on a
+# folder's page, on the row of a folder in its table, or on a folder's name
+# in the path at the top. See "files dropped from other apps".
 
 "`path` as a link writes it. A space or a bracket would end the link early, so each is written as its code."
 escaped(path) = replace(path, ' ' => "%20", '(' => "%28", ')' => "%29")
@@ -42,6 +51,8 @@ onfiledrop(e::Editor, w::Window, paths) = begin
     focus(pane.field)
     return nothing
   end
+  into = dropped_into(w)
+  isempty(into) || return (copy_into!(e, paths, into); nothing)
   e.buf.view == :markdown || return nothing   # a file goes into a page as Markdown
   slideshow(e) === nothing || return nothing   # the text doesn't change while the page shows as slides
   # A PDF file or a picture that's dropped on a takeoff is its plan
@@ -61,6 +72,7 @@ onfiledrop(e::Editor, w::Window, paths) = begin
     add_contacts!(c, list)
     isempty(paths) && return nothing
   end
+  paths = [passing(e, p) ? something(keep_copy(e, p), p) : p for p in paths]
   put_files!(e, paths, settle(e.buf, locate(e, w.mouse)))
 end
 

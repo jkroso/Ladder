@@ -24,6 +24,7 @@
 @use "../base" exports...
 @use "../shared" open! trash!
 @use "../window/showed_before" in_tab!
+@use "./folder_table" drop_folder
 
 # --- the Mac's own folders: Downloads and the Trash ------------------------------------------
 #
@@ -142,6 +143,8 @@ end
 "A click on one of these folders in the sidebar shows it in the page, and the sidebar lists what it holds"
 open!(e, d::ListDirectory; record=true) = (open!(e, string(d.path); record); go_folder!(e, string(d.path)))
 page_view(e, d::ListDirectory) = (path = string(d.path); node!(() -> FileList(path=path, trash=d isa TrashDirectory), e, (:filelist, path)))
+# A file that's dropped on the list from another app is copied into Downloads, but not into the Trash: see "files dropped from other apps"
+drop_folder(v::FileList) = v.trash ? "" : v.path
 
 const LIST_ROW_H = 30.0     # how tall a line of the list is, and the words over a group
 const LIST_HEAD_H = 118.0   # how tall the part over the list is: the folder's name, and the buttons
@@ -479,6 +482,8 @@ end
 
 open!(e, d::GridDirectory; record=true) = (open!(e, string(d.path); record); go_folder!(e, string(d.path)))
 page_view(e, d::GridDirectory) = (path = string(d.path); node!(() -> TilesView(path=path, days=d isa ScreenshotsDirectory), e, (:tiles, path)))
+# A photo that's dropped on the grid from Photos or from the Finder is copied into the folder: see "files dropped from other apps"
+drop_folder(v::TilesView) = v.path
 page_fills(e, ::GridDirectory) = true
 
 const TILE_SIDE = 140.0      # the least that a square is wide and tall
