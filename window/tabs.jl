@@ -1627,7 +1627,11 @@ fill_tabs!(e, tree) = begin
     end
   end
   if !same || idx != n_rows
-    kept = Dict(item.firstchild.path => item for item in tree.children if item isa TabItem)
+    # A loop, and not a Dict of a generator: Julia compiled that the first time a tab closed
+    kept = Dict{String,TabItem}()
+    for item in tree.children
+      item isa TabItem && (kept[item.firstchild.path] = item)
+    end
     foreach(detach!, collect(tree.children))
     foreach(p -> add_child!(tree, get(() -> TabItem(TabLabel(path=p)), kept, p)), rows)
   end

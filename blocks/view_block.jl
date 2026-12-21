@@ -827,11 +827,19 @@ design_axes((x, y, z)::NTuple{3,Float64}, unit::AbstractString) = "(x = $(design
 # (mass = 2kg) would be a sum that gives mass a value: a named tuple of one needs its comma
 named_tuple_expr(parts::Vector{String}) = "(" * join(parts, ", ") * (length(parts) == 1 ? ",)" : ")")
 
+# What `valid_field` found for each name. Julia's parser takes a while, and a design asks it for each of its bodies.
+const VALID_FIELDS = Dict{String,Bool}()
+const VALID_FIELDS_LOCK = ReentrantLock()
+
 "True when `s` can stand as a field name in a Julia NamedTuple literal"
 valid_field(s::AbstractString) = begin
   isempty(s) && return false
+  hit = @lock VALID_FIELDS_LOCK get(VALID_FIELDS, s, nothing)
+  hit === nothing || return hit
   ex = Meta.parse("($s = 1,)"; raise=false)
-  ex isa Expr && ex.head == :tuple && length(ex.args) == 1 && ex.args[1] isa Expr && ex.args[1].head == :(=) && ex.args[1].args[1] === Symbol(s)
+  ok = ex isa Expr && ex.head == :tuple && length(ex.args) == 1 && ex.args[1] isa Expr && ex.args[1].head == :(=) && ex.args[1].args[1] === Symbol(s)
+  @lock VALID_FIELDS_LOCK VALID_FIELDS[String(s)] = ok
+  ok
 end
 
 "The field name of the `k`th item `name` inside a design's `bodies` or `materials` NamedTuple"

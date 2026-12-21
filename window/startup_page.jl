@@ -390,6 +390,11 @@ precompile_startup_hooks!() = begin
       try Base.invokelatest(precompile, fn, (Editor,)) catch end
     end
   end
+  # The palette asks each command's `works_here` as it opens. An extension adds its own methods with `@eval`
+  # as it starts, so no cache holds them, and the palette's first opening compiled them: about 0.15 s with 15 extensions.
+  for name in (try collect(keys(COMMANDS)) catch; Symbol[] end)
+    try Base.invokelatest(precompile, works_here, (Editor, Val{name})) catch end
+  end
   nothing
 end
 

@@ -113,6 +113,8 @@ Base.@kwdef mutable struct PageCache
   inline_ver::Int = -1
   inline_len::Int = 0
   inline_lines::Vector{Int} = Int[]
+  # The version of the page, and where each piece of inline code ends: see `inline_ends`. It's one field, so a thread reads both at once.
+  inline_ends::Union{Nothing,Tuple{Int,Dict{String,Vector{Tuple{Int,Int}}}}} = nothing
   spelling::Dict{Tuple{String,Int},Vector{Tuple{Int,Int}}} = Dict{Tuple{String,Int},Vector{Tuple{Int,Int}}}()
   plain_flows::Dict{Tuple{String,Line,Bool,Union{Nothing,Vector{Tuple{Int,Int}}}},Flow} = Dict{Tuple{String,Line,Bool,Union{Nothing,Vector{Tuple{Int,Int}}}},Flow}()
   code_flows::Dict{Tuple{String,Line,Bool,Char},Flow} = Dict{Tuple{String,Line,Bool,Char},Flow}()
@@ -139,6 +141,7 @@ function reset_page_cache!(c::PageCache, owner::UInt, gen::Int)
   c.notes_len = 0
   empty!(c.notes_lines)
   c.inline_ver = -1
+  c.inline_ends = nothing
   empty!(c.spelling)
   empty!(c.plain_flows)
   empty!(c.code_flows)

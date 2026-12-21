@@ -625,10 +625,50 @@ ordinal(e, i::Int, s::Span) = ordinal(e, i, s.col, s.text)
 "Which one of the document's pieces of inline code `code` the one whose code starts at column `col` of line `i` is"
 ordinal(e, i::Int, col::Int, code::AbstractString) = begin
   b = e.buf
-  marked = INLINE * code * "`"
   1 <= i <= length(b.lines) || return 1
-  before = sum(j -> count(marked, b.lines[j]), Iterators.filter(<(i), inline_lines(e, b)), init=0)
-  before + count(marked, head(b.lines[i], max(0, col - length(INLINE)))) + 1
+  # Code with a ` in it isn't in `inline_ends`, so its pieces are counted in the lines themselves
+  if occursin('`', code)
+    marked = INLINE * code * "`"
+    before = sum(j -> count(marked, b.lines[j]), Iterators.filter(<(i), inline_lines(e, b)), init=0)
+    return before + count(marked, head(b.lines[i], max(0, col - length(INLINE)))) + 1
+  end
+  ends = get(inline_ends(e, b), code, nothing)
+  ends === nothing && return 1
+  # The pieces that end before the column where this one's mark starts. A sheet asks this for each sum over it, so
+  # with the lines read again each time, a page of a few hundred sums took most of each frame after an edit.
+  searchsortedlast(ends, (i, max(0, col - length(INLINE)))) + 1
+end
+
+"""
+Where each piece of inline code of `b` ends, by its code: the line, and the
+column of the ` that closes it, in the order of the page. It's found once for
+each version of the page. Like `count`, it leaves out a piece that starts
+inside the one before it with the same code. A code with a ` in it isn't here.
+"""
+inline_ends(e, b::Buffer) = begin
+  pc = page_cache(e, b)
+  got = pc.inline_ends
+  got !== nothing && got[1] == b.version && return got[2]
+  out = Dict{String,Vector{Tuple{Int,Int}}}()
+  last_end = Dict{String,Int}()
+  for j in inline_lines(e, b)
+    line = @inbounds b.lines[j]
+    empty!(last_end)
+    at = findfirst(INLINE, line)
+    while at !== nothing
+      s = first(at)
+      close = findnext('`', line, s + 2)
+      close === nothing && break   # no piece after this one has a closing ` either
+      code = line[s+2:prevind(line, close)]
+      if s > get(last_end, code, 0)
+        last_end[code] = close
+        push!(get!(() -> Tuple{Int,Int}[], out, code), (j, length(line, 1, close)))
+      end
+      at = findnext(INLINE, line, nextind(line, s))
+    end
+  end
+  pc.inline_ends = (b.version, out)
+  out
 end
 
 # How many times a sum in a line of text has run. What's worked out from what the sums show, like the

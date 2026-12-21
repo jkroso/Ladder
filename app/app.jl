@@ -135,7 +135,11 @@ include("extensions.jl")
 # Julia's own libraries and packages that code from the startup page uses, like
 # SQLite and Tables for X.lad. Loading them before `warm_up` puts them in the
 # image so they don't trigger Pkg or invalidate compiled methods at startup.
-import LibCURL, NetworkOptions, Sockets, Dates, Base64, Random, Libdl, SQLite, Tables, SHA
+# DataFrames is for TSCircuit.lad. Loaded at startup instead, it and its
+# packages (SentinelArrays, PooledArrays, DataStructures) made Julia throw away
+# about 130,000 of the image's compiled methods, and the app then compiled for
+# seconds after each start: 7 s over its first frames, 0.6 s to open the palette.
+import LibCURL, NetworkOptions, Sockets, Dates, Base64, Random, Libdl, SQLite, Tables, SHA, DataFrames
 
 building && start_packages()
 
@@ -920,6 +924,13 @@ export start
   end
   precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyPress{Keys.cmd}))
   precompile(UIDraw.emit, (EditorTypeMod.Editor, KeyRelease{Keys.cmd}))
+  # The card of the words under the mouse while ⌘ is held. ⌘ and a number, to show a tab, reaches it too.
+  precompile(LadderMod.peek!, (EditorTypeMod.Editor, Window, Tuple{Int,Int,Int}))
+  # The line under a tab's name, while the tabs under one that closed slide up. Its folder and branch come
+  # from fields that Julia doesn't know the type of, and ⌘W on a tab with a branch compiled it.
+  for B in (LadderMod.GitBranch, Nothing), F in (LadderMod.TabFiles, Nothing)
+    precompile(Core.kwcall, (NamedTuple{(:branch, :gone),Tuple{B,Float64}}, typeof(LadderMod.tab_line), EditorTypeMod.Editor, String, String, F))
+  end
   # Precompile every registered command closure (`COMMANDS`) and built-in `BUTTONS` spec closure
   for c in values(LadderMod.COMMANDS)
     try precompile(c.run, (EditorTypeMod.Editor, Window, Bool)) catch end
@@ -1512,6 +1523,19 @@ warm_up_features() = begin
           run(pipeline(`git -C $git_dir commit -q -m init`, stdout=devnull, stderr=devnull))
           write(joinpath(git_dir, "main.jl"), "x = 2\n")
           open!(e, git_dir); frame(w); frame(w)
+          # Tabs of files in a repository: each says its branch, and a changed file's tab its counts, which a
+          # task works out. Then ⌘ and a number, the list of tabs that ⌥Tab drops, the palette in a repository
+          # (its folder is a `GitDirectory`), and ⌘W on a tab with a branch. The app compiled each of these on first use.
+          open!(e, joinpath(git_dir, "README.md")); frame(w)
+          open!(e, joinpath(git_dir, "main.jl")); frame(w)
+          for _ in 1:40
+            sleep(0.05); frame(w)
+          end
+          press(Keys.var"1", Keys.cmd); press(Keys.var"2", Keys.cmd)
+          press(Keys.tab, Keys.opt); press(Keys.down); press(Keys.escape)
+          press(Keys.p, Keys.cmd, Keys.shft); press(Keys.escape); press(Keys.escape)
+          open!(e, joinpath(git_dir, "main.jl")); frame(w)
+          press(Keys.w, Keys.cmd); frame(w); frame(w)
         catch end
       end
 

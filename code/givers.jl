@@ -204,12 +204,16 @@ block_givers!(give!, e, lang, i::Int, t::Int, n::Int=1) = begin
   lines = e.buf.lines[i+1:t-1]
   isempty(lines) && return
   T = BLOCKS[lang]
-  names = given_version(e, lang, T, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, lang, lines)) : given_names(e, lang, T, lines, n)
+  v = given_version(e, lang, T, n)
+  names = v == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, lang, lines)) : versioned_names(e, lang, T, lines, n, v)
+  isempty(names) && return
+  # The block's lines in lower case, once and not once for each name: a design gives a name for each of its bodies
+  lows = map(lowercase, lines)
   for (name, _) in names
     id = ident(name)
     isempty(id) && continue
     low = lowercase(strip(name))
-    j = something(findfirst(l -> startswith(lowercase(lstrip(l)), low), lines), findfirst(l -> occursin(low, lowercase(l)), lines), 1)
+    j = something(findfirst(l -> startswith(lstrip(l), low), lows), findfirst(l -> occursin(low, l), lows), 1)
     at = (i + j, length(lines[j]) - length(lstrip(lines[j])))
     give!(id, at, at)
   end
@@ -513,6 +517,21 @@ set_page_given!(e, name::AbstractString, expr::AbstractString; upto::Int=typemax
 end
 
 """
+The names that the `n`th block in `lang` gives when they change with its
+version `v`, like the mass of a SolidCraft design. They're worked out again
+only when its version or its lines change. Each sheet of the page asks for
+them after each edit, and a design's names took most of the frame.
+"""
+versioned_names(e, lang, T, lines, n, v) = begin
+  slot = (:versioned_names, e.buf.path, lang, n)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == v && hit[2] == lines && return hit[3]
+  got = given_names(e, lang, T, lines, n)
+  e.flows[slot] = (v, lines, got)
+  got
+end
+
+"""
 `page_given`, and where each name that a sum gives is: its place in that
 list, and the code and the ordinal that `made` keeps the sum by.
 """
@@ -551,7 +570,8 @@ given_and_sums(e, upto::Int, sums::Bool) = begin
               T = BLOCKS[k.lang]
               if t < upto || in_latest(block_names_whole, T)
                 lines = b.lines[i+1:t-1]
-                got = given_version(e, k.lang, T, n) == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : given_names(e, k.lang, T, lines, n)
+                v = given_version(e, k.lang, T, n)
+                got = v == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : versioned_names(e, k.lang, T, lines, n, v)
                 isempty(got) || append!(out, got)
               end
             end
