@@ -360,6 +360,7 @@ BLOCKS[SOLIDCRAFT] = ScriptBlock
 block_name(::Type{ScriptBlock}) = "SolidCraft design"
 block_icon(::Type{ScriptBlock}) = "box"
 block_insert(::Type{ScriptBlock}) = ("SolidCraft design", ["```$SOLIDCRAFT"; SCRIPT_STARTER; "```"], (2, 0))
+block_loading(v::ScriptBlock) = v.next !== nothing
 
 # The lines of a block have the colours of TypeScript
 register_language!((SOLIDCRAFT,), LANGUAGES["typescript"])

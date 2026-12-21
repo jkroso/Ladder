@@ -78,7 +78,7 @@
 @use "../notices" => Notices
 @use "../page/marked_things" point_tick!
 @use "./app_updates" update_tick!
-@use "../page/page_async" page_async OPEN_INLINE_WAIT PAGE_READER LIST_READER PageLoadState page_load_state page_load_gen! page_load_current page_pending page_loading wake_page!
+@use "../page/page_async" page_async OPEN_INLINE_WAIT PAGE_READER LIST_READER PageLoadState page_load_state page_load_gen! page_load_current page_pending page_loading title_ring_active wake_page!
 
 export WELCOME, STD_FRAME_TICKS, closes_to, current_folder, describe_window, leave_page!, window_body, window_over,
        window_view, OpenedOn, TextObjectKept, listed, page_cover, window_front, caret_blinks, notice!, notice_kind!, notices_tick!, agents_done_tick!
@@ -813,7 +813,7 @@ const STD_FRAME_TICKS = Ref(0)
 inputs(e::Editor) = begin
   get(e.nodes, :closed, false) && return nothing
   behind_of(e) === nothing || return nothing
-  (page_loading(e) || folder_pages_busy()) && return nothing
+  (page_loading(e) || title_ring_active(e) || folder_pages_busy()) && return nothing
   win = window_of(e)
   (win === nothing || win.animating || !isempty(popups(win))) && return nothing
   pal_key = if e.popup == :none

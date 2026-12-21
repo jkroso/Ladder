@@ -452,4 +452,92 @@ end
   K.open!(e, a); frames()
 end
 
+@testset "the titlebar shows a subtle loading spinner while the page loads" begin
+  flat_nodes(r, out=Any[]) = (push!(out, r); try foreach(c -> flat_nodes(c, out), r.children) catch end; out)
+  has_spinner(r) = any(x -> hasproperty(x, :from) && hasproperty(x.from, :from) && x.from.from isa K.Spinner, flat_nodes(r))
+  name_left(r) = first(x.left for x in flat_nodes(r) if x isa K.ConcreteText && String(x.from.content) == "a.md")
+
+  busy = Ref(false)
+  hook(ed) = ed === e && busy[]
+  old_delay, old_stays = K.TITLE_RING_DELAY[], K.TITLE_RING_STAYS[]
+  push!(K.TITLE_LOADING_HOOKS, hook)
+  try
+    K.TITLE_RING_DELAY[] = 0.06
+    K.TITLE_RING_STAYS[] = 0.08
+    K.open!(e, a); at((550, 400)); frames()
+    @test !K.title_loading(e) && !K.title_ring_showing(e) && !K.title_ring_active(e)
+    @test !has_spinner(rect(e.nodes[:title]))
+    idle_x = K.num(name_left(rect(e.nodes[:title])))
+
+    # Brief load shorter than TITLE_RING_DELAY never flashes the spinner
+    busy[] = true
+    frames()
+    @test K.title_loading(e) && !K.title_ring_showing(e) && !has_spinner(rect(e.nodes[:title]))
+    busy[] = false
+    frames()
+    @test !K.title_loading(e) && !K.title_ring_showing(e) && !K.title_ring_active(e)
+
+    # Sustained load shows the spinner after TITLE_RING_DELAY without shifting the centered filename
+    busy[] = true
+    frames()
+    sleep(0.08); frames()
+    @test K.title_ring_showing(e)
+    tr = rect(e.nodes[:title])
+    @test has_spinner(tr)
+    sr = rect(e.nodes[:title_ring])
+    @test sr !== nothing && K.num(sr.left) > K.num(name_left(tr))
+    @test abs(K.num(name_left(tr)) - idle_x) <= 2
+
+    # Pinned path shows the spinner at the end of the path and stays centered
+    K.pin_trail!(e); frames()
+    @test K.trail_pinned(e) && showing()
+    pb_loading = path_box()
+    @test has_spinner(pb_loading)
+    pr = rect(trail().ring)
+    @test pr !== nothing && K.num(pr.left) > K.num(rect(crumb(a)).left + rect(crumb(a)).width)
+    @test K.num(pr.left + pr.width) <= K.num(pb_loading.left + pb_loading.width)
+    @test off_middle() <= 2
+
+    # Hysteresis keeps the spinner visible for TITLE_RING_STAYS after loading finishes, then clears it
+    busy[] = false
+    frames()
+    @test K.title_ring_showing(e) && has_spinner(path_box())
+    sleep(0.10); frames()
+    @test !K.title_ring_showing(e) && !K.title_ring_active(e)
+    pb_idle = path_box()
+    @test !has_spinner(pb_idle)
+    @test K.num(pb_loading.width - pb_idle.width) >= K.num(K.TT_RING)
+
+    # Switching to another page resets spinner state immediately
+    busy[] = true
+    frames(); sleep(0.08); frames()
+    @test K.title_ring_showing(e)
+    busy[] = false
+    K.open!(e, b); frames()
+    @test !K.title_ring_showing(e) && !has_spinner(path_box())
+
+    # Block-level loading (`ViewBlock`) and remote page fetches trigger `title_loading`
+    K.open!(e, a); frames()
+    vb = K.ViewBlock(n=99, target=b)
+    vb.parts[:view_deferred] = true
+    reg = get!(() -> Any[], e.nodes, :block_registry)
+    push!(reg, ("view", a, vb))
+    @test K.blocks_loading(e) && K.title_loading(e)
+    delete!(vb.parts, :view_deferred)
+    @test !K.blocks_loading(e) && !K.title_loading(e)
+    pop!(reg)
+
+    # Clean up pinned state
+    K.pin_trail!(e); at((550, 400)); frames()
+    @test !K.trail_pinned(e) && !showing()
+  finally
+    busy[] = false
+    filter!(f -> f !== hook, K.TITLE_LOADING_HOOKS)
+    K.TITLE_RING_DELAY[] = old_delay
+    K.TITLE_RING_STAYS[] = old_stays
+    K.reset_title_ring!(e)
+    K.open!(e, a); frames()
+  end
+end
+
 K.HOME[] = ""

@@ -28,6 +28,7 @@
 @use "../blocks/result_block" exports...
 @use "../folders/folder_kinds" exports...
 @use "../window/showed_before" InTab in_tab!
+@use "../page/page_async" TITLE_LOADING_HOOKS
 
 export COPY_ADDRESSES, COPY_MARK, GOT_MARK, PAGE_WAIT, PageAsked, PageAsking, RELOAD_ASKER, SHOWN_BLOCKS,
        ask_reload!, fingerprint, forget_view_copies!, got_mark, land_page!, mark_copy!, mark_file!,
@@ -738,5 +739,15 @@ mark_copy!(path, address) = begin
   COPY_ADDRESSES[path] = address
   Sys.isapple() && ccall(:setxattr, Cint, (Cstring, Cstring, Ptr{UInt8}, Csize_t, UInt32, Cint),
                          path, COPY_MARK, address, sizeof(address), 0, 0)
+  nothing
+end
+
+remote_page_loading_hook(e) = begin
+  st = get(e.states, PageAsking, nothing)
+  st isa PageAsking && st.asked !== nothing
+end
+
+__init__() = begin
+  remote_page_loading_hook in TITLE_LOADING_HOOKS || push!(TITLE_LOADING_HOOKS, remote_page_loading_hook)
   nothing
 end

@@ -421,6 +421,7 @@ block_file(v::ShopDrawingView) = v.target
 # SolidCraft takes seconds to make a sheet, so the block sleeps behind a picture of it when its page opens: see blocks/sleep.jl
 block_costly(::ShopDrawingView) = true
 block_ready(v::ShopDrawingView) = v.job === nothing && v.made !== nothing
+block_loading(v::ShopDrawingView) = v.job !== nothing
 
 "The names of the design's parameters, as their own and in small letters: a sum by one of them wakes the block. They're read again when the file changes."
 block_reads(v::ShopDrawingView) = begin

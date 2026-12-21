@@ -12,11 +12,14 @@
 @use "../folder_page" on_screen
 @use "../buffer" RUN_WAIT load
 @use "../blocks/calc_async" calcs_run
+@use "../blocks/blocks" blocks_loading
 
 export PAGE_ASYNC, FORCE_SYNC_PAGE, with_sync_page, page_async, LAYOUT_BUDGET, OPEN_INLINE_WAIT,
        PAGE_READER, LIST_READER,
        PageLoadState, page_load_state, page_load_gen!, page_load_current,
        page_pending, page_pending_view, page_loading, PAGE_LOADING_HOOKS, wake_page!, wait_page_load!,
+       TITLE_LOADING_HOOKS, TITLE_RING_DELAY, TITLE_RING_STAYS, TitleLoadState,
+       title_loading, title_ring_active, title_ring_showing, title_ring_shown!, reset_title_ring!,
        LoadRing, LoadingBox
 
 """
@@ -98,6 +101,97 @@ page_loading(e) = begin
   isempty(PAGE_LOADING_HOOKS) && return false
   for f in PAGE_LOADING_HOOKS
     Base.invokelatest(f, e) && return true
+  end
+  false
+end
+
+"Optional predicates `(e) -> Bool` registered by higher modules for page-level work shown by the titlebar spinner."
+const TITLE_LOADING_HOOKS = Any[]
+
+"True while the active page of `e` is still loading or running background work."
+title_loading(e) = begin
+  (page_loading(e) || calcs_run(e) || blocks_loading(e)) && return true
+  isempty(TITLE_LOADING_HOOKS) && return false
+  for f in TITLE_LOADING_HOOKS
+    Base.invokelatest(f, e) && return true
+  end
+  false
+end
+
+"Delay (seconds) before showing the titlebar loading spinner, so instant loads never flash."
+const TITLE_RING_DELAY = Ref(0.2)
+
+"How long (seconds) the titlebar loading spinner stays visible after loading ends, to prevent blinking between phases."
+const TITLE_RING_STAYS = Ref(0.4)
+
+"Per-editor debounce and hysteresis state for the titlebar loading spinner."
+@def mutable struct TitleLoadState
+  path::String = ""
+  since::Float64 = Inf
+  shown::Bool = false
+  last_busy::Float64 = -Inf
+end
+
+"Reset the titlebar loading spinner state for editor `e`."
+reset_title_ring!(e) = begin
+  st = get(e.states, TitleLoadState, nothing)
+  st isa TitleLoadState || return nothing
+  st.path = e.buf.path
+  st.since = Inf
+  st.shown = false
+  st.last_busy = -Inf
+  nothing
+end
+
+"True while the titlebar loading spinner is currently shown for `e` (read-only)."
+title_ring_showing(e) = begin
+  st = get(e.states, TitleLoadState, nothing)
+  st isa TitleLoadState && st.shown && st.path == e.buf.path
+end
+
+"True while the titlebar loading spinner is visible, waiting for its show delay, or `title_loading(e)` is true."
+title_ring_active(e) = begin
+  st = get(e.states, TitleLoadState, nothing)
+  (st isa TitleLoadState && st.path == e.buf.path && (st.shown || isfinite(st.since))) || title_loading(e)
+end
+
+"Update and return whether the titlebar loading spinner should show for `e`."
+title_ring_shown!(e; now::Float64=time()) = begin
+  st = state_of(e, TitleLoadState)
+  path = e.buf.path
+  if st.path != path
+    st.path = path
+    st.since = Inf
+    st.shown = false
+    st.last_busy = -Inf
+  end
+  busy = title_loading(e)
+  if busy
+    isfinite(st.since) || (st.since = now)
+    if st.shown
+      st.last_busy = now
+      redraw_in!(e, 0.25)
+      return true
+    end
+    elapsed = now - st.since
+    if elapsed >= TITLE_RING_DELAY[]
+      st.shown = true
+      st.last_busy = now
+      redraw_in!(e, 0.25)
+      return true
+    end
+    redraw_in!(e, max(TITLE_RING_DELAY[] - elapsed, 0.01))
+    return false
+  end
+  st.since = Inf
+  if st.shown
+    left = TITLE_RING_STAYS[] - (now - st.last_busy)
+    if left > 0
+      redraw_in!(e, max(left, 0.01))
+      return true
+    end
+    st.shown = false
+    st.last_busy = -Inf
   end
   false
 end

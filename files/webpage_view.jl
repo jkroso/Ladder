@@ -45,6 +45,7 @@
 @use "../web/source" => Sources
 @use "../base" exports...
 @use "../blocks/linkcard_view" exports...
+@use "../page/page_async" TITLE_LOADING_HOOKS
 
 export WEBVIEW, WEB_HIGH, WEB_LEAST, WEB_GETTER, web_online, web_files, web_source, web_lines,
        web_says, SI_UNITS, script_value, script_sums, send_sums!, HTMLPage, html_part, WEB_DARK,
@@ -349,4 +350,14 @@ carry_sums!(v::HTMLPage, b) = begin
   Browsers.Live.fire!(l, "sums")
   e.nodes[key] = merge(c, (given=l,))
   v
+end
+
+html_page_loading_hook(e) = begin
+  v = get(e.nodes, (:html, e.buf.path), nothing)
+  v isa HTMLPage && v.browser !== nothing && Browsers.loading(v.browser)
+end
+
+__init__() = begin
+  html_page_loading_hook in TITLE_LOADING_HOOKS || push!(TITLE_LOADING_HOOKS, html_page_loading_hook)
+  nothing
 end

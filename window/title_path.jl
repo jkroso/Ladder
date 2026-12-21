@@ -32,15 +32,17 @@
 @use "./showed_before" in_tab!
 @use "../blocks/find_view" choice_matches
 @use "../folders/folder_table" drop_folder spring_target spring_open! row_drag_move! rows_dragged drag_over
+@use "../code/run_code" Spinner
+@use "../page/page_async" title_ring_shown! title_ring_showing title_ring_active reset_title_ring!
 
 export FolderList, FolderRow, PartArrow, RUN_ICONS, SearchButton, SearchChip, SearchFound,
        SearchMenu, SearchOption, TS_KEY, TS_MENU, TS_MOST, TS_ROWS, TS_WIDE, TT_AIM, TT_ARROW,
-       TT_BROAD, TT_EDGE, TT_H, TT_LIST, TT_MARK, TT_MOST, TT_NARROW, TT_PAD, TT_PART, TT_ROOM,
+       TT_BROAD, TT_EDGE, TT_H, TT_LIST, TT_MARK, TT_MOST, TT_NARROW, TT_PAD, TT_PART, TT_RING, TT_ROOM,
        TT_ROWS, TT_WAIT, TitleArrow, TitleCrumb, TitleGap, TitlePart, TitleSearch, TitleTrail,
        ask_search!, bar_name, caret_run, close_folder_lists!, close_search_menu!,
        close_title_search!, crumb_tip!, edited_wide, focus_parts, folder_arrow, folder_lists,
        folder_object, folder_row_icon, folder_row_name,
-       heading_mark, kind_options, left_list!, left_search!, list_key, listing_parts, menu_rows!,
+       heading_mark, kind_options, left_list!, left_search!, list_key, listing_parts, loading_wide, menu_rows!,
        open_beside!, open_folder_list!, open_search_menu!, open_title_search!, part_goes,
        part_width, parts_wide, pin_trail!, read_folder!, rest_tick!, rows!, search_box,
        search_field, search_file_name, search_go!, search_heading, search_icon, search_kind_name,
@@ -59,11 +61,17 @@ onkey(t::TopBar, ::KeyPress{Keys.mouse_left}) = drag_window!(window_of(t))
 # file in the sidebar. While the file is renamed from there, a text field with
 # its name is where the name was.
 
+"Update and return whether the titlebar shows the loading spinner for `e` (skipped when a full-page design toolbar draws its own)."
+title_shows_ring!(e) =
+  (nofile(e) || (crumb_in_page(e) && get(e.nodes, (:design, e.buf.path), nothing) !== nothing)) ?
+    (reset_title_ring!(e); false) :
+    title_ring_shown!(e)
+
 inputs(t::Title) = begin
   w = window_of(t)
   (w === nothing || ishovered(t) || !isempty(popups(w))) && return nothing
   e = editor(t)
-  (trail_pinned(e) || search_asked(e) || state_of(e, TitlePathState).hover !== nothing) && return nothing
+  (trail_pinned(e) || search_asked(e) || title_ring_active(e) || state_of(e, TitlePathState).hover !== nothing) && return nothing
   b = e.buf
   !isempty(b.path) && renaming(e, :title) == b.path && return nothing
   (nofile(e), b.path, title_edited(e), bar_space(e).title, bar_name(e), focus_parts(e),
@@ -73,6 +81,7 @@ end
 describe(t::Title) = begin
   e = editor(t)
   b = e.buf
+  loading = title_shows_ring!(e)
   title_trail!(e, t)   # the path shows over the bar while the mouse is over the name
   nofile(e) && return Box()   # a window with no file has no name to show
   if !isempty(b.path) && renaming(e, :title) == b.path
@@ -82,8 +91,10 @@ describe(t::Title) = begin
                border(1px, :solid, colours.accent), renamer(e))
   end
   edited = title_edited(e)
+  pad_loading = loading && !over_pane(e)
+  ring_room = loading ? (pad_loading ? 2(TT_RING + 6px) : TT_RING + 6px) : 0px
   # A name that's too long for its room in the bar ends in …, so that its start still shows
-  room = something(bar_space(e).title, 10_000px) - (edited ? 70px : 16px)
+  room = something(bar_space(e).title, 10_000px) - (edited ? 70px : 16px) - ring_room
   named = bar_name(e)
   # The headings over the caret and the component that it's on follow the name, as the path does. The name
   # stays in the middle while they change, so as much room as they take is empty before it. When there's
@@ -94,13 +105,15 @@ describe(t::Title) = begin
     popfirst!(parts)
   end
   after = parts_wide(parts)
-  state_of(e, TitlePathState).lead = isempty(parts) ? 0px : after + 6px   # how far the name is from the left of the title, for the path
+  left_pad = isempty(parts) ? (pad_loading ? TT_RING : 0px) : after + (pad_loading ? 6px + TT_RING : 0px)
+  state_of(e, TitlePathState).lead = left_pad == 0px ? 0px : left_pad + 6px   # how far the name is from the left of the title, for the path
   # A pinned path over the agent's pane has no background, so the name under it isn't drawn. It keeps its room, so the path stays where it is.
   Row(child_gap=6px, Alignment.Center, opacity=pinned_on_pane(e) ? 0.0 : 1.0,
-    (isempty(parts) ? () : (Box(width(after)),))...,
+    (left_pad == 0px ? () : (Box(width(left_pad)),))...,
     label(elide(named, 13px, max(room - 2after, 40px)), 13px, color=colours.dim),
     (edited ? (label("— edited", 13px, color=colours.faint),) : ())...,
-    (isempty(parts) ? () : (title_parts(parts),))...)
+    (isempty(parts) ? () : (title_parts(parts),))...,
+    (loading ? (node!(() -> Spinner(size=TT_RING), e, :title_ring),) : ())...)
 end
 
 """
@@ -198,6 +211,7 @@ end
   drops::Dict{Int,Any} = Dict{Int,Any}()                         # the PartArrow after the file's name (0) and after each heading, by its place in `parts`
   centred::Bool = false                                          # true when it's where a pinned path is: in the middle of the bar, or at the end of its room over the agent's pane (see `pane_path_room`)
   title_at::Any = nothing                                        # where the file's name was in the bar when the path was put in place
+  ring::Any = nothing                                            # the Spinner at the end of the path while the page is loading
 end
 
 "A heading over the caret, or the component that the caret is on, after the file's name in the path"
@@ -236,6 +250,7 @@ const TT_WAIT = 0.15    # how many seconds the mouse is over the name before the
 const TT_MOST = 80      # the most things that a list of a folder shows
 const TT_PART = 180px   # how wide the name of a component in the path can be
 const TT_MARK = 14px    # how big a heading's mark is in the path, like H2
+const TT_RING = 12px    # how wide the loading spinner in the titlebar is
 
 """
 True when a click on the file's name pinned the path open, so it stays when
@@ -502,10 +517,13 @@ itself: the left edge, the top and the width of its node, the room in it
 before the name, how far the bar has slid, whether the name says "— edited",
 and the room of a pinned path over the agent's pane
 """
-title_place(e, t) = (r = rect(t); r === nothing ? nothing : (r.left, r.top, r.width, state_of(e, TitlePathState).lead, bar_top(e), title_edited(e), pane_path_room(e, r)))
+title_place(e, t) = (r = rect(t); r === nothing ? nothing : (r.left, r.top, r.width, state_of(e, TitlePathState).lead, bar_top(e), title_edited(e), title_ring_showing(e), pane_path_room(e, r)))
 
 "How wide \"— edited\" is after the file's name in the path, with the room after it, or 0px when the file has no changes"
 edited_wide(e) = title_edited(e) ? measure(Face(SANS, "", 13px, colours.ink, false), "— edited") + TT_PAD : 0px
+
+"How wide the loading spinner is at the end of the path, with its room, or 0px when idle"
+loading_wide(e) = title_ring_showing(e) ? TT_RING + TT_PAD : 0px
 
 "Put the path to `path` over the top bar, with the file's name where the bar shows it"
 show_title_trail!(e, t, w, path) = begin
@@ -523,7 +541,7 @@ show_title_trail!(e, t, w, path) = begin
   all = trail_steps(path)
   all[end] = (bar_name(e), path)   # the file's name as the bar shows it
   parts = focus_parts(e)
-  more = trail_parts_wide(e, parts) + edited_wide(e)   # what follows the file's name
+  more = trail_parts_wide(e, parts) + edited_wide(e) + loading_wide(e)   # what follows the file's name
   s = state_of(e, TitlePathState)
   s.trail === nothing && (s.trail = own!(t, TitleTrail()))
   v = s.trail
@@ -615,6 +633,12 @@ trail_view(v::TitleTrail) = begin
       push!(parts, get!(() -> own!(v, TitlePart(k=k)), v.marks, k))
       v.parts[k].level < 7 && push!(parts, drop(k))
     end
+  end
+  # A subtle spinning ring at the end of the path while the page is still loading
+  if title_ring_showing(e)
+    ring = v.ring === nothing ? (v.ring = own!(v, Spinner(size=TT_RING))) : v.ring
+    push!(parts, Box(width(TT_RING + TT_PAD), height(grow=grow), padding(0px, 3px, 0px, 4px),
+                     Alignment.Center, justify=Alignment.Center, ring))
   end
   # Each name fills the height inside the border and 1px more, so its hover box has as much room above it as below.
   # A pinned path has no shadow and no border: it's part of the bar, not something that floats over the page. Its

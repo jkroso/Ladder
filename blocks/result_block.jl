@@ -630,3 +630,4 @@ block_icon(::Type{ResultBlock}) = "code-square"
 block_insert(::Type{ResultBlock}) = ("Result", ["```$RESULT", "", "```"], (2, 0))
 block_is_code(::Type{ResultBlock}) = true
 block_html(e, v::ResultBlock) = result_html(e, v)
+block_loading(v::ResultBlock) = v.task !== nothing

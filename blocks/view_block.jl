@@ -1050,6 +1050,18 @@ block_ready(v::ViewBlock) = begin
   node === nothing || Base.invokelatest(embed_ready, node) === true
 end
 
+block_loading(v::ViewBlock) = begin
+  get(v.parts, :view_deferred, false) === true && return true
+  v.browser !== nothing && Browsers.loading(v.browser) && return true
+  d = shown_design(v)
+  if d !== nothing
+    m = d.model
+    m !== nothing && isempty(m.problem) && (haskey(d.parts, :next) || Designs.Designs.busy(m)) && return true
+  end
+  node = shown_embed(v)
+  node !== nothing && Base.invokelatest(embed_waits, node) === true
+end
+
 # Where a design's eye is, or how another file's view is seen, goes with its picture
 block_state(v::ViewBlock) = begin
   d = shown_design(v)

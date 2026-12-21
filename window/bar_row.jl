@@ -25,7 +25,8 @@
 @use "./right_panel" exports...
 @use "../term/terminal_view" term_shown
 @use "./tabs" files_listed menu_w side_button side_least own_side_menu
-@use "./title_path" bar_name title_edited
+@use "./title_path" bar_name title_edited TT_RING
+@use "../page/page_async" title_ring_active title_ring_showing
 @use "../files/remote_page" in_browser
 
 export BarEnd, bar_end, bar_row, bread_crumb, crumb_centred, hidden_button, history_buttons, said_face, said_part
@@ -76,7 +77,7 @@ inputs(t::TopBar) = begin
   e = editor(t)
   haskey(e.nodes, :renamer) && ended_rename!(e)
   (agent_shows(e) || bar_inks(e) != (nothing, nothing, nothing) || slideshow(e) !== nothing || as_app(e) ||
-   sliding(e) || right_sliding(e) || clearing(e) || bar_sliding(e) ||
+   sliding(e) || right_sliding(e) || clearing(e) || bar_sliding(e) || title_ring_active(e) ||
    filled(e) || lowered(e) !== nothing || zooming(e) !== nothing ||
    page_object(e) !== nothing || length(BAR_PARTS) != STD_BAR_PARTS[] || in_browser(e.buf.path) || own_side_menu(e) ||
    !isempty(blog_part(e)) || !isempty(check_part(e)) || !isempty(agent_part(e)) ||
@@ -244,7 +245,7 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
     # The file's name has the room that the rest leaves, and is cut short with an … to fit
     bare = with_colours(() -> describe(Row(Alignment.Start, pane_head(agent_pane(e), e; grows=false)...), (9999px, 9999px)).width, inks[1])
     free = max(over - need - before_head - bare - 2px * (length(head) + 1), 0px)
-    named = crumb isa Title ? measure(Face(SANS, "", 13px, colours.ink, false), bar_name(e)) + (title_edited(e) ? 70px : 16px) : free
+    named = crumb isa Title ? measure(Face(SANS, "", 13px, colours.ink, false), bar_name(e)) + (title_edited(e) ? 70px : 16px) + (title_ring_showing(e) ? TT_RING + 6px : 0px) : free
     bar_space(e).title = min(named, free)
     head = (head[1], Box(height(grow=grow), crumb), head[2:end]...)
   end

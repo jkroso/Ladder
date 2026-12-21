@@ -28,7 +28,7 @@ export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, 
        block_is_code, block_julia, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
        block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_gives_itself, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
-       block_close!, evict_blocks!, close_blocks!, block_costly, block_reads, block_files, block_ready, block_state, block_state!, block_deferred, sleeping_item, forget_sleepers!,
+       block_close!, evict_blocks!, close_blocks!, block_costly, block_reads, block_files, block_ready, block_loading, blocks_loading, block_state, block_state!, block_deferred, sleeping_item, forget_sleepers!,
        block_part!, part!, BlockButton, PlanButton, block_button!, CornerButton, corner_button!, corner_buttons, corner_room, block_look, block_bar, block_note,
        BLOCK_ROUND, block_file, inner_round, css_colour, can_fill, filling, fillable_registry, unfill!, full_block, before_fill!, fill_focus, full!, named,
        LAYOUT_AT, WIDE_ROOM, block_widens_itself
@@ -197,6 +197,21 @@ block_files(v) = (f = block_file(v); isempty(f) ? String[] : String[f])
 
 "True when the view `v` shows what it's made to show, as a board does once its 3D model has loaded, so its picture can go"
 block_ready(v) = true
+
+"True while block view `v` is actively loading or running background work."
+block_loading(v) = false
+
+"True while any registered block view on the active page of `e` is actively loading."
+blocks_loading(e) = begin
+  reg = get(e.nodes, :block_registry, nothing)
+  reg === nothing && return false
+  path = e.buf.path
+  for (_, bpath, node) in reg
+    bpath == path || continue
+    in_latest(block_loading, node) && return true
+  end
+  false
+end
 
 """
 How the view `v` is seen, that its block's lines don't say: where its camera

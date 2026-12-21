@@ -842,3 +842,4 @@ block_file(v::RenderView) = v.target
 # A picture takes seconds to render, so the block sleeps behind the last one when its page opens: see blocks/sleep.jl
 block_costly(::RenderView) = true
 block_ready(v::RenderView) = !rendering(v) && !camera_moves(v) && has_picture(v)
+block_loading(v::RenderView) = rendering(v)
