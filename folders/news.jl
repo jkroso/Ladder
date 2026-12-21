@@ -58,7 +58,8 @@
 #
 # Another agent can write the articles, like one that runs on a server: Ladder
 # shows and deletes any article in a day's folder whose front matter has a
-# title and a section. With the setting :off, Ladder starts no agent of its own.
+# title and a section. With the setting :off, Ladder doesn't start its own
+# agents automatically, though manual requests still work.
 #     last_ran(key), ran!(key)      # when an agent last got the news of the section that Ladder knows by `key`
 
 @use "github.com/jkroso/Prospects.jl" @def
@@ -76,9 +77,9 @@ file() = isempty(FILE[]) ? joinpath(homedir(), "Library", "Application Support",
 const KEEP_DAYS = 7
 
 """
-When Ladder's own agents get the news: `:daily`, once a day when the folder
-shows, and when you ask; `:asked`, only when you ask; or `:off`, never, as
-another agent writes the articles.
+When Ladder's own agents automatically get the news: `:daily`, once a day when
+the folder shows; `:asked` or `:off`, not automatically (only when you ask
+manually, as when another agent writes the articles).
 """
 const AGENTS = (:daily, :asked, :off)
 

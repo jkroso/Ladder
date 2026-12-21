@@ -2025,11 +2025,11 @@ To list RSS and Atom feeds, press ⌘⇧P on the front page and choose Show Feed
 
 A line that says `Apple Podcasts` puts in the paper each new episode of the shows that you follow in Apple Podcasts. Ladder reads them from the Podcasts app's library on this Mac, so it needs no feed's address. Each episode is an article by its show, made from its show notes, and its link opens it in Apple Podcasts.
 
-Ladder gets each feed every hour while the front page shows, and when you click the round arrow in the top bar. Each new post becomes an article by its author, in the folder of the day that it was posted. A feed with no heading over it gets a section with the feed's name. Ladder remembers each post that it wrote, so a post that you delete doesn't come back. With Ladder's agents off, the round arrow is there while the folder has feeds.
+Ladder gets each feed every hour while the front page shows, and when you click the round arrow in the top bar. Each new post becomes an article by its author, in the folder of the day that it was posted. A feed with no heading over it gets a section with the feed's name. Ladder remembers each post that it wrote, so a post that you delete doesn't come back.
 
 ### News from another agent
 
-Another agent can write the articles, like one that runs on a server. In [Settings](settings/settings.md#news), set "Ladder's agent gets the news" to Never. Then Ladder never starts an agent for the news, and the front page shows what the other agent writes.
+Another agent can write the articles, like one that runs on a server. In [Settings](settings/settings.md#news), set "Ladder's agent gets the news" to Never. Then Ladder won't start an agent automatically, and the front page shows what the other agent writes. Clicking the round arrow still gets the news when you ask.
 
 Ladder keeps a file called `AGENTS.md` in the folder, which tells the other agent what to write and where. Many agents read a file of that name by themselves when they start in a folder. Tell any other agent to read it first. Ladder keeps the file up to date while its first line says so. To change the file yourself, delete that line first, and Ladder leaves it as it is.
 

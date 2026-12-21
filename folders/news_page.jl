@@ -17,10 +17,10 @@
 #
 # Once a day, when the front page shows, Ladder starts an agent for each section
 # whose news it hasn't asked for that day: the agent that Settings chose. Get
-# the News, the round arrow in the top bar, asks again now, for every section. Settings can leave the daily news
-# out, so an agent works only when you click Get the News, or turn Ladder's
-# agents off, for another agent that writes the articles, like one on a
-# server. Then the page has no Get the News, and shows what that agent wrote.
+# the News, the round arrow in the top bar, always asks now, for every section
+# and feed. Settings can turn off automatic daily fetching, so Ladder's agent
+# works only when you click Get the News (or when another agent writes the
+# articles, like one on a server).
 # Ladder keeps the file AGENTS.md in the folder, which tells such an agent
 # what to write and where: see `News.instructions`. A file of that name that
 # you changed stays as it is. Each agent searches the web and
@@ -31,8 +31,7 @@
 #
 # Feeds.md in the folder lists RSS and Atom feeds (see feeds.jl). Ladder gets
 # each every hour while the front page shows, and when you click Get the News,
-# and each new post becomes an article by its author. So with Ladder's agents
-# off, Get the News is there while the folder has feeds.
+# and each new post becomes an article by its author.
 #
 # An article's page has two buttons, Liked it and Didn't like it, which write
 # your mark in its front matter. Ladder keeps each mark in feedback.csv, and
@@ -186,8 +185,6 @@ Each waits for its turn. A section that says nothing, or whose news is asked
 for already, isn't asked.
 """
 get_news!(e, folder::AbstractString, pages=News.interests(folder)) = begin
-  # Another agent writes the news, so Ladder starts none
-  News.agents() == :off && return nothing
   asked = Set(r.interest.key for r in [NEWS_WORKING; NEWS_WAITING])
   pages = [p for p in pages if !isempty(p.words) && !(p.key in asked)]
   isempty(pages) && return nothing
@@ -409,7 +406,7 @@ show_feeds!(e) = (o = page_object(e); o isa NewsDirectory ? open_feeds!(e, strin
 add_command!(show_feeds!, title="Show the page that lists the RSS and Atom feeds of the folder of news that shows: Feeds.md")
 works_here(e, ::Val{:show_feeds}) = page_object(e) isa NewsDirectory
 
-"Get the news of the folder of news `folder` now: its feeds, and the news of each section from Ladder's agent, when Settings let it"
+"Get the news of the folder of news `folder` now: its feeds, and the news of each section from Ladder's agent"
 news_now!(e, folder::AbstractString) = (get_feeds!(folder; now=true); get_news!(e, folder))
 
 # --- a reading companion for a folder of news ---
@@ -816,14 +813,12 @@ The buttons of the top bar on the front page of a folder of news. Interests
 shows `Interests.md`, which says the kinds of news that you want. The round
 arrow gets the news now: the posts of the feeds, and the news of each section
 from Ladder's agent. It turns while they come, and then a click stops the
-agents. A folder with nothing to get the news from, no agent and no feeds,
-has no round arrow.
+agents.
 """
 news_bar(e) = begin
   v = news_front(e)
   v === nothing && return ()
-  gets = !(News.agents() == :off && isempty(v.feeds) && !news_busy(v.path))
-  (button(e, :news_interests, "card-list"), (gets ? (button(e, :get_news, "arrow-clockwise"),) : ())..., Box(width(4px)))
+  (button(e, :news_interests, "card-list"), button(e, :get_news, "arrow-clockwise"), Box(width(4px)))
 end
 BAR_PARTS[:news] = news_bar
 BUTTONS[:news_interests] = ButtonSpec(
@@ -844,16 +839,16 @@ BUTTONS[:get_news] = ButtonSpec(
 news_empty(e, v::NewsPage, z) = begin
   busy = !isempty(news_runs(v.path))
   off = News.agents() == :off
-  says = off ?
+  says = busy ? ("The first edition is on its way.", "An agent is reading the web for each of your interests. Its articles show here when it's done.") :
+    off ?
     ("No news yet.",
-     "Ladder starts no agent for the news, as Settings say. The articles that your own agent writes show here, and so do the posts of the feeds that Feeds.md lists. " *
-     "Tell your agent to read $(News.INSTRUCTIONS) in this folder, which says what to write and where.") :
+     "Ladder doesn't get the news automatically, as Settings say. Click the round arrow at the right of the top bar to get it now, " *
+     "or tell your own agent to read $(News.INSTRUCTIONS) in this folder, which says what to write and where.") :
     isempty(v.interests) ?
     ("What news do you want?",
      "Click Interests, at the right of the top bar, and write a heading for each kind of news that you want, like ## AI. " *
      "Under it, say in your own words what to look for, and what to leave out. The heading is the name of its section. " *
      "Once a day, the agent that Settings chose reads each section, searches the web and writes the articles that show here.") :
-    busy ? ("The first edition is on its way.", "An agent is reading the web for each of your interests. Its articles show here when it's done.") :
     v.day ? ("No articles.", "This day's articles have gone.") :
             ("No news yet.", "Click the round arrow at the right of the top bar, and an agent reads the web for each of your interests.")
   Column(width(grow=grow), Alignment.Center, padding(0px, 60px * z), child_gap=14px * z,
@@ -1066,4 +1061,4 @@ add_command!(open_news!, title="Show your newspaper: the folder News in your hom
 "Ask the agents for the news of each section of the folder of news that shows, now, as the round arrow in the top bar does"
 get_the_news!(e) = (o = page_object(e); o isa NewsDirectory ? news_now!(e, string(o.path)) : nothing)
 add_command!(get_the_news!, title="Get the news of the folder of news that shows, now: the posts of its feeds, and the news of each section from Ladder's agent")
-works_here(e, ::Val{:get_the_news}) = (o = page_object(e); o isa NewsDirectory && (News.agents() != :off || !isempty(Feeds.feeds(string(o.path)))))
+works_here(e, ::Val{:get_the_news}) = page_object(e) isa NewsDirectory

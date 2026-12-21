@@ -297,16 +297,26 @@ end
   @test !K.off(getter()) && !K.BUTTONS[:get_news].busy(e)
 end
 
-@testset "with Ladder's agents off, another agent writes the articles" begin
+@testset "with Ladder's agents off, auto-fetching stops, but manual Get the News still runs the agent" begin
   m = K.sandbox(e)
   Base.invokelatest(Core.eval, m, :(news_agents!("off")))
   @test N.agents() == :off
   again()
-  # There's no Get the News, and nothing starts an agent: not the button, the command, or a page with no news today
-  @test bar_button(:news_interests) isa K.ToolButton && getter() === nothing
-  @test !K.works_here(e, Val(:get_the_news))
-  K.get_news!(e, news)
+  # Opening the folder starts no agent automatically, while Get the News stays available for manual requests
   @test isempty(K.news_runs(news))
+  @test bar_button(:news_interests) isa K.ToolButton && getter() isa K.ToolButton && !K.off(getter())
+  @test K.works_here(e, Val(:get_the_news))
+  # Clicking Get the News manually still runs the agent even with auto-fetching off
+  want!("Later")
+  want!("Gardens", "News of gardens.")
+  again()
+  @test isempty(K.news_runs(news))
+  click(middle(getter()))
+  @test !isempty(K.news_runs(news))
+  finish()
+  @test K.NEWS_SAID[section_key("Gardens")] == (:note, "Claude found no news of Gardens.")
+  want!("Gardens")
+  delete!(K.NEWS_SAID, section_key("Gardens"))
   # An article that another agent writes shows, with the importance it gives it
   write(joinpath(today(), "A story from another agent.md"), "---\ntitle: A story from another agent\nsection: Space\nimportance: 10\nby: Grok\n---\n\nIts words.\n")
   again()
