@@ -1493,7 +1493,11 @@ widest(s::Shown, room) = (w = fill_wide(s.value); w isa px ? min(w, room) : room
 `width` wide: as wide as it can be, but no narrower than the text, and in the
 middle of the text
 """
-widen_part(l::Live, width, room) = Live(l.node, l.tall, min(0px, (width - clamp(widest(l.node, room), width, room)) / 2))
+widen_part(l::Live, width, room) = begin
+  w, r = convert(px, width)::px, convert(px, room)::px
+  got = convert(px, widest(l.node, r))::px
+  Live(l.node, l.tall, min(0px, (w - clamp(got, w, r)) / 2))
+end
 
 "Do `f` while the page's text is `width` wide, as a part that's wider than the text is made and described"
 at_width(f, e, width) = begin

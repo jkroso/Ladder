@@ -519,7 +519,7 @@ open_editor(args) = begin
   w = window!(e, title="Ladder", size=e.size)
   was === nothing || put_place!(e, was)
   active = join(filter(!isempty, (e.folder, e.buf.path)), "\n")
-  async_startup && start_startup_async!(home; active)
+  async_startup && start_startup_async!(home; active, defer=true)
   # This returns when the last window has closed. The window is drawn with the methods of the startup page's code too.
   Base.invokelatest(display, w)
   keep_place!(quit_editor(e))

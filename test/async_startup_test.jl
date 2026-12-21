@@ -3,6 +3,7 @@
 
 using Test, Kip
 @use "../main" => K
+@use "../page/page_layout" => PageLayout
 @use "github.com/jkroso/UI.jl" frame SVGPath
 @use "github.com/jkroso/Font.jl/units" px
 
@@ -285,6 +286,56 @@ try
       K.STARTUP_BUILDING[] = nothing
     end
     close(w)
+  end
+
+  @testset "deferred async startup waits until Frame 1 paints and Pixel math is type-stable" begin
+    write(K.startup_page(), """
+    # Startup
+
+    ```julia
+    const _deferred_started = true
+    ```
+    """)
+    e = K.build_editor(page)
+    w = K.window!(e, title="defer test", size=(900px, 600px))
+    K.STARTUP_TASK[] = nothing
+    K.STARTUP_PENDING[] = nothing
+    try
+      K.start_startup_async!(K.startup_page(); defer=true)
+      @test K.STARTUP_TASK[] === nothing
+      @test K.STARTUP_PENDING[] !== nothing
+      # Frame 1 paints with no worker thread running yet and schedules Frame 2
+      frame(w)
+      @test K.STARTUP_TASK[] === nothing
+      @test K.STARTUP_PENDING[] !== nothing
+      @test haskey(e.nodes, :startup_painted)
+      # Frame 2 launches the background startup worker
+      frame(w)
+      @test K.STARTUP_PENDING[] === nothing
+      t = K.STARTUP_TASK[]
+      @test t !== nothing
+      deadline = time() + 15
+      while (K.STARTUP_LOADING[] || !istaskdone(t)) && time() < deadline
+        frame(w)
+        sleep(0.005)
+      end
+      wait(t)
+      frame(w)
+      @test !K.STARTUP_LOADING[]
+      # Type stability: menu_w, panel_w, and widen_part avoid dynamic Base.* / Base.- dispatch on Pixel
+      ci_menu, rt_menu = code_typed(K.menu_w, (typeof(e),))[1]
+      @test rt_menu == px
+      @test !any(stmt -> occursin(":*(", string(stmt)) || occursin(":-(", string(stmt)), ci_menu.code)
+      ci_panel, rt_panel = code_typed(K.panel_w, (typeof(e),))[1]
+      @test rt_panel == px
+      live = K.Live(nothing, 20px, 0px)
+      ci_widen, rt_widen = code_typed(PageLayout.widen_part, (typeof(live), px, px))[1]
+      @test rt_widen == K.Live
+      @test !any(stmt -> occursin(":-(", string(stmt)) || occursin(":/(", string(stmt)), ci_widen.code)
+    finally
+      K.STARTUP_PENDING[] = nothing
+      close(w)
+    end
   end
 finally
   K.SETTINGS_FILE[] = was_settings

@@ -2180,7 +2180,7 @@ How wide the sidebar is now, or the side menu that a kind of folder has in its
 place: all of its width while it's open, none while it's closed, or the width
 of its compact form, and between the two while it slides.
 """
-menu_w(e) = (least = side_least(e); least + (panel_w(e) - least) * opened(e))
+menu_w(e)::px = (least = side_least(e); least + (panel_w(e) - least) * opened(e))
 
 """
 How wide all that's at the left of the page is now: the sidebar, or the side

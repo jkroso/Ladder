@@ -15,7 +15,7 @@
 @use "./store" => Store
 @use "../app/env" => AppEnv
 
-export STARTUP, STARTUP_FOLDER, STARTUP_TASK, STARTUP_BUILDING, page_commands, startup_text,
+export STARTUP, STARTUP_FOLDER, STARTUP_TASK, STARTUP_BUILDING, STARTUP_PENDING, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
        install_extension!, install_tick!, finish_installed!, INSTALL_TASK, INSTALL_CLONE, extension_news!,
@@ -92,6 +92,7 @@ end
 "What failed in the code of the startup page when Ladder started, or \"\", and when Ladder started"
 const STARTUP = Ref(("", 0.0))
 const STARTUP_TASK = Ref{Any}(nothing)
+const STARTUP_PENDING = Ref{Any}(nothing)
 
 "The task that loaded the startup page, kept from when it hands the page over until it has built the extensions' caches too"
 const STARTUP_BUILDING = Ref{Any}(nothing)
@@ -468,10 +469,17 @@ precompiling any newly registered `EACH_FRAME`, `BAR_PARTS` and `PAGE_TITLES`
 callbacks on that worker thread before handing off to thread 1.
 When `active` matches one of the `.lad` extensions in `startup.md`, that extension
 runs first and flushes immediately before the remaining extensions load.
+When `defer=true`, queues the worker thread to launch on the frame after the
+window's first frame paints so background package/extension loading cannot race
+Frame 1 method dispatch.
 Falls back to synchronous `run_startup!` when running with fewer than 2 default threads.
 """
-start_startup_async!(path=startup_page(); active::AbstractString="") = begin
+start_startup_async!(path=startup_page(); active::AbstractString="", defer::Bool=false) = begin
   (isfile(path) && Threads.nthreads(:default) >= 2) || return run_startup!(path)
+  if defer
+    STARTUP_PENDING[] = (String(path), String(active))
+    return nothing
+  end
   # Create the startup module and snapshot built-in bar keys on thread 1 before spawning
   m = code_module!(path)
   sizehint!(FS.kinds, 128)
@@ -1160,6 +1168,16 @@ end
 
 "Finish background startup on thread 1, then show toasts for startup/folder page errors and command results"
 startup_tick!(e) = begin
+  pending = STARTUP_PENDING[]
+  if pending !== nothing
+    if !haskey(e.nodes, :startup_painted)
+      e.nodes[:startup_painted] = true
+      redraw_in!(e, 0)
+    else
+      STARTUP_PENDING[] = nothing
+      start_startup_async!(pending[1]; active=pending[2])
+    end
+  end
   if STARTUP_LOADING[]
     if Threads.atomic_xchg!(STARTUP_PARTIAL_FLUSH, false)
       flush_icons!()

@@ -866,6 +866,7 @@ export start
     run_startup!(startup_page())
     precompile(LadderMod.start_startup_async!, (String,))
     precompile(Core.kwcall, (NamedTuple{(:active,), Tuple{String}}, typeof(LadderMod.start_startup_async!), String))
+    precompile(Core.kwcall, (NamedTuple{(:active, :defer), Tuple{String, Bool}}, typeof(LadderMod.start_startup_async!), String))
     frame(w)
     LadderMod.STARTUP_TASK[] = nothing
     LadderMod.quit_editor(e)

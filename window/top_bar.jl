@@ -156,15 +156,15 @@ The most of the window's width that the sidebar can have, so the page keeps
 room beside it. In agent mode, the agent's pane and the page's card keep
 their least widths beside it too.
 """
-widest_panel(e) = begin
-  wide = window_size(e)[1]
+widest_panel(e)::px = begin
+  wide = convert(px, window_size(e)[1])
   most = min(PANEL_MAX, px(floor(num(wide) / 2)))
-  agent_shows(e) && (most = min(most, wide - AGENT_MIN - PAGE_CARD_NARROWEST - outline_room(e) - 2PAGE_CARD_GAP))
+  agent_shows(e) && (most = min(most, wide - AGENT_MIN - PAGE_CARD_NARROWEST - convert(px, outline_room(e)) - 2PAGE_CARD_GAP))
   max(PANEL_MIN, most)
 end
 
 "How wide the sidebar is when it's open. A narrow window makes it narrower than you dragged it."
-panel_w(e) = min(e.side, widest_panel(e))
+panel_w(e)::px = min(e.side, widest_panel(e))
 
 "Make the sidebar `w` pixels wide, or as near to that as it can be, and keep the width in the settings"
 side!(e, w) = begin
