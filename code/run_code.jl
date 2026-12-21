@@ -73,7 +73,7 @@
 @use "../files/pictures" natural
 @use "../markdown" Kind
 @use "./highlight" tokens
-@use "../blocks/sheet" parts units shown sheetcells sheet_module run_in_row SHEET
+@use "../blocks/sheet" parts units shown sheetcells sheet_module run_in_row SHEET var"@page_use"
 @use "../agent/for_agents" on_main
 @use Colors: RGBA
 @use "../base" exports...
@@ -251,6 +251,7 @@ usual_module(e, name::Symbol, key=nothing) = begin
   # Kip by the module that's loaded here, not by name, as the window's module has it
   Core.eval(m, :(const Kip = $Kip))
   Core.eval(m, :(using .Kip))
+  Core.eval(m, Expr(:const, Expr(:(=), Symbol("@use"), var"@page_use")))
   # From Julia 1.14 a new module has its own eval and include, and defining them again is an error
   isdefined(m, :eval) || Core.eval(m, :(eval(x) = Core.eval($m, x)))
   isdefined(m, :include) || Core.eval(m, :(include(file) = Base.include($m, file)))

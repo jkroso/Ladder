@@ -41,7 +41,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" SemanticUI redraw_in!
 @use "../markdown" Kind
-@use "../blocks/sheet" SHEET Given Result NONE parts ident tally name_values needed assign!
+@use "../blocks/sheet" SHEET Given Result NONE parts ident tally name_values needed assign! has_page_use page_use_bindings
 @use "../blocks/calc_async" async_calc
 @use "../shared" STARTUP_WAKE SUMS_AGAIN
 @use "../files/webpage_view" script_value
@@ -49,6 +49,7 @@
 @use "../blocks/live_view" present_inline problems invalidate_live!
 @use "./run_code" workspace made_workspace
 @use "./givers" forget! forget_gone! uses_any block_names_ver code_given
+@use "./page_import" publish_page_vars! first_page_import imports_changed
 @use "./code_names" page_bounds
 @use "../blocks/sleep" given_names given_version block_waits_now will_give_now takes_now take_now! follow_now! sleepers_tick! print_of
 @use "../page/page_async" PageLoadState
@@ -101,6 +102,7 @@ end
   cache::Dict{Any,Any} = Dict{Any,Any}()                         # the sheets' own, which only the worker thread touches
   ours::Set{Symbol} = Set{Symbol}()                              # the names that sheets and blocks gave the module, which only the worker touches
   again::Int = SUMS_AGAIN[]                                      # what `SUMS_AGAIN` was when the run last looked
+  imports::Int = 0                                               # what `imports_changed` was for the page when the run last looked
 end
 
 # --- whether the page runs this way ------------------------------------------------------------------
@@ -119,7 +121,7 @@ page_run(e::Editor) = begin
   # Another file shows in the window: its run starts afresh, once the old one's work is done
   foreach(b -> b.cut[] = 0, run.batches)
   # It's busy from the start, so that one who waits for the page waits for its first run too
-  fresh = PageRun(path=e.buf.path, busy=true, since=time())
+  fresh = PageRun(path=e.buf.path, busy=true, since=time(), imports=imports_changed(e.buf.path))
   fresh.batches = run.batches
   e.states[PageRun] = fresh
   fresh
@@ -166,10 +168,27 @@ line_steps(e) = begin
 end
 
 "The names, as Julia knows them, that the step `s` gives the steps under it"
-step_gives(e, s::Step) =
-  s.kind == :sum ? (s.name === nothing ? Symbol[] : Symbol[s.name]) :
-  s.kind == :sheet ? Symbol[Symbol(ident(name)) for (name, _) in parts.(s.lines) if !isempty(ident(name))] :
+step_gives(e, s::Step) = begin
+  s.kind == :sum && return (s.name === nothing ? Symbol[] : Symbol[s.name])
+  if s.kind == :sheet
+    out = Symbol[]
+    for (name, expr) in parts.(s.lines)
+      id = ident(name)
+      if !isempty(id)
+        push!(out, Symbol(id))
+      else
+        parsed = page_use_bindings(expr)
+        parsed === nothing && continue
+        parsed.alias === nothing || push!(out, Symbol(ident(String(parsed.alias))))
+        for (_, to) in parsed.bindings
+          push!(out, Symbol(ident(String(to))))
+        end
+      end
+    end
+    return out
+  end
   block_gives(e, s)
+end
 
 block_gives(e, s::Step) = begin
   T = BLOCKS[s.lang]
@@ -349,14 +368,24 @@ went wrong.
 """
 outside_came!(e, run::PageRun) = begin
   now = SUMS_AGAIN[]
-  run.again == now && return
-  run.again = now
-  i = first_wrong(e, run)
-  i === nothing && return
-  run.dirty = min(run.dirty, i)
-  # A sheet keeps what it came to, by its rows and what it's given, and those are the same as before.
-  # A batch that runs now keeps the old one, which is all it touches.
-  run.cache = Dict{Any,Any}()
+  if run.again != now
+    run.again = now
+    i = first_wrong(e, run)
+    if i !== nothing
+      run.dirty = min(run.dirty, i)
+      run.cache = Dict{Any,Any}()
+    end
+  end
+  # A page that this page imports gave new values
+  imp = imports_changed(run.path)
+  if run.imports != imp
+    run.imports = imp
+    i = first_page_import(run.steps)
+    if i !== nothing
+      run.dirty = min(run.dirty, i)
+      run.cache = Dict{Any,Any}()
+    end
+  end
   nothing
 end
 
@@ -597,6 +626,11 @@ finished!(e, run::PageRun) = begin
   (run.busy && run.at > length(run.steps) && isempty(run.waiting) && isempty(run.batches)) || return
   run.busy = false
   run.greyed = false
+  all_gave = Pair{Symbol,Any}[]
+  for k in 1:min(run.done, length(run.gave))
+    append!(all_gave, run.gave[k])
+  end
+  publish_page_vars!(e, all_gave)
   CODE_RUNS[] += 1
   sums_run[] += 1
   redraw_in!(e, 0)
@@ -831,6 +865,10 @@ run_item(item, m, path, dir, given, cache, ours) = begin
     end
     gave = gives!(path, m, Tuple{String,Any}[rows...], given, ours)
     keep = Tuple{String,Any}[(n, x) for (n, x) in rows if !isempty(ident(n))]
+    own_ids = Set{String}(ident(n) for (n, _) in keep)
+    for (sym, val) in gave
+      String(sym) in own_ids || push!(keep, (replace(String(sym), '_' => ' '), Given(val)))
+    end
     return (kind=:sheet, place=item.place, n=item.n, rows=rows, results=results, gave=gave, given=keep)
   else   # :names, what a block gives
     gave = gives!(path, m, item.pairs, given, ours)
@@ -847,14 +885,28 @@ names and values that it gave.
 gives!(path::String, m::Module, rows::Vector{Tuple{String,Any}}, given, ours::Set{Symbol}) = begin
   isempty(rows) && return Pair{Symbol,Any}[]
   own = Set{String}(ident(n) for (n, _) in rows if !isempty(ident(n)))
+  has_imp = has_page_use(rows)
+  if has_imp
+    for (_, expr) in rows
+      parsed = page_use_bindings(expr)
+      parsed === nothing && continue
+      parsed.alias === nothing || push!(own, ident(String(parsed.alias)))
+      for (_, to) in parsed.bindings
+        push!(own, ident(String(to)))
+      end
+    end
+  end
+  given_needed = needed(given, rows)
+  given_ids = Set{String}(ident(n) for (n, _) in given_needed if !isempty(ident(n)))
   values = try
-    sheet_work(() -> name_values(Tuple{String,Any}[needed(given, rows)..., rows...]), path)
+    sheet_work(() -> name_values(Tuple{String,Any}[given_needed..., rows...]), path)
   catch
     Pair{String,Any}[]
   end
   last = Dict{Symbol,Any}()
   for (id, v) in values
-    String(id) in own && (last[Symbol(id)] = v)
+    s = String(id)
+    (s in own || (has_imp && !(s in given_ids))) && (last[Symbol(id)] = v)
   end
   to_set = Pair{Symbol,Any}[n => v for (n, v) in last if n in ours || !Base.invokelatest(isdefined, m, n)]
   isempty(to_set) || assign!(m, to_set)

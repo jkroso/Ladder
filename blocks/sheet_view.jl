@@ -21,7 +21,7 @@
 @use "../markdown" Kind MATH
 @use "../page/symbols" symbol_start symbols_for
 @use "../code/highlight" tokens
-@use "./sheet" SHEET Result NONE compile_names add_compiled! sheetcells parts uses tally known ident cases properties_at SHEET_PAGE
+@use "./sheet" SHEET Result NONE compile_names add_compiled! sheetcells parts uses tally known ident cases properties_at SHEET_PAGE page_use_bindings has_page_use IMPORTS_VERSION
 @use "./calc_async" async_calc calc_slot! calc_run! safe_same CALC_GEN
 @use "./spreadsheet" SPREADSHEET spreadcells spreadtexts isformula letters answers moved
 @use "../html" escape
@@ -379,7 +379,8 @@ sheet_case(e, texts, given) = sheet_case(e, 0, texts, given)
 
 "Evaluate the rows of a sheet, reusing cached results or running on a background worker thread."
 sheet_results(e, slot_key, texts, given, at) = begin
-  key = (:sheetrun, texts, given, at)
+  imp = has_page_use(texts) || has_page_use(given) ? IMPORTS_VERSION[] : 0
+  key = (:sheetrun, texts, given, at, imp)
   hit = get(e.flows, key, nothing)
   hit !== nothing && return (hit::Vector{Result}, true)
   if !async_calc(e) || sandboxed(e.buf.path)
@@ -391,7 +392,7 @@ sheet_results(e, slot_key, texts, given, at) = begin
   local_texts = copy(texts)
   local_given = copy(given)
   file = String(e.buf.path)
-  res, fresh = calc_run!(slot, (local_texts, local_given, at),
+  res, fresh = calc_run!(slot, (local_texts, local_given, at, imp),
                          () -> Base.ScopedValues.with(() -> tally(local_texts; given=local_given, at, cache=Dict{Any,Any}()), SHEET_PAGE => file),
                          e; fallback=() -> fill(NONE, length(local_texts)))
   if fresh
@@ -429,7 +430,8 @@ sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
   # in the key, as it can change while the lines and the names over them stay the same: a design over the sheet that
   # takes a number from under it runs after the sheet, and in its place again when the page no longer gives it that number
   got = page_runs(e) && n > 0 ? run_sheet(e, n, texts) : nothing
-  cache_key = (:sheet, from, lines_slice, caret, given, at, room, got === nothing ? nothing : got[1])
+  imp = has_page_use(texts) || has_page_use(given) ? IMPORTS_VERSION[] : 0
+  cache_key = (:sheet, from, lines_slice, caret, given, at, room, got === nothing ? nothing : got[1], imp)
   sheet = get(e.flows, cache_key, nothing)
   if sheet === nothing
     rows = collect(from+1:to-1)
@@ -501,7 +503,17 @@ sheetgrid(e, from::Int, to::Int, room=e.width, n::Int=0) = begin
         end
         id_now = ident(texts[r][1])
         names_same && (names_same = (id_now == ident(prev_texts[r][1])))
-        isempty(id_now) || add_compiled!(compiled, strip(texts[r][1]))
+        if !isempty(id_now)
+          add_compiled!(compiled, strip(texts[r][1]))
+        else
+          parsed = page_use_bindings(texts[r][2])
+          if parsed !== nothing
+            parsed.alias === nothing || add_compiled!(compiled, String(parsed.alias))
+            for (_, to) in parsed.bindings
+              add_compiled!(compiled, replace(String(to), '_' => ' '))
+            end
+          end
+        end
       end
       heights = [max(tall(n), tall(x)) for (n, x) in zip(nameflows, exprs)]
       e.flows[(:sheet_prev, slot_key)] = (lines_slice, texts, name_w, space, right, size, given, chips, caret, nameflows, exprs)
@@ -1306,4 +1318,21 @@ block_tables!(::Type{SheetBlock}, e, i::Int, t::Int, under::AbstractString, out)
   rows = [String[strip(name), results[r].failed ? "" : results[r].text] for (r, (name, _)) in enumerate(texts)]
   push!(out, (first=i, last=t, under=under, rows=rows, headed=false, ranged=false))
 end
-block_names(::Type{SheetBlock}, lines) = Tuple{String,String}[row for row in parts.(lines) if !isempty(ident(row[1]))]
+block_names(::Type{SheetBlock}, lines) = begin
+  out = Tuple{String,String}[]
+  for (name, expr) in parts.(lines)
+    if !isempty(ident(name))
+      push!(out, (name, expr))
+    else
+      parsed = page_use_bindings(expr)
+      parsed === nothing && continue
+      spec = repr(parsed.spec)
+      parsed.alias === nothing || push!(out, (String(parsed.alias), "@use($spec)"))
+      for (from, to) in parsed.bindings
+        push!(out, (replace(String(to), '_' => ' '), "@use($spec).$from"))
+      end
+      parsed.splat && push!(out, ("", expr))
+    end
+  end
+  out
+end

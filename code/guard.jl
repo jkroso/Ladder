@@ -1119,7 +1119,7 @@ written(c::Context, ex) = begin
       expanded = Base.invokelatest(macroexpand, c.m, ex; recursive=false)
       return written(c, expanded)
     end
-    isdefined(@__MODULE__, :Kip) && f === Kip.var"@use" &&
+    is_use_macro(f) &&
       permit(c, Action("load code", "load a package from inside other code"))
     calling(f) === :free || permit(c, shut_action(f))
     # The macro gets its arguments as they're written, with each macro of the page's own in them expanded
@@ -1155,9 +1155,13 @@ resolve(c::Context, x) = begin
   nothing
 end
 
+"Extra `@use` macro functions treated like `Kip.@use` by the sandbox (e.g. Ladder's Markdown-aware `@use`)."
+const EXTRA_USE_MACROS = Set{Any}()
+
+"True when `f` is Kip's `@use` or a registered wrapper macro."
+is_use_macro(f) = (isdefined(@__MODULE__, :Kip) && f === Kip.var"@use") || f in EXTRA_USE_MACROS
 "True when `ex` is a line `@use …` of its own"
-is_use(c::Context, ex) = Meta.isexpr(ex, :macrocall) && isdefined(@__MODULE__, :Kip) &&
-  macro_function(c, ex.args[1]) === Kip.var"@use"
+is_use(c::Context, ex) = Meta.isexpr(ex, :macrocall) && is_use_macro(macro_function(c, ex.args[1]))
 
 """
 Run the code `ex` of a page of `c` in its module, in the sandbox, and give

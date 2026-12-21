@@ -5,6 +5,7 @@
 @use "../markdown" Kind classify MATTER TOML_MATTER MATH
 @use "../markdown" COMMENT WIDE_SETTING fence_settings
 @use "../code/guard" => Guard
+@use "../code/page_import" CURRENT_PAGE_PATH
 @use "../base" exports...
 @use "../page/page_extras" exports...
 @use "../code/sandbox" exports...
@@ -167,5 +168,7 @@ the unit. A name that the page loads or makes itself is as Julia has it.
 run_in(m::Module, code::AbstractString, path::AbstractString) = begin
   # The code of a page from a site that you don't trust runs in the sandbox: see "the sandbox" in sandbox.jl
   c = sandbox_of(m, path)
-  c === nothing ? include_string(ex -> own_units(m, ex), m, code, path) : Guard.run_code(c, code, path; map=ex -> own_units(m, ex))
+  Base.ScopedValues.with(CURRENT_PAGE_PATH => String(path)) do
+    c === nothing ? include_string(ex -> own_units(m, ex), m, code, path) : Guard.run_code(c, code, path; map=ex -> own_units(m, ex))
+  end
 end

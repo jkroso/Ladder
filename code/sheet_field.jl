@@ -28,7 +28,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" px Row width height GrowType Alignment SemanticUI describe window_of focus with_theme handled hittest rect cursor
-@use "../blocks/sheet" SHEET Given parts ident work unknown units
+@use "../blocks/sheet" SHEET Given parts ident work unknown units has_page_use IMPORTS_VERSION
 @use "../blocks/calc_async" async_calc calc_slot! calc_run! safe_same
 @use "../base" exports...
 @use "../files/file_view" exports...
@@ -300,19 +300,20 @@ end
 
 "Evaluate `rows` under a single-slot cache in `e.flows` and a coalesced background worker when async."
 eval_page_rows(e, flow_slot, calc_key, rows) = begin
+  imp = has_page_use(rows) ? IMPORTS_VERSION[] : 0
   hit = get(e.flows, flow_slot, nothing)
-  if hit isa Tuple && safe_same(hit[1], rows)
+  if hit isa Tuple && length(hit) == 3 && hit[3] == imp && safe_same(hit[1], rows)
     return (hit[2]::Dict{String,Any}, true)
   end
   if !async_calc(e) || sandboxed(e.buf.path)
     vals = sheet_work(() -> eval_rows_dict(rows), e)
-    e.flows[flow_slot] = (rows, vals)
+    e.flows[flow_slot] = (rows, vals, imp)
     return (vals, true)
   end
   cslot = calc_slot!(e, calc_key)
   snap = copy(rows)
-  vals, fresh = calc_run!(cslot, snap, () -> eval_rows_dict(snap), e; fallback=() -> Dict{String,Any}())
-  fresh && (e.flows[flow_slot] = (rows, vals))
+  vals, fresh = calc_run!(cslot, (snap, imp), () -> eval_rows_dict(snap), e; fallback=() -> Dict{String,Any}())
+  fresh && (e.flows[flow_slot] = (rows, vals, imp))
   (vals::Dict{String,Any}, fresh)
 end
 

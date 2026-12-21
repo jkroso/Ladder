@@ -568,6 +568,140 @@ reads the path from the folder that Ladder runs in.
 const SHEET_PAGE = Base.ScopedValues.ScopedValue{String}("")
 
 const USE = Symbol("@use")
+const KIP_USE = var"@use"
+const MD_EXTS = (".md", ".markdown")
+
+"""
+The evaluated variables of another Markdown page, returned by loading a `.md`
+file with `@use`. Field access (`idea.cost_per_ship`) reads a variable by its
+Julia name, and `propertynames` lists the page's variables for completion.
+"""
+struct PageVars
+  path::String
+  values::Dict{Symbol,Any}
+end
+
+Base.propertynames(p::PageVars, private::Bool=false) = sort!(collect(keys(getfield(p, :values))))
+Base.getproperty(p::PageVars, name::Symbol) = begin
+  vals = getfield(p, :values)
+  haskey(vals, name) && return vals[name]
+  name === :path && return getfield(p, :path)
+  name === :values && return vals
+  error("$(basename(getfield(p, :path))) has no variable $name")
+end
+Base.haskey(p::PageVars, k::Symbol) = haskey(getfield(p, :values), k)
+Base.getindex(p::PageVars, k::Symbol) = getproperty(p, k)
+Base.keys(p::PageVars) = keys(getfield(p, :values))
+Base.length(p::PageVars) = length(getfield(p, :values))
+Base.isequal(a::PageVars, b::PageVars) =
+  getfield(a, :path) == getfield(b, :path) && isequal(getfield(a, :values), getfield(b, :values))
+Base.:(==)(a::PageVars, b::PageVars) = isequal(a, b)
+Base.hash(p::PageVars, h::UInt) = hash(getfield(p, :values), hash(getfield(p, :path), hash(:PageVars, h)))
+Base.show(io::IO, p::PageVars) = begin
+  n = length(p)
+  print(io, basename(getfield(p, :path)), " (", n, n == 1 ? " value)" : " values)")
+end
+shown(p::PageVars) = sprint(show, p)
+
+"Bumped whenever a Markdown page's published variables change, invalidating caches that import `.md` pages."
+const IMPORTS_VERSION = Ref(0)
+
+"Task-local collector populated during a sheet row when `@use` imports variables from a Markdown page."
+const IMPORTED_IN_ROW = Base.ScopedValues.ScopedValue{Union{Nothing,Vector{Pair{Symbol,Any}}}}(nothing)
+
+is_markdown_spec(s::AbstractString) = lowercase(splitext(s)[2]) in MD_EXTS
+is_markdown_spec(_) = false
+
+"Parse `@use` arguments targeting a Markdown file. Returns `nothing` for non-Markdown targets."
+parse_page_use(args...) = begin
+  isempty(args) && return nothing
+  first = args[1]
+  spec, alias, splat = if first isa AbstractString
+    (String(first), nothing, false)
+  elseif Meta.isexpr(first, :call) && length(first.args) == 3 && first.args[1] === :(=>) &&
+         first.args[2] isa AbstractString && first.args[3] isa Symbol
+    (String(first.args[2]), first.args[3]::Symbol, false)
+  elseif Meta.isexpr(first, :...) && length(first.args) == 1 && first.args[1] isa AbstractString
+    (String(first.args[1]), nothing, true)
+  else
+    return nothing
+  end
+  is_markdown_spec(spec) || return nothing
+  bindings = Tuple{Symbol,Symbol}[]
+  for arg in args[2:end]
+    if arg isa LineNumberNode
+      continue
+    elseif arg isa Symbol
+      push!(bindings, (arg, arg))
+    elseif Meta.isexpr(arg, :call) && length(arg.args) == 3 && arg.args[1] === :(=>) &&
+           arg.args[2] isa Symbol && arg.args[3] isa Symbol
+      push!(bindings, (arg.args[2]::Symbol, arg.args[3]::Symbol))
+    elseif Meta.isexpr(arg, :...) && length(arg.args) == 1 && arg.args[1] === :exports
+      splat = true
+    else
+      error("Unsupported Markdown import syntax: $arg")
+    end
+  end
+  (; spec, alias, bindings, splat)
+end
+
+"Parse a sheet row expression if it is a top-level Markdown `@use`, or return `nothing`."
+page_use_bindings(expr::AbstractString) = begin
+  occursin("@use", expr) || return nothing
+  ex = try Meta.parse(expr, raise=false) catch; return nothing end
+  Meta.isexpr(ex, :macrocall) && ex.args[1] === USE || return nothing
+  parse_page_use(ex.args[3:end]...)
+end
+page_use_bindings(_) = nothing
+
+"True when any row in `rows` imports variables from a Markdown page."
+has_page_use(rows) = any(rows) do (_, expr)
+  expr isa AbstractString && occursin("@use", expr) && (occursin(".md", lowercase(expr)) || occursin(".markdown", lowercase(expr)))
+end
+
+"Default standalone loader hook; `code/page_import.jl` installs the live open-tab + disk loader in `__init__()`."
+const LOAD_PAGE_VARS = Ref{Any}(nothing)
+
+"Load the evaluated `PageVars` of the Markdown page at `spec`, resolved relative to `base`."
+load_page_vars(spec::AbstractString, base::AbstractString) = begin
+  f = LOAD_PAGE_VARS[]
+  f === nothing && error("Markdown page imports are not initialized")
+  Base.invokelatest(f, String(spec), String(base))
+end
+
+"Bind imported Markdown page variables into `mod` and record them for the enclosing sheet row."
+import_page_vars!(mod::Module, pv::PageVars, alias::Union{Nothing,Symbol}, bindings, splat::Bool) = begin
+  pairs = Pair{Symbol,Any}[]
+  alias === nothing || push!(pairs, alias => pv)
+  if splat
+    for (k, v) in getfield(pv, :values)
+      push!(pairs, k => v)
+    end
+  end
+  for (from, to) in bindings
+    push!(pairs, to => getproperty(pv, from))
+  end
+  isempty(pairs) || assign!(mod, pairs)
+  rec = IMPORTED_IN_ROW[]
+  rec === nothing || append!(rec, pairs)
+  pv
+end
+
+"""
+`@use` wrapper for Ladder pages and sheets: loads Markdown pages (`.md`,
+`.markdown`) as live `PageVars` and forwards all other targets to Kip.
+"""
+macro page_use(args...)
+  parsed = parse_page_use(args...)
+  parsed === nothing && return esc(Expr(:macrocall, KIP_USE, __source__, args...))
+  src = string(__source__.file)
+  base = !isempty(src) && src != "none" && isfile(src) ? dirname(realpath(src)) : ""
+  load_ex = Expr(:call, load_page_vars, parsed.spec, base)
+  if parsed.alias === nothing && isempty(parsed.bindings) && !parsed.splat
+    return load_ex
+  end
+  Expr(:call, import_page_vars!, __module__, load_ex, QuoteNode(parsed.alias), QuoteNode(Tuple(parsed.bindings)), parsed.splat)
+end
 
 """
 Run the code `ex` of a row in the module `mod` of the sheet: see `RUN_ROW`.
@@ -598,7 +732,7 @@ the modules of the pages.
 page_names(path) = nothing
 
 """
-A new module for the code of a sheet's rows, with the units and Kip's `@use`,
+A new module for the code of a sheet's rows, with the units and Ladder's `@use`,
 and the names that the window gives the code of the sheet's page: see
 `page_names`. Those come in with `using`, after the units, so a row can give
 one of them a new meaning, as it can give a unit one.
@@ -606,7 +740,7 @@ one of them a new meaning, as it can give a unit one.
 sheet_module() = begin
   mod = Module(:Sheet)
   Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :SheetUnits, units())), Expr(:using, Expr(:., :., :SheetUnits)),
-                      Expr(:const, Expr(:(=), USE, var"@use"))))
+                      Expr(:const, Expr(:(=), USE, var"@page_use"))))
   names = isempty(SHEET_PAGE[]) ? nothing : Base.invokelatest(page_names, SHEET_PAGE[])
   names isa Module && Core.eval(mod, Expr(:block, Expr(:const, Expr(:(=), :PageNames, names)), Expr(:using, Expr(:., :., :PageNames))))
   mod
@@ -717,7 +851,11 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
       ex = read(expr, compiled)
       ex isa Expr && ex.head in (:incomplete, :error) && return Result("This isn't finished", true)
       i in answers && (ex = goal(ex, ids(names))[1])   # the row shows what its own side of the = comes to
-      value = run_row(mod, ex)
+      imported = Pair{Symbol,Any}[]
+      value = Base.ScopedValues.with(() -> run_row(mod, ex), IMPORTED_IN_ROW => imported)
+      for (sym, val) in imported
+        keep!(replace(String(sym), '_' => ' '), val)
+      end
       keep!(name, value)
       show_val(value)
     catch err
@@ -767,7 +905,8 @@ begun(all, over::Int, cache) = begin
   n = over - 1
   (n >= 1 && !any(((_, expr),) -> unknown(expr) !== nothing, all[1:n])) || return nothing
   rows = all[1:n]
-  kept(cache, (:begun, rows)) do
+  imp_ver = has_page_use(rows) ? IMPORTS_VERSION[] : 0
+  kept(cache, (:begun, rows, imp_ver)) do
     chains = get!(() -> Any[], cache, :sheet_chains)
     # The rows that were worked out before, as far as they're the same as these
     k, before = 0, nothing
@@ -832,7 +971,12 @@ needed(given, rows) = begin
   for i in reverse(eachindex(given))
     name, expr = given[i]
     id = ident(name)
-    (!isempty(id) && id in want) || continue
+    if isempty(id)
+      parsed = page_use_bindings(expr)
+      parsed !== nothing && parsed.splat && (keep[i] = true)
+      continue
+    end
+    id in want || continue
     keep[i] = true
     look(expr)
   end
@@ -850,7 +994,8 @@ keeps what it laid out, so that it's forgotten with the rest.
 tally(rows; given=(), at=nothing, cache=KEPT) = begin
   given = needed(collect(given), rows)
   all = Tuple{String,Any}[given..., rows...]
-  kept(cache, (:tally, all, at)) do
+  imp_ver = has_page_use(all) ? IMPORTS_VERSION[] : 0
+  kept(cache, (:tally, all, at, imp_ver)) do
     mine(results) = results[length(given)+1:end]
     # With a row over a range, each row shows what it comes to at the two ends, or at the one place `at`
     over = range_row(all, length(given))
@@ -880,7 +1025,8 @@ cases(rows; given=(), cache=KEPT) = begin
   all = Tuple{String,Any}[given..., rows...]
   over = range_row(all, length(given))
   over == 0 && return nothing
-  kept(cache, (:cases, all)) do
+  imp_ver = has_page_use(all) ? IMPORTS_VERSION[] : 0
+  kept(cache, (:cases, all, imp_ver)) do
     prior = begun(all, over, cache)
     # Reuse one Sheet module across all range steps to avoid n+1 Module allocations and world-age bumps
     shared_mod = sheet_module()
@@ -903,7 +1049,23 @@ end
 name_values(rows) = work(rows; format=false)[2]
 
 "The names that the expression of row `r` can use: those of the rows above it, and those that the sheet has from outside it"
-known(rows, r::Int, given=()) = unique(String[strip(name) for (name, _) in Iterators.flatten((given, rows[1:r-1])) if !isempty(ident(name))])
+known(rows, r::Int, given=()) = begin
+  out = String[]
+  for (name, expr) in Iterators.flatten((given, rows[1:r-1]))
+    if !isempty(ident(name))
+      push!(out, String(strip(name)))
+    else
+      parsed = page_use_bindings(expr)
+      if parsed !== nothing
+        parsed.alias === nothing || push!(out, String(parsed.alias))
+        for (_, to) in parsed.bindings
+          push!(out, replace(String(to), '_' => ' '))
+        end
+      end
+    end
+  end
+  unique(out)
+end
 
 """
 The names of the parts of a value that the expression of row `r` can read
@@ -916,7 +1078,8 @@ come to is kept in `cache`, as `tally` keeps it.
 properties_at(rows, r::Int, path; given=(), cache=KEPT) = begin
   above = Tuple{String,Any}[rows[1:r-1]...]
   all = Tuple{String,Any}[needed(collect(given), [above; ("", path[1])])..., above...]
-  kept(cache, (:properties, all, path)) do
+  imp_ver = has_page_use(all) ? IMPORTS_VERSION[] : 0
+  kept(cache, (:properties, all, path, imp_ver)) do
     values = Dict(work(all)[2])
     id = ident(path[1])
     haskey(values, id) || return nothing
@@ -953,5 +1116,6 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
   run_row(mod, g === nothing ? ex : g[1])
 end
 
-export SHEET, Result, NONE, opens_card, result_of_value, Given, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
-       sheet_module, page_names, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE
+export SHEET, Result, NONE, opens_card, result_of_value, Given, PageVars, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
+       sheet_module, page_names, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE,
+       var"@page_use", load_page_vars, LOAD_PAGE_VARS, IMPORTS_VERSION, page_use_bindings, has_page_use, is_markdown_spec, parse_page_use

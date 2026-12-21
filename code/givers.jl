@@ -4,7 +4,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ui hide_tooltip! redraw_in!
 @use "../markdown" Kind
-@use "../blocks/sheet" SHEET Given name_values ident sheetcells parts assign!
+@use "../blocks/sheet" SHEET Given name_values ident sheetcells parts assign! IMPORTS_VERSION has_page_use
 @use "../blocks/calc_async" CalcSlot async_calc calc_slot! calc_run! calc_done_count safe_same
 @use "../base" exports...
 @use "../blocks/sheet_view" exports...
@@ -16,6 +16,7 @@
 @use "../window/showed_before" note_place!
 @use "../blocks/columns_view" item_under
 @use "./run_code" made_workspace
+@use "./page_import" publish_page_vars!
 @use "../blocks/sleep" given_names given_version
 
 export NO_GIVERS, block_givers!, block_names_ver, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
@@ -615,9 +616,10 @@ sheet_given(e, upto::Int) = begin
   given, spots = given_and_sums(e, upto, true)
   foreach(((_, code, n),) -> made(e, code, n), spots)
   ver = block_names_ver(e)
+  imp = IMPORTS_VERSION[]
   slot = (:sheet_given, b.path, upto)
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == (b.version, sums_run[], ver, CODE_RUNS[]) && return hit[2]
+  hit isa Tuple && hit[1] == (b.version, sums_run[], ver, CODE_RUNS[], imp) && return hit[2]
   values = get(e.nodes, (:sum_values, b.path), nothing)
   out = Tuple{String,Any}[given...]
   if values !== nothing
@@ -629,7 +631,7 @@ sheet_given(e, upto::Int) = begin
   end
   # What the page's `julia` code made comes first, so that a sum or a row over the sheet with the same name takes the name
   out = Tuple{String,Any}[code_given(e, made_workspace(e))..., out...]
-  e.flows[slot] = ((b.version, sums_run[], ver, CODE_RUNS[]), out)
+  e.flows[slot] = ((b.version, sums_run[], ver, CODE_RUNS[], imp), out)
   out
 end
 
@@ -695,22 +697,23 @@ inline_given!(e) = begin
   isempty(given) && return nothing
   path = e.buf.path
   slot_key = (:name_values, path)
+  imp = has_page_use(given) ? IMPORTS_VERSION[] : 0
   hit = get(e.flows, slot_key, nothing)
-  values, fresh = if hit isa Tuple && safe_same(hit[1], given)
+  values, fresh = if hit isa Tuple && length(hit) == 3 && hit[3] == imp && safe_same(hit[1], given)
     (hit[2], true)
   elseif !async_calc(e) || sandboxed(path)
     v = sheet_work(() -> name_values(given), e)
-    e.flows[slot_key] = (given, v)
+    e.flows[slot_key] = (given, v, imp)
     (v, true)
   else
     cslot = calc_slot!(e, (:inline_given_calc, path))
     snap = copy(given)
-    v, ok = calc_run!(cslot, snap, () -> name_values(snap), e; fallback=() -> Pair{String,Any}[])
-    ok && (e.flows[slot_key] = (given, v))
+    v, ok = calc_run!(cslot, (snap, imp), () -> name_values(snap), e; fallback=() -> Pair{String,Any}[])
+    ok && (e.flows[slot_key] = (given, v, imp))
     (v, ok)
   end
   fresh || return get(e.nodes, (:inline_given_hash, path), nothing)
-  h = hash(given)
+  h = hash((given, imp))
   m = workspace(e)
   last_inj = get(e.nodes, (:inline_given_injected, path), nothing)
   last_inj isa Tuple && last_inj[1] === m && last_inj[2] == h && return h
@@ -733,6 +736,15 @@ inline_given!(e) = begin
   end
   e.nodes[(:inline_given_hash, path)] = h
   e.nodes[(:inline_given_injected, path)] = (m, h)
+  pub = Pair{Symbol,Any}[Symbol(id) => val for (id, val) in values]
+  sv = get(e.nodes, (:sum_values, path), nothing)
+  if sv !== nothing
+    for ((code, _), val) in sv
+      sn = sum_name(code)
+      sn === nothing || push!(pub, sn => val)
+    end
+  end
+  publish_page_vars!(e, pub)
   h
 end
 
