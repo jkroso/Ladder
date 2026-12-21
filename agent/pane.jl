@@ -35,7 +35,7 @@
 @use "../page/caret_span" caret_span
 @use "../markdown" Kind words
 
-export PaneField, PaneReply, PaneWaiting, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
+export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
        pane_waiting, waiting_row, waiting_about, waiting_changed, context_mark, changed_words, WAITING_LINES, WAITING_ABOUT,
        pane_field!, reply_editor, talk_on_page, talk_zoom, page_symbols,
        pane_style!, page_inked, pane_layout!, show_reply!, pane_key!, session!, pane_agent!,
@@ -78,6 +78,11 @@ end
 struct PaneWaiting
   pane::AgentPane
   it::WordsWaiting
+end
+
+"Words that you gave the agent in the pane `pane`, as the owner of the editor that shows them: see `said_editor`"
+struct PaneSaid
+  pane::AgentPane
 end
 
 "The editor of the words that you type to the agent, which the pane `p` of the window of `e` shows: lines that no file holds"
@@ -198,8 +203,9 @@ owner_key!(o::PaneField, e, w, K, command, select) = begin
   pane_key!(p, w, K, command)
 end
 
-# In a reply of the agent, no key is the reply's own
+# In a reply of the agent, no key is the reply's own, and none is in the words that you gave it
 owner_key!(o::PaneReply, e, w, K, command, select) = pane_key!(o.pane, w, K, command)
+owner_key!(o::PaneSaid, e, w, K, command, select) = pane_key!(o.pane, w, K, command)
 
 """
 What a key does in any part of the agent's pane `p`: `handled` when the key
@@ -1610,7 +1616,7 @@ resume_session!(p::AgentPane, x::EarlierSession) = begin
   p.error = ""
   field!(p, "")
   empty!(p.open)
-  filter!(((k, _),) -> !(k isa Tuple && k[1] == :reply), p.parts)
+  filter!(((k, _),) -> !(k isa Tuple && k[1] in (:reply, :said)), p.parts)
   p.scroll.offset, p.follow = 0px, true
   resume!(s, x)
   try
@@ -1876,7 +1882,7 @@ new_session!(p::AgentPane) = begin
   p.session = nothing
   p.error = ""
   empty!(p.open)
-  filter!(((k, _),) -> !(k isa Tuple && k[1] in (:reply, :waiting)), p.parts)
+  filter!(((k, _),) -> !(k isa Tuple && k[1] in (:reply, :said, :waiting)), p.parts)
   p.scroll.offset, p.follow = 0px, true
   redraw_in!(editor(p), SOON)
   nothing
@@ -2209,13 +2215,76 @@ context_mark(e, icon, words, name) =
 "What the mark of the `n` replies of the agent that you changed says"
 changed_words(n) = "Your changes to $(n == 1 ? "a reply" : "$n replies")"
 
-"Your words to the agent, at the right of the pane on a shape of their own, under what the window showed then"
-talk_row(p::AgentPane, e, it::YouSaid, room) = begin
+"""
+The editor of the words `words` that you gave the agent of the pane `p`, which
+the talk shows, kept under `key`. It shows them as a page that's never
+changed, like the agent's replies: a drag selects them, and ⌘C copies them.
+"""
+said_editor(p::AgentPane, e, words, key) = get!(p.parts, (:said, objectid(key))) do
+  sub = small_editor(PaneSaid(p), Buffer(lines=String.(split(words, '\n')), fixed=true, reading=true), parent=p)
+  host!(sub, e)
+  sub
+end
+
+"How far right the widest line that the editor `sub` laid out goes, or nothing when a part of it isn't text, like a table"
+said_wide(sub) = begin
+  wide = 0px
+  for it in sub.layout
+    it.content isa Flow || return nothing
+    for vl in it.content.lines, seg in vl.segs
+      wide = max(wide, seg.x + seg.w)
+    end
+  end
+  wide
+end
+
+"""
+How wide the editor of your words to the agent is: what that came from, and
+the width. It's kept apart from the editor's `flows`, which a new width empties.
+See `said_words`.
+"""
+@def mutable struct SaidFit
+  from::Any = nothing
+  wide::px = 0px
+end
+
+"""
+Your words `words` to the agent of the pane `p`, on a shape of their own, no
+wider than `inside`. The shape is as wide as their widest line: they're laid
+out in all of `inside`, and then in as much of it as they took. That's done
+again only when what sets the widths of their lines changed.
+"""
+said_words(p::AgentPane, e, words, key, inside) = begin
+  sub = said_editor(p, e, words, key)
+  w = window_of(e)
+  (w !== nothing && w.focus === sub) || (sub.buf.reading = true)
+  pane_style!(sub, e)
+  b = sub.buf
+  fit = state_of(sub, SaidFit)
+  from = (b.version, inside, sub.zoom, sub.font, sub.plain, sub.plain ? (b.caret, b.anchor) : nothing)
+  if fit.from != from
+    pane_layout!(sub, inside)
+    wide = said_wide(sub)
+    fit.from, fit.wide = from, wide === nothing ? inside : min(inside, px(ceil(num(wide))) + 1px)
+  end
+  room = fit.wide
+  pane_layout!(sub, room)
+  tall = isempty(sub.layout) ? 0px : lowest(sub, sub.layout)
+  Box(padding(13px, 8px), radius(12px), background(on_glass(0.09)), name="Your words",
+      Box(fixed(room), height(tall), Alignment.Start, node!(Document, sub, :document)))
+end
+
+"""
+Your words to the agent, at the right of the pane on a shape of their own,
+under what the window showed then. `key` is what the editor of the words is
+kept under: `it`, or what holds the words when `it` was made for this frame.
+"""
+talk_row(p::AgentPane, e, it::YouSaid, room, key=it) = begin
   inside = min(room * 0.86, 520px) - 26px
   about = isempty(it.about) ? () : (context_mark(e, "file-earmark-text", shortened(pane_face(e, colours.faint; size=11.5px), it.about, inside), "Shown then"),)
   pictures = isempty(it.pictures) ? () :
     (Row(Alignment.End, child_gap=8px, padding(2px, 0px, 2px, 0px), name="Your pictures", (small_picture(path, PICTURE_TALL * talk_zoom(e)) for path in it.pictures)...),)
-  words = isempty(it.words) ? () : (Box(padding(13px, 8px), radius(12px), background(on_glass(0.09)), words_block(e, it.words, colours.ink, inside; size=REPLY_SIZE)),)
+  words = isempty(it.words) ? () : (said_words(p, e, it.words, key, inside),)
   changes = it.changed == 0 ? () : (context_mark(e, "pencil", changed_words(it.changed), "Your changes"),)
   Column(width(grow=grow), Alignment.End, child_gap=3px, padding(6px, 0px, 2px, 0px), name="You said",
     about..., changes..., pictures..., words...)
@@ -2292,7 +2361,7 @@ talk_row(p::AgentPane, e, it::RanBeside, room) = begin
         Box(fixed(16px), height(16px), Alignment.Center, justify=Alignment.Center, Spinner(size=12px)),
         Box(label("Running $(first(split(it.words)))", 13px * talk_zoom(e), color=colours.dim))) :
     it.bad ? words_block(e, it.reply.text, PICK_FAILED, room; size=12.5px) : talk_row(p, e, it.reply, room)
-  Column(width(grow=grow), Alignment.Start, child_gap=10px, name="Ran beside", talk_row(p, e, YouSaid(words=it.words), room), answer)
+  Column(width(grow=grow), Alignment.Start, child_gap=10px, name="Ran beside", talk_row(p, e, YouSaid(words=it.words), room, it), answer)
 end
 
 "A step of the agent as a line: a ring that turns while it's under way, and then the icon of its tool"
@@ -3707,7 +3776,7 @@ load_talk!(p::AgentPane, e) = begin
   p.kept, p.stamp = s.version, mtime(p.file)
   p.parts[:before] = kept.before
   empty!(p.open)
-  filter!(((k, _),) -> !(k isa Tuple && k[1] == :reply), p.parts)
+  filter!(((k, _),) -> !(k isa Tuple && k[1] in (:reply, :said)), p.parts)
   p.follow = true
   p
 end
@@ -3856,8 +3925,8 @@ chat_tick!(e) = begin
         s.version != p.kept && keep_talk!(p)
         p.seen = s.version   # nothing shows it, so what it says isn't news to the window: see `outdated`
         # Drop cached per-reply sub-editors while hidden and untabbed; they rebuild on reopen
-        any(k -> k isa Tuple && first(k) == :reply, keys(p.parts)) &&
-          filter!(kv -> !(kv.first isa Tuple && first(kv.first) == :reply), p.parts)
+        any(k -> k isa Tuple && first(k) in (:reply, :said), keys(p.parts)) &&
+          filter!(kv -> !(kv.first isa Tuple && first(kv.first) in (:reply, :said)), p.parts)
         continue
       end
     end

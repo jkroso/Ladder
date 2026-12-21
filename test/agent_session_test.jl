@@ -518,6 +518,44 @@ try
     @test ok && kept.items[2].saw === nothing && kept.items[3].changed == 1
   end
 
+  @testset "A drag selects the words that you gave the agent, ⌘C copies them, and a key changes nothing" begin
+    folder = joinpath(dir, "yours")
+    mkpath(folder)
+    said = joinpath(folder, "Yours.chat")
+    s = K.AgentSession(agent="Claude", dir=folder)
+    push!(s.items, K.YouSaid(words="Bend the sheet\nand check the bow"), K.AgentReply(text="It bows.", whole=true, n=1))
+    write(said, K.talk_text(s))
+    K.open!(e, said)
+    frames(w, 4)
+    p = e.nodes[(:chat, said)]
+    sub = p.parts[(:said, objectid(p.session.items[1]))]
+    @test K.owner_of(sub) isa K.PaneSaid && sub.buf.fixed && sub.buf.lines == ["Bend the sheet", "and check the bow"]
+    # The shape is as wide as the longest line and the room round it, no wider
+    shape = named("Your words")
+    @test shape !== nothing && sub.width == K.px(ceil(K.num(K.said_wide(sub)))) + 1px && shape.width == sub.width + 26px
+    # A drag from the start of the first line to the end of the last selects all of the words
+    spot(i, right) = begin
+      it = K.item(sub, i)
+      vl = right ? last(it.content.lines) : first(it.content.lines)
+      x = right ? last(vl.segs).x + last(vl.segs).w + 2px : 1px
+      (sub.origin[1] + x, sub.origin[2] + it.top + it.content.above + vl.top + vl.high / 2)
+    end
+    (; at) = drive(w, latest=true)
+    at(spot(1, false))
+    w.keys |= Keys.mouse_left; onkey(w, KeyPress{Keys.mouse_left}(0, w)); frames(w, 1)
+    at(spot(2, true))
+    w.keys ⊻= Keys.mouse_left; onkey(w, KeyRelease{Keys.mouse_left}(0, w)); frames(w, 2)
+    @test w.focus === sub && minmax(sub.buf.anchor, sub.buf.caret) == ((1, 0), (2, 17))
+    key(Keys.c, Keys.cmd)
+    @test clipboard(w) == "Bend the sheet\nand check the bow"
+    # The words never change: what you type goes nowhere
+    typed("x"); key(Keys.backspace)
+    @test sub.buf.lines == ["Bend the sheet", "and check the bow"] && p.session.items[1].words == "Bend the sheet\nand check the bow"
+    # Each frame shows the same editor of the words
+    frames(w, 3)
+    @test p.parts[(:said, objectid(p.session.items[1]))] === sub && count(k -> k isa Tuple && first(k) == :said, keys(p.parts)) == 1
+  end
+
   @testset "A chart in what the agent says shows its buttons while the mouse is on it, as on a page, and a click on one opens its list" begin
     sub = reply_shown(joinpath(dir, "chart"), """
       | Chip | Rent |

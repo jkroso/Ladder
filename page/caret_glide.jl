@@ -235,7 +235,9 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   win_mouse = w === nothing ? (0px, 0px) : w.mouse
   win_keys = w === nothing ? Keys() : w.keys
   has_pair = !(caretless(b) || readonly(b)) && win_focus && caret_pair(e) !== nothing
-  line_rect = doc_line_band(e, text_top, b.caret[1])
+  # The band is kept from the top of the text, not of the window. A part of the page that only moved, as in a list
+  # that scrolls, keeps its key then, so the window can move what it drew and not draw it again. See `paint_dirty`.
+  line_rect = doc_line_band(e, 0px, b.caret[1])
   sheet_geom = doc_sheet_geom(e, b.caret[1])
   ks_id = objectid(kinds(b))
   opens_id = b.view == :code ? objectid(string_opens(b)) : UInt(0)
@@ -298,8 +300,10 @@ paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
   prev.caret_rect !== nothing && push!(out, prev.caret_rect)
   cur.caret_rect !== nothing && cur.caret_rect != prev.caret_rect && push!(out, cur.caret_rect)
   if prev.ver != cur.ver || prev.caret[1] != cur.caret[1]
-    push!(out, prev.line_rect)
-    cur.line_rect != prev.line_rect && push!(out, cur.line_rect)
+    # The bands are kept from the top of the text: see `paint_key`. A page that moved has its whole box drawn again anyway.
+    on_screen((x, y, wide, tall)) = (x, y + num(ui.top), wide, tall)
+    push!(out, on_screen(prev.line_rect))
+    cur.line_rect != prev.line_rect && push!(out, on_screen(cur.line_rect))
   end
   out
 end
