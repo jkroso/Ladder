@@ -18,7 +18,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        chat_shown, code_offered, code_start, complete!, design_field_of, escaped, folder_pages,
        follow_wiki!, hiding_named, same_settings!, ispicture, mark_colour, markdown_app, name_at,
        name_notes, page_covered, page_given, page_text, page_then, part_lines, part_texts,
-       plain_name, planned_tasks, redraw_windows!, run_in, run_sum, running_code, selected,
+       plain_name, planned_tasks, redraw_windows!, run_in, run_sum, running_code, as_running, selected,
        sheet_given, sheet_html, sheet_work, shown_buffers, standing, text_left, tick!, tick_page!,
        tip_code, todos_then, value_parts, visit!, wiki_offered, wiki_path, worked, write_blocks!,
        item_room, pick_look, pick_room, own_card, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
@@ -291,6 +291,9 @@ function run_sum end
 
 "Run `f` with the module of the page's code, for code that the window `e` runs in it now"
 function running_code end
+
+"Run `f`, which runs code of the page that the window `e` shows, with `e` as `RUNNING_WINDOW[]`. It can run in any thread."
+function as_running end
 
 "The part of line `i` that's selected, as columns, and whether the selection goes on past it"
 function selected end

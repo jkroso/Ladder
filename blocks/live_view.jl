@@ -229,14 +229,14 @@ end
 "The value that the code that `evaluate` ran last gave, for the node that shows it. It's nothing when the code went wrong. It's forgotten once it's asked for."
 last_value(e) = (r = state_of(e, RunningBlock); v = r.value; r.value = nothing; v)
 
-"Worker-thread portion of `evaluate_async`: runs only Julia code in `m` with task-local `CURRENT_LIVE` tracking."
-evaluate_async_worker(m::Module, code::String, path::String, dir::String, key) = begin
+"Worker-thread portion of `evaluate_async`: runs only Julia code in `m`, for the window `e`, with task-local `CURRENT_LIVE` tracking."
+evaluate_async_worker(e, m::Module, code::String, path::String, dir::String, key) = begin
   readers = Set{Symbol}()
   lock(LIVE_EVAL_LOCK) do
     Base.ScopedValues.with(DESCRIBING => nothing, CURRENT_LIVE => (key=key, readers=readers)) do
       try
         value = in_folder(dir) do
-          Base.invokelatest(run_in, m, code, path)
+          as_running(() -> Base.invokelatest(run_in, m, code, path), e)
         end
         (ok=true, value=value, err=nothing, readers=readers)
       catch err
@@ -300,7 +300,7 @@ evaluate_async(e, code::String, key) = begin
         try
           still_wanted = lock(() -> safe_same(slot.want_key, calc_key), slot.lock)
           if still_wanted
-            out = merge(evaluate_async_worker(m, code, run_path, dir, key), (; start_gens))
+            out = merge(evaluate_async_worker(e, m, code, run_path, dir, key), (; start_gens))
             lock(slot.lock) do
               if safe_same(slot.want_key, calc_key)
                 slot.done_key = calc_key

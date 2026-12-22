@@ -315,8 +315,27 @@ window_call(key::String, name::Symbol, given::Module) = (args...; kw...) -> on_m
   Base.invokelatest(Base.invokelatest(getglobal, from, name), args...; kw...)
 end
 
-"The window whose page's code runs now, or nothing between runs"
-const RUNNING_WINDOW = Ref{Any}(nothing)
+"The window that `as_running` runs code for, in the task that it runs in and in the tasks that the code starts"
+const RUNNING = Base.ScopedValues.ScopedValue{Base.RefValue{Any}}(Ref{Any}(nothing))
+
+"""
+The window whose page's code runs now, or nothing between runs: `RUNNING_WINDOW[]`.
+Each thread has its own, as a `ui` block runs in a thread of its own while
+the main thread can run the code of another window.
+"""
+struct RunningWindow end
+Base.getindex(::RunningWindow) = RUNNING[][]
+Base.setindex!(::RunningWindow, e) = (RUNNING[][] = e)
+const RUNNING_WINDOW = RunningWindow()
+
+as_running(f, e) = begin
+  now = Ref{Any}(e)
+  try
+    Base.ScopedValues.with(f, RUNNING => now)
+  finally
+    now[] = nothing   # a task that the code started can go on after it, and no code of the window runs then
+  end
+end
 
 "The window in front, as macOS last said, or nothing"
 const FRONT_WINDOW = Ref{Any}(nothing)
@@ -330,13 +349,7 @@ running_code(f, e) = begin
   foreign(e.buf.path) && error("An email runs no code.")
   m = workspace(e)
   isempty(e.buf.path) || (PAGE_WINDOWS[page_key(e.buf.path)] = e)
-  was = RUNNING_WINDOW[]
-  RUNNING_WINDOW[] = e
-  try
-    f(m)
-  finally
-    RUNNING_WINDOW[] = was
-  end
+  as_running(() -> f(m), e)
 end
 
 """

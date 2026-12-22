@@ -1112,6 +1112,39 @@ end
   end
 end
 
+@testset "Async ui blocks: the code knows its window" begin
+  dir = mktempdir()
+  doc = joinpath(dir, "picker.md")
+  write(doc, """
+    ```ui
+    @use "$(joinpath(dirname(@__DIR__), "code/run_code.jl"))" RUNNING_WINDOW
+    @use "$(joinpath(dirname(@__DIR__), "code/givers.jl"))" find_page_given
+    sleep(0.1)
+    p = RUNNING_WINDOW[]
+    Text(p === nothing ? "No window" : "Picked " * find_page_given(p, "ship_model").expr)
+    ```
+
+    The model is !`ship_model = 4`.
+    """)
+  was_async = K.PAGE_ASYNC[]
+  try
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(doc)
+    w = Window(e, size=(900px, 600px))
+    try
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=20.0)
+      Base.invokelatest(frame, w)
+      @test any(t -> startswith(t, "Picked") && occursin("4", t), collect_text(scene(w)))
+      @test K.RUNNING_WINDOW[] === nothing
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_ASYNC[] = was_async
+    rm(dir; recursive=true, force=true)
+  end
+end
+
 @testset "Async ui blocks: reads!(e, :theme) re-evaluates on theme! change" begin
   dir = mktempdir()
   warm = joinpath(dir, "warm.md")
