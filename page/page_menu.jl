@@ -264,7 +264,8 @@ host_menu!(e::Editor, w) = (context_menu!(e, w); true)
 "Show the menu for what the mouse is over: the page, what a piece of its code came to, or a file in the sidebar"
 context_menu!(e, w) = begin
   # The text is the editor's own node, so the mouse can be over it and not over the area around it
-  onpage = ishovered(node!(Document, e, :document)) || ishovered(node!(Page, e, :page))
+  # A part like a link card or a picture hangs from the editor and not from the text, so the page asks for it by itself
+  onpage = ishovered(node!(Document, e, :document)) || ishovered(node!(Page, e, :page)) || any(it -> it.content isa Live && ishovered(it.content.node), e.layout)
   onpage && return page_menu!(e, w)
   # The click on a small editor, like the box that you type to an agent in, comes to the window's editor too
   open_menu(w) === nothing || return nothing

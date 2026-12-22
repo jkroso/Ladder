@@ -351,6 +351,9 @@ end
 
 link_shows!(e, url::AbstractString) = !leaves_links(url) && site_shows!(e, url)
 
+"True when a link to the web address `url`, in a page of your own, shows in the window and not in your browser"
+link_stays(e, url::AbstractString) = reads_here(e, url) || (site_folder(url) !== nothing && !leaves_links(url))
+
 "A page that the window of `e` has asked a web server for"
 mutable struct PageAsked
   address::String      # as it was asked for, with what follows a #

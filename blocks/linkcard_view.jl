@@ -6,7 +6,8 @@
 # the site's icon. The line's own text shows again while the caret is on it,
 # as a picture's does. A click on the card with ⌘ held opens its address in
 # the browser. In a page that's never changed, a click opens it with no key
-# held. Any other click puts the caret on the line.
+# held. Any other click puts the caret on the line. A right-click has the items
+# of a link in its menu: see page/object_menu.jl.
 #
 # What's at the address decides what the line shows. An address whose name
 # ends as a picture's, a video's, a sound's or a table's does, like .png, shows
@@ -32,7 +33,7 @@
 @use "../base" exports...
 
 export BROWSER, cards_dir, LinkCard, CARD_TITLE, CARD_WORDS, CARD_SOURCE, CARD_LINE, CARD_PAD, card_tall,
-       shortened, covered, online, card_picture, NOT_CARDS, card_address, card_item, opening, card_html
+       shortened, covered, online, card_picture, NOT_CARDS, card_address, card_item, opening, open_card!, card_html
 
 push!(BLOCK_ICONS, "globe")
 
@@ -165,7 +166,10 @@ cursor(c::LinkCard) = opening(c) ? :hand : :arrow
 # A click with ⌘ held opens the address. Any other click goes to the page, which puts the caret on the card as a whole.
 # The address shows in Ladder when its site has a viewer of its own that takes links, and in your browser otherwise.
 onkey(c::LinkCard, ev::KeyPress{Keys.mouse_left}) =
-  opening(c) ? (link_shows!(editor(c), c.card.url) || BROWSER[](c.card.url); handled) : click_page!(c, ev)
+  opening(c) ? (open_card!(c); handled) : click_page!(c, ev)
+
+"Open the address of the card `c`"
+open_card!(c::LinkCard) = (link_shows!(editor(c), c.card.url) || BROWSER[](c.card.url); nothing)
 
 """
 The HTML of the line `text` when it shows a card: the card as a link in a box.

@@ -277,7 +277,7 @@ A kind of block can have levels of abstraction of its own, above its lines and i
 Right-click anything on a page, and a menu shows what you can do with that thing. Each item has an icon, and the keys that do the same are at its right. The menu starts with what's under the mouse, then has the block that it's in, and then the page:
 
 - **Words** can be cut, copied, made bold or italic, commented on, or turned into a heading, a list, a to-do item or a quote with Turn Into.
-- **A link** opens, or goes on the clipboard. **A sum** gives what it came to.
+- **A link**, or the card of a web page, opens, or goes on the clipboard. **A sum** gives what it came to.
 - **A table** takes a new row or column beside the cell, and takes one away.
 - **Code** runs, and its names go to their definitions and their uses.
 - **A chart** changes its kind, a card of a board moves to another column, a day of a calendar takes an event, and a contact takes a phone number.

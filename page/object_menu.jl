@@ -26,6 +26,9 @@
 @use "../base" exports...
 @use "../additions" exports...
 @use "../blocks/result_block" exports...
+@use "../blocks/linkcard_view" exports...
+@use "../blocks/linkcard" => Cards
+@use "../files/remote_page" link_stays
 @use "../files/media_view" exports...
 @use "./page_extras" exports...
 @use "../code/run_code" exports...
@@ -297,8 +300,21 @@ link_items(e, url::AbstractString) = begin
   mail = startswith(url, "mailto:")
   out = Any[MenuItem(mail ? "Write an Email" : "Open Link", () -> follow!(e, url); icon=mail ? "envelope" : "open"),
             MenuItem(mail ? "Copy Address" : "Copy Link", () -> copy_text!(e, mail ? chopprefix(url, "mailto:") : url); icon="link")]
+  # A link that shows in the window can open in your browser too
+  Cards.isaddress(url) && (in_browser(e.buf.path) || link_stays(e, url)) && insert!(out, 2, browser_item(url))
   !isempty(path) && ispath(path) && append!(out, (MenuItem("Copy Path", () -> copy_text!(e, path)), MenuItem("Show in Finder", () -> show_in_finder(path))))
   out
+end
+
+"The item that opens the web address `url` in your browser"
+browser_item(url) = MenuItem("Open Link in Browser", () -> BROWSER[](url); icon="globe")
+
+# A link card has the items of a link
+menu_items(c::LinkCard) = begin
+  e, url = editor(c), c.card.url
+  Any[MenuItem("Open Link", () -> open_card!(c); icon="open"),
+      (link_stays(e, url) ? (browser_item(url),) : ())...,
+      MenuItem("Copy Link", () -> copy_text!(e, url); icon="link")]
 end
 
 # --- the items of the players and the models -------------------------------------------------
@@ -539,7 +555,8 @@ object_menu(e, w, it, spell) = begin
                       MenuItem("Move Down", () -> move_thing!(e, i, 1); off=thing_beside(b, x, 1) === nothing),
                       MenuItem("Duplicate", () -> duplicate_thing!(e, i))))
       isfile(b.path) && !transcludes(b, x.first) && push!(place, MenuItem("Copy Link to Block", () -> copy_link_to_block!(e); icon="link"))
-      push!(gone, MenuItem("Delete $(thing_name(b, x))", () -> delete_thing!(e, i); danger=true))
+      name = live && it.content.node isa LinkCard ? "Link Card" : thing_name(b, x)
+      push!(gone, MenuItem("Delete $name", () -> delete_thing!(e, i); danger=true))
     end
     push!(place, MenuItem("Insert", items=insert_items(e)))
   end

@@ -270,6 +270,36 @@ K.takes_links(::LeavesLinks) = false
   K.BROWSER_FOLDER[] = was_folder
 end
 
+@testset "the menu of a card" begin
+  words() = K.menu_words(K.open_menu(w))
+  right_click(c) = (at(c); onkey(w, KeyPress{Keys.mouse_right}(0, w)); onkey(w, KeyRelease{Keys.mouse_right}(0, w)); frames())
+  choose(name) = (K.choose_item!(K.open_menu(w), name); frames())
+  caret!((1, 0))
+  paint, _, gone = lines()
+  empty!(opened); empty!(viewed)
+  right_click(card(paint))
+  @test words()[1:2] == ["Open Link", "Copy Link"] && !("Open Link in Browser" in words())
+  # The items of the page and of the card's line come after
+  @test all(in(words()), ("Select All", "Move Down", "Duplicate", "Find…", "Delete Link Card")) && e.buf.caret == (paint, 0)
+  shot("card-menu.png")
+  choose("Open Link")
+  @test opened == [PAINT]
+  right_click(card(paint)); choose("Copy Link")
+  @test clipboard(w) == PAINT
+  # A site that shows in Ladder can open in your browser too
+  was_folder = K.BROWSER_FOLDER[]
+  K.BROWSER_FOLDER[] = joinpath(dir, "web")
+  K.SITE_KINDS["gone.example.com"] = ShowsLinks
+  right_click(card(gone))
+  @test words()[1:3] == ["Open Link", "Open Link in Browser", "Copy Link"]
+  choose("Open Link in Browser")
+  @test opened == [PAINT, GONE] && isempty(viewed)
+  right_click(card(gone)); choose("Open Link")
+  @test viewed == [GONE] && opened == [PAINT, GONE]
+  delete!(K.SITE_KINDS, "gone.example.com")
+  K.BROWSER_FOLDER[] = was_folder
+end
+
 @testset "the page as HTML and the page on paper" begin
   made = K.page_html(e)
   @test occursin("<a class=\"card\" href=\"$PAINT\"><span class=\"card-words\"><strong>White paint &amp; primer, 4 L</strong>", made)
