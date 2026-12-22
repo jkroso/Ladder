@@ -206,7 +206,8 @@ end
   right_click(spot("Dice(6)")); choose("Run the Block")
   for _ in 1:200
     sleep(0.02); frames()
-    any(o -> o.given !== nothing, K.outcomes(e)) && break
+    # The lines run one after another, so the lines above can have their values before this one does
+    any(o -> o.last == i && o.given !== nothing, K.outcomes(e)) && break
   end
   m = K.made_workspace(e)
   o = only(o for o in K.outcomes(e) if o.last == i)
