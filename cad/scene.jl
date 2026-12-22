@@ -139,23 +139,36 @@ triangles that share corners, and the corners of two faces at one place
 become one of the body's `points`.
 """
 part!(points, places, triangles, normals, face, faces::Int, at::Vector{Vec3}, facing::Union{Nothing,Vector{Vec3}}, corners::Vector{Int}) = begin
-  group = collect(1:length(at))
-  for t in 1:3:length(corners)-2
+  nat = length(at)
+  ntris = length(corners) ÷ 3
+  group = collect(1:nat)
+  @inbounds for t in 1:3:length(corners)-2
     a = leader!(group, corners[t])
     group[leader!(group, corners[t+1])] = a
     group[leader!(group, corners[t+2])] = a
   end
-  point = [get!(() -> (push!(points, q); length(points)), places, q) for q in at]
-  numbers = Dict{Int,Int}()
-  for t in 1:3:length(corners)-2
+  sizehint!(places, length(places) + nat)
+  sizehint!(points, length(points) + nat)
+  point = Vector{Int}(undef, nat)
+  @inbounds for i in 1:nat
+    q = at[i]
+    point[i] = get!(() -> (push!(points, q); length(points)), places, q)
+  end
+  sizehint!(triangles, length(triangles) + ntris)
+  sizehint!(normals, length(normals) + 3 * ntris)
+  sizehint!(face, length(face) + ntris)
+  numbers = zeros(Int, nat)
+  @inbounds for t in 1:3:length(corners)-2
     a, b, c = corners[t], corners[t+1], corners[t+2]
     push!(triangles, (point[a], point[b], point[c]))
-    flat = unit(cross(at[b] .- at[a], at[c] .- at[a]))
-    for k in (a, b, c)
-      push!(normals, facing === nothing ? flat : facing[k])
+    if facing === nothing
+      flat = unit(cross(at[b] .- at[a], at[c] .- at[a]))
+      push!(normals, flat, flat, flat)
+    else
+      push!(normals, facing[a], facing[b], facing[c])
     end
     lead = leader!(group, a)
-    f = get(numbers, lead, 0)
+    f = numbers[lead]
     f == 0 && (f = numbers[lead] = (faces += 1))
     push!(face, f)
   end
@@ -232,29 +245,53 @@ triangle is part of, from 1.
 """
 Shape(name, points::Vector{Vec3}, triangles::Vector{NTuple{3,Int}}, normals::Vector{Vec3}, face::Vector{Int}) = begin
   # A face is flat when the surface faces one way at every corner of it
-  first_way = Dict{Int,Vec3}()
-  flats = fill(true, maximum(face, init=0))
-  for (i, f) in enumerate(face), k in 1:3
-    n = normals[3i-3+k]
-    dot(get!(first_way, f, n), n) > LEVEL || (flats[f] = false)
+  nfaces = maximum(face, init=0)
+  first_way = Vector{Vec3}(undef, nfaces)
+  seen_face = falses(nfaces)
+  flats = fill(true, nfaces)
+  @inbounds for (i, f) in enumerate(face)
+    base = 3i - 3
+    for k in 1:3
+      n = normals[base + k]
+      if !seen_face[f]
+        seen_face[f] = true
+        first_way[f] = n
+      elseif flats[f] && dot(first_way[f], n) <= LEVEL
+        flats[f] = false
+      end
+    end
   end
-  # The triangles on each side of every side of a triangle
-  sides = Dict{NTuple{2,Int},Vector{NTuple{2,Int}}}()   # the two corners → (triangle, which corner the side starts at)
-  for (i, t) in enumerate(triangles), k in 1:3
-    a, b = t[k], t[mod1(k + 1, 3)]
-    push!(get!(() -> NTuple{2,Int}[], sides, minmax(a, b)), (i, k))
+  # The two faces on each side of every side of a triangle: (f1, 0) for 1 user, (f1, f2) for 2, (f1, -1) for 3+
+  sides = Dict{NTuple{2,Int},NTuple{2,Int}}()
+  sizehint!(sides, (length(triangles) * 3) ÷ 2 + 8)
+  @inbounds for (i, t) in enumerate(triangles)
+    fi = face[i]
+    a, b, c = t[1], t[2], t[3]
+    for (u, v) in ((a, b), (b, c), (c, a))
+      key = u < v ? (u, v) : (v, u)
+      prev = get(sides, key, (0, 0))
+      sides[key] = prev[1] == 0 ? (fi, 0) : prev[2] == 0 ? (prev[1], fi) : (prev[1], -1)
+    end
   end
-  low = isempty(points) ? (0.0, 0.0, 0.0) : reduce((a, b) -> min.(a, b), points)
-  high = isempty(points) ? (0.0, 0.0, 0.0) : reduce((a, b) -> max.(a, b), points)
-  Shape(name, points, normals, triangles, face, flats, edges(points, sides, face), low, high)
+  low = (0.0, 0.0, 0.0)
+  high = (0.0, 0.0, 0.0)
+  if !isempty(points)
+    @inbounds low = high = points[1]
+    @inbounds for i in 2:length(points)
+      p = points[i]
+      low = min.(low, p)
+      high = max.(high, p)
+    end
+  end
+  Shape(name, points, normals, triangles, face, flats, edges(points, sides), low, high)
 end
 
 "The edges of a body: each run of sides of triangles that has the same two faces on its two sides"
-edges(points, sides, face) = begin
+edges(points, sides) = begin
   # Each side that's on an edge, by the two faces that it parts. A side with one triangle is the rim of an open sheet.
   runs = Dict{NTuple{2,Int},Vector{NTuple{2,Int}}}()
-  for (key, users) in sides
-    pair = length(users) == 2 ? minmax(face[users[1][1]], face[users[2][1]]) : (face[users[1][1]], 0)
+  for (key, (f1, f2)) in sides
+    pair = f2 > 0 ? (f1 < f2 ? (f1, f2) : (f2, f1)) : (f1, 0)
     pair[1] == pair[2] && continue
     push!(get!(() -> NTuple{2,Int}[], runs, pair), key)
   end

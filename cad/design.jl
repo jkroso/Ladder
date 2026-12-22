@@ -63,46 +63,183 @@ mutable struct Model
   joined::Dict{Int,Int}             # where several steps that can be taken back are one change: how many there are, by how many steps could be taken back after them
   rejoined::Dict{Int,Int}           # the same for steps that can be done again, by how many could be done again before them
   props_cache::Any                  # cached `(version, properties, len, materials, len, result)` for `properties(m)`
+  readonly::Bool                    # true for display-only `view` blocks: skips editor-only RPCs and hidden bodies
+  shapes_got::Any                   # `shapes_of` once at least "standard" shapes have arrived
+  looks_got::Any                    # `shapes_of` once `appearance.list` has arrived
+  props_got::Int                    # `asked` once `component.properties` has arrived
+  mats_got::Int                     # `asked` once `material.list` has arrived
 end
 
 Model(path) = Model(path, nothing, "", "", JSON.Object(), Shape[], nothing, Dict{String,Vec3}(), Dict{String,Float64}(), Any[],
                     Any[], nothing, true, false, Any[], 0, nothing,
-                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], JSON.Object(), Any[], Dict{Int,Int}(), Dict{Int,Int}(), nothing)
+                    Dict{Int,JSON.Object}(), Any[], Dict{String,JSON.Object}(), 0, 0, "", 0.0, Any[], JSON.Object(), Any[], Dict{Int,Int}(), Dict{Int,Int}(), nothing,
+                    false, nothing, nothing, 0, 0)
+
+"True once the model has its shapes and appearances (or an error) ready to draw, without waiting for refinement or physical properties"
+visual_ready(m::Model) = !isempty(m.problem) || (m.shapes_of !== nothing && m.shapes_got == m.shapes_of && m.looks_got == m.shapes_of)
+
+"True once the model has its physical properties and materials (or an error) ready for page formulas, without waiting for mesh refinement"
+props_ready(m::Model) = !isempty(m.problem) || (!isempty(m.doc) && m.props_got == m.asked && m.mats_got == m.asked)
+
+"CRC-32 of `data` via system zlib"
+crc32(data::Vector{UInt8}) = isempty(data) ? UInt32(0) :
+  UInt32(ccall((:crc32, Zips.libz), Culong, (Culong, Ptr{UInt8}, Cuint), Culong(0), data, Cuint(length(data))))
+
+"Write a minimal uncompressed (STORE) ZIP file at `dest` from `(name, bytes)` pairs"
+write_store_zip(dest::AbstractString, files::Vector{Tuple{String,Vector{UInt8}}}) = begin
+  open(dest, "w") do io
+    central = IOBuffer()
+    for (name, data) in files
+      nb = Vector{UInt8}(codeunits(name))
+      c = crc32(data)
+      sz = UInt32(length(data))
+      offset = UInt32(position(io))
+      # Local file header
+      write(io, UInt32(0x04034b50), UInt16(20), UInt16(0), UInt16(0), UInt16(0), UInt16(0), c, sz, sz, UInt16(length(nb)), UInt16(0))
+      write(io, nb, data)
+      # Central directory header
+      write(central, UInt32(0x02014b50), UInt16(20), UInt16(20), UInt16(0), UInt16(0), UInt16(0), UInt16(0), c, sz, sz,
+            UInt16(length(nb)), UInt16(0), UInt16(0), UInt16(0), UInt16(0), UInt32(0), offset)
+      write(central, nb)
+    end
+    cd_offset = UInt32(position(io))
+    cd = take!(central)
+    write(io, cd)
+    n = UInt16(length(files))
+    write(io, UInt32(0x06054b50), UInt16(0), UInt16(0), n, n, UInt32(length(cd)), cd_offset, UInt16(0))
+  end
+  dest
+end
+
+"Parse a simple literal like `0 deg`, `1000 mm`, `7` into a canonical SI number for equality checks, or nothing"
+simple_si(expr::AbstractString, default_unit::AbstractString="") = begin
+  s = strip(expr)
+  m = match(r"^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z]*)$", s)
+  m === nothing && return nothing
+  v = tryparse(Float64, m[1])
+  v === nothing && return nothing
+  u = lowercase(isempty(m[2]) ? default_unit : m[2])
+  u == "" && return (:num, v)
+  u == "mm" && return (:len, v * 1e-3)
+  u == "cm" && return (:len, v * 1e-2)
+  u == "m" && return (:len, v)
+  u == "in" && return (:len, v * 0.0254)
+  u == "ft" && return (:len, v * 0.3048)
+  u == "rad" && return (:ang, v)
+  u == "deg" && return (:ang, deg2rad(v))
+  nothing
+end
+
+"True when `expr_a` and `expr_b` represent the same literal value for a parameter of `unit`"
+same_param_expr(expr_a::AbstractString, expr_b::AbstractString, unit::AbstractString) = begin
+  strip(expr_a) == strip(expr_b) && return true
+  a, b = simple_si(expr_a, unit), simple_si(expr_b, unit)
+  a !== nothing && b !== nothing && a[1] == b[1] && isapprox(a[2], b[2]; rtol=1e-6, atol=1e-9)
+end
+
+"Subset of `changes` whose values actually differ from the file's own parameter expressions"
+effective_changes(path::AbstractString, changes) = begin
+  isempty(changes) && return Dict{String,String}()
+  by_name = Dict{String,NamedTuple{(:name,:unit,:expr),NTuple{3,String}}}(p.name => p for p in file_params(path))
+  out = Dict{String,String}()
+  for (k, v) in changes
+    p = get(by_name, String(k), nothing)
+    (p !== nothing && same_param_expr(String(v), p.expr, p.unit)) || (out[String(k)] = String(v))
+  end
+  out
+end
+
+"""
+For a read-only open of an uncached `.sc` file (no `cache/bodies.bin` and no
+external `links`) with parameter overrides `eff`, write a patched copy inside
+`room` so SolidCraft evaluates the target parameters once instead of twice and
+can reuse its `opened-designs` cache. Returns the patched path, or nothing.
+"""
+patched_design_path(path::AbstractString, room::AbstractString, eff::AbstractDict) = begin
+  (isempty(eff) || !isfile(path)) && return nothing
+  try
+    z = Zips.contents(path)
+    # Keep the original file when it has a saved model cache so SolidCraft adopts it directly
+    any(en -> en.name == "cache/bodies.bin", z.entries) && return nothing
+    i = findfirst(en -> en.name == "document.json", z.entries)
+    i === nothing && return nothing
+    doc = JSON.parse_json(String(Zips.bytes(path, z.entries[i])), JSON.Object)
+    doc isa JSON.Object || return nothing
+    links = get(doc, "links", nothing)
+    links isa AbstractDict && !isempty(links) && return nothing
+    plist = get(doc, "params", nothing)
+    plist isa Vector || return nothing
+    patched = false
+    for p in plist
+      p isa JSON.Object || continue
+      nm = get(p, "name", nothing)
+      if nm isa AbstractString && haskey(eff, nm)
+        p["expr"] = String(eff[nm])
+        patched = true
+      end
+    end
+    patched || return nothing
+    files = Tuple{String,Vector{UInt8}}[]
+    for en in z.entries
+      Zips.isfolder(en) && continue
+      data = en.name == "document.json" ? Vector{UInt8}(codeunits(Engines.line_of(doc))) : Zips.bytes(path, en)
+      push!(files, (en.name, data))
+    end
+    dest = joinpath(room, basename(path))
+    write_store_zip(dest, files)
+  catch
+    nothing
+  end
+end
 
 """
 Open the design at `path`. With no SolidCraft on this Mac, the model says so
 in `problem`. `changes` gives parameters other values before the bodies are
-asked for, as `vary!` does. The file keeps its own.
+asked for, as `vary!` does. The file keeps its own. When `readonly=true`,
+editor-only RPCs (`list_commands`, `parameters.list`) and hidden bodies are
+skipped, and uncached files with parameter overrides are evaluated once.
 """
-open_design(path::AbstractString; changes=Dict{String,String}(), sandbox::Union{Nothing,AbstractString}=nothing) = begin
+open_design(path::AbstractString; changes=Dict{String,String}(), sandbox::Union{Nothing,AbstractString}=nothing, readonly::Bool=false) = begin
   m = Model(String(path))
+  m.readonly = readonly
   m.read = mtime(path)
   m.origin_hidden = origin_hidden(path)
-  if !Engines.available()
+  cli = Engines.program()
+  if cli === nothing
     m.problem = "SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design."
     return m
   end
   m.room = sandbox === nothing ? mktempdir() : mktempdir(sandbox)
+  eff = effective_changes(path, changes)
+  patched = readonly ? patched_design_path(path, m.room, eff) : nothing
+  open_path = patched === nothing ? path : patched
   try
-    m.engine = Engines.start(path; rooms=[m.room], sandbox)
+    m.engine = Engines.start(open_path; rooms=[m.room], sandbox)
   catch err
     m.problem = sprint(showerror, err)
     return m
   end
-  list_commands(args=JSON.Object("fields" => Any["id", "label", "icon"])) =
-    Engines.call!(m.engine, "list_commands", args) do answer, problem
-      if answer isa Vector
-        for c in answer
-          c isa JSON.Object && haskey(c, "id") && (m.commands[c["id"]] = c)
-        end
-        m.version += 1
-      elseif !isempty(args)
-        list_commands(JSON.Object())
-      end
-    end
-  list_commands()
-  vary!(m, changes)
+  if !readonly
+    cached = Engines.cached_commands(cli)
+    cached === nothing || merge!(m.commands, cached)
+  end
+  patched === nothing && vary!(m, eff)
   refresh!(m)
+  if !readonly && isempty(m.commands)
+    list_commands(args=JSON.Object("fields" => Any["id", "label", "icon"])) =
+      Engines.call!(m.engine, "list_commands", args) do answer, problem
+        if answer isa Vector
+          for c in answer
+            c isa JSON.Object && haskey(c, "id") && (m.commands[c["id"]] = c)
+          end
+          Engines.cache_commands!(cli, m.commands)
+          m.version += 1
+        elseif !isempty(args)
+          list_commands(JSON.Object())
+        end
+      end
+    list_commands()
+  end
   finalizer(close!, m)
 end
 
@@ -399,7 +536,7 @@ refresh!(m::Model; then=nothing) = free(m) do
   e === nothing && return
   n = (m.asked += 1)
   Engines.call!(e, "execute", JSON.Object("command" => "document.inspect",
-      "params" => JSON.Object("timeline" => true, "bodies" => true, "sketch_counts" => true))) do answer, problem
+      "params" => JSON.Object("timeline" => true, "bodies" => true, "sketch_counts" => !m.readonly))) do answer, problem
     # A newer change was asked for since: its answer will come. A design that was closed since wants none.
     (n == m.asked && m.engine === e) || return
     if answer isa JSON.Object
@@ -410,22 +547,27 @@ refresh!(m::Model; then=nothing) = free(m) do
       shapes!(m)
       planes!(m)
       sketches!(m, n)
-      # The parameters of the steps, like d1, and the comments of all of them, are only in this list
-      Engines.call!(e, "execute", JSON.Object("command" => "parameters.list", "params" => JSON.Object())) do list, _
-        (n == m.asked && m.engine === e) || return
-        list isa JSON.Object && get(list, "parameters", nothing) isa Vector && (m.parameters = list["parameters"]; m.version += 1)
+      if !m.readonly
+        # The parameters of the steps, like d1, and the comments of all of them, are only in this list
+        Engines.call!(e, "execute", JSON.Object("command" => "parameters.list", "params" => JSON.Object())) do list, _
+          (n == m.asked && m.engine === e) || return
+          list isa JSON.Object && get(list, "parameters", nothing) isa Vector && (m.parameters = list["parameters"]; m.version += 1)
+        end
       end
       # Physical properties (mass, volume, area) and materials so pages showing this design can read them back
       if isempty(bodies(m))
         isempty(m.properties) || (m.properties = JSON.Object(); m.version += 1)
         isempty(m.materials) || (m.materials = Any[]; m.version += 1)
+        m.props_got = m.mats_got = n
       else
         Engines.call!(e, "execute", JSON.Object("command" => "component.properties", "params" => JSON.Object())) do props, _
           (n == m.asked && m.engine === e) || return
+          m.props_got = n
           props isa JSON.Object && (m.properties = props; m.version += 1)
         end
         Engines.call!(e, "execute", JSON.Object("command" => "material.list", "params" => JSON.Object())) do list, _
           (n == m.asked && m.engine === e) || return
+          m.mats_got = n
           list isa JSON.Object && get(list, "materials", nothing) isa Vector && (m.materials = list["materials"]; m.version += 1)
         end
       end
@@ -446,12 +588,14 @@ shapes!(m::Model) = begin
   if isempty(bodies(m))
     m.shapes = Shape[]
     empty!(m.colours); empty!(m.opacity); empty!(m.painted)
+    m.shapes_got = m.looks_got = of
     m.version += 1
     return
   end
-  export!(m, joinpath(m.room, "bodies")) do shapes, colours
+  export!(m, joinpath(m.room, "bodies"); progressive=true, visible_only=m.readonly) do shapes, colours
     of == m.shapes_of || return
     m.shapes, m.colours = shapes, colours
+    m.shapes_got = of
     m.version += 1
   end
   # The file of bodies has each body's colour. How far a body shows through, and the faces with a colour of their own, are asked for.
@@ -459,7 +603,8 @@ shapes!(m::Model) = begin
     of == m.shapes_of || return
     empty!(m.opacity)
     empty!(m.painted)
-    answer isa JSON.Object || return
+    m.looks_got = of
+    answer isa JSON.Object || (m.version += 1; return)
     looks = get(answer, "bodies", nothing)
     looks isa JSON.Object && for (name, look) in looks
       a = look isa JSON.Object ? get(look, "opacity", 1.0) : 1.0
@@ -488,21 +633,28 @@ How fine SolidCraft cuts a curve is a share of the size of the whole body. That
 is too coarse for a body that's long and thin: a 30 mm tube that goes 70 m
 round a satellite comes out with three sides. So the bodies that are thin for
 their size, and have a curved face, are written a second time, finer.
+
+When `progressive=true`, `then` is called immediately with the standard shapes
+so the viewport draws right away, and called again as finer refinements arrive.
 """
-export!(then, m::Model, stem) = begin
+export!(then, m::Model, stem; progressive::Bool=false, visible_only::Bool=false) = begin
   e = m.engine
   e === nothing && return
-  write!(e, stem * ".glb", "standard", nothing) do shapes, colours
-    again = [quality => String[s.name for s in shapes if finer(s) == quality] for quality in ("fine", "finest")]
-    filter!(p -> !isempty(p[2]), again)
-    # One after the other. Each answer puts its bodies in the place of the coarse ones.
+  write!(e, stem * ".glb", "standard", nothing; visible_only, check_finer=true) do shapes, colours, again
+    progressive && then(shapes, colours)
+    isempty(again) && return (progressive || then(shapes, colours); nothing)
+    current = progressive ? copy(shapes) : shapes
     next() = begin
-      isempty(again) && return then(shapes, colours)
+      isempty(again) && return (progressive || then(current, colours); nothing)
       quality, names = popfirst!(again)
-      write!(e, "$stem-$quality.glb", quality, names) do better, _
-        for b in better
-          i = findfirst(s -> s.name == b.name, shapes)
-          i === nothing || (shapes[i] = b)
+      write!(e, "$stem-$quality.glb", quality, names; visible_only) do better, _, _
+        if !isempty(better)
+          progressive && (current = copy(current))
+          for b in better
+            i = findfirst(s -> s.name == b.name, current)
+            i === nothing || (current[i] = b)
+          end
+          progressive && then(current, colours)
         end
         next()
       end
@@ -511,13 +663,25 @@ export!(then, m::Model, stem) = begin
   end
 end
 
-"Ask the program `e` to write the bodies `names`, or all of them with nothing, as the .glb file `file`, and give `then` the bodies in it and their colours"
-write!(then, e, file, quality, names) = begin
+"Ask the program `e` to write the bodies `names`, or all of them with nothing, as the .glb file `file`, parse it off the UI thread, and give `then` `(shapes, colours, again)`"
+write!(then, e, file, quality, names; visible_only::Bool=false, check_finer::Bool=false) = begin
   rm(file, force=true)
   params = JSON.Object("path" => file, "format" => "glb", "quality" => quality, "hierarchy" => false)
   names === nothing || (params["bodies"] = names)
+  visible_only && names === nothing && (params["visible_only"] = true)
   Engines.call!(e, "execute", JSON.Object("command" => "file.export", "params" => params)) do answer, problem
-    then((isfile(file) ? read_glb(read(file)) : (Shape[], Dict{String,Vec3}()))...)
+    Engines.offload!(e, () -> begin
+      shapes, colours = isfile(file) ? read_glb(read(file)) : (Shape[], Dict{String,Vec3}())
+      again = if check_finer && !isempty(shapes)
+        list = Pair{String,Vector{String}}[q => String[s.name for s in shapes if finer(s) == q] for q in ("fine", "finest")]
+        filter!(p -> !isempty(p[2]), list)
+      else
+        Pair{String,Vector{String}}[]
+      end
+      (shapes, colours, again)
+    end) do parsed
+      parsed === nothing || then(parsed...)
+    end
   end
 end
 
@@ -566,7 +730,8 @@ planes!(m::Model) = begin
   e = m.engine
   editing(m) === nothing || return
   names = String[String(f["name"]) for f in timeline(m) if f isa JSON.Object && get(f, "type", "") == "ConstructionPlane" &&
-                 get(f, "suppressed", false) !== true && get(f, "rolled_back", false) !== true]
+                 get(f, "suppressed", false) !== true && get(f, "rolled_back", false) !== true &&
+                 (!m.readonly || plane_shown(m, String(f["name"])))]
   of = (get(m.doc, "revision", 0), names)
   of == m.planes_of && return
   m.planes_of = of

@@ -58,7 +58,7 @@ What shows the SolidCraft design at `path` in the window of `e`. Its fields are
 Ladder's editor of text, and its parameters are a sheet: see "the fields of a
 SolidCraft design" and "the sheet of a SolidCraft design's parameters".
 """
-design_part(e, path) = node!(() -> Designs.DesignView(path=path), e, (:design, path))
+design_part(e, path) = (Designs.Designs.Engines.warm!(); node!(() -> Designs.DesignView(path=path), e, (:design, path)))
 
 "How code looks in a field of a SolidCraft design: the colours of the page's code blocks, and its font of code"
 Designs.code_look(v::Designs.DesignView) = (colours, codefont())

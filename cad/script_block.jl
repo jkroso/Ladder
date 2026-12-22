@@ -83,6 +83,7 @@ end
 reread!(v::ScriptBlock, lines) = begin
   v.lines = String.(lines)
   v.code = join(v.lines, "\n")
+  isempty(strip(v.code)) || Engines.warm!(; sandbox=scripts_root())
   v.wanted = Scripts.takes(v.code)
   said = nothing
   for l in v.lines
@@ -128,7 +129,7 @@ words)` gets what SolidCraft said of it, and the problem in words when it
 went wrong. The program writes only in the block's own folder.
 """
 new_run(v::ScriptBlock, code, answer) = begin
-  m = Models.open_design(joinpath(room!(v), "design.sc"); sandbox=scripts_root())
+  m = Models.open_design(joinpath(room!(v), "design.sc"); sandbox=scripts_root(), readonly=true)
   isempty(m.problem) && Models.script!(m, code; quiet=true, then=answer)
   m
 end

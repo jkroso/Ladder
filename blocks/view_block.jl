@@ -74,6 +74,7 @@
 @use "../files/webpage_view" exports...
 @use "../code/levels_view" BLOCK_LEVELS short_name page_block in_block_lines block_level!
 @use "../window/showed_before" in_tab!
+@use "./sleep" sleeper
 
 export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
@@ -375,7 +376,31 @@ view_content(v::ViewBlock, e) = begin
   end
   # A SolidCraft design takes the page's numbers whose names its parameters have. It has them before it opens.
   # The page's run gives it them when the page runs from the top down: see code/page_run.jl
-  lowercase(splitext(path)[2]) in DESIGNS && !page_runs(e) && Designs.give!(design(l, path), design_sums(e, path))
+  if lowercase(splitext(path)[2]) in DESIGNS
+    Designs.Designs.Engines.warm!()
+    dv = design(l, path)
+    if !page_runs(e)
+      Designs.give!(dv, design_sums(e, path))
+    else
+      # When waking from a sleeping picture, hand over cached camera state and page values before the first open
+      s = sleeper(e, VIEW_BLOCK, v.n)
+      if s !== nothing
+        !s.restored && !isempty(s.note.state) && (s.restored = Designs.seen_state!(dv, s.note.state))
+        if !s.gave && s.values !== nothing
+          s.gave = true
+          Designs.give!(dv, Dict{String,Any}(s.values))
+        end
+      end
+      # On a fresh page open, wait for page_run to deliver sums before opening a parameterized design so we don't open twice
+      if dv.model === nothing && !haskey(dv.parts, :sums)
+        if page_busy(e) && !isempty(Designs.file_params(dv))
+          dv.parts[:await_sums] = true
+        else
+          delete!(dv.parts, :await_sums)
+        end
+      end
+    end
+  end
   content = try
     peek(l, path, lowercase(splitext(path)[2]), words -> (about *= "  ·  " * words))
   catch
@@ -958,7 +983,11 @@ view_path(e, n::Int) = begin
 end
 
 "True when the `n`th `view` block of `e` shows a SolidCraft design"
-shows_design(e, n::Int) = lowercase(splitext(view_path(e, n))[2]) in DESIGNS
+shows_design(e, n::Int) = begin
+  yes = lowercase(splitext(view_path(e, n))[2]) in DESIGNS
+  yes && Designs.Designs.Engines.warm!()
+  yes
+end
 
 block_takes(::Type{ViewBlock}, e, n::Int) = begin
   got = view_design(e, n)
@@ -997,7 +1026,7 @@ block_waits(::Type{ViewBlock}, e, n::Int) = begin
   # A design that SolidCraft can't make gives the page nothing, and nothing waits for it
   isempty(m.problem) || return false
   haskey(dv.parts, :next) && return true
-  Designs.Designs.busy(m) && return true
+  Designs.Designs.props_ready(m) || return true
   isempty(m.doc) && return true
   isfile(dv.path) && mtime(dv.path) != m.read && return true
   get(dv.parts, :given, Designs.NO_CHANGES) != Designs.from_page(dv)
@@ -1056,6 +1085,7 @@ block_loading(v::ViewBlock) = begin
   d = shown_design(v)
   if d !== nothing
     m = d.model
+    (m === nothing && get(d.parts, :await_sums, false) === true) && return true
     m !== nothing && isempty(m.problem) && (haskey(d.parts, :next) || Designs.Designs.busy(m)) && return true
   end
   node = shown_embed(v)

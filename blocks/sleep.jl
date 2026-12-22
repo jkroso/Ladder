@@ -526,7 +526,7 @@ snap_check!(e::Editor, busy::Bool, values_for) = begin
     end
     st.over && (st.over = false; st.epoch += 1)
     T = BLOCKS[lang]
-    view_ready(e, lang, n, v) || (st.since = 0.0; continue)
+    (view_ready(e, lang, n, v) && in_latest(block_loading, v) !== true) || (st.since = 0.0; continue)
     seen = laid_out(e, lang, n)
     takes = String.(in_latest(block_takes, T, e, n))
     reads = unique!(String[takes; String.(in_latest(block_reads, v))])

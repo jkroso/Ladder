@@ -38,7 +38,7 @@ const PLACE = Ref("")
 const USE_HTTP = Ref(true)
 
 "Seconds an idle warm HTTP server stays alive with 0 open sessions before being stopped (<= 0 disables)."
-const IDLE_LIMIT = Ref(180.0)
+const IDLE_LIMIT = Ref(600.0)
 
 "The path of SolidCraft's program on this Mac, or nothing when SolidCraft isn't installed"
 program() = begin
@@ -64,6 +64,8 @@ mutable struct Server
   info_file::String
   sessions::Int                 # slots currently claimed (including sessions mid-DELETE)
   closing::Int                  # sessions currently sending DELETE to free their slot
+  busy_reqs::Int                # HTTP requests currently in flight on this server
+  tainted::Bool                 # true while an aborted in-flight request may still hold the server lock
   idle_gen::Int                 # bumped on every acquire/idle transition to guard the idle timer
   reaper::Any                   # Timer that stops this server if it stays idle, or nothing
   dead::Bool
@@ -73,13 +75,37 @@ const SERVERS = Server[]
 const POOL_LOCK = ReentrantLock()
 "CLI binaries `(path, mtime)` known not to support HTTP mode (e.g. test fakes or blocked loopback)"
 const HTTP_UNAVAILABLE = Set{Tuple{String,Float64}}()
+"In-flight `warm!` launches keyed by `(cli, scope)` so concurrent warm calls don't duplicate servers"
+const WARMING = Set{Tuple{String,String}}()
+"Cached `list_commands` catalog per `(cli, mtime)` so it's fetched at most once per Ladder session"
+const COMMANDS_CACHE = Dict{Tuple{String,Float64},Dict{String,JSON.Object}}()
 const HOOKED = Ref(false)
 
 __init__() = begin
   empty!(SERVERS)
   empty!(HTTP_UNAVAILABLE)
+  empty!(WARMING)
+  empty!(COMMANDS_CACHE)
   HOOKED[] = false
   nothing
+end
+
+"Cached command catalog for `cli`, or nothing if not yet fetched"
+cached_commands(cli::AbstractString) = begin
+  key = (String(cli), mtime(cli))
+  lock(POOL_LOCK) do
+    get(COMMANDS_CACHE, key, nothing)
+  end
+end
+
+"Remember the command catalog for `cli` across future designs"
+cache_commands!(cli::AbstractString, cmds::Dict{String,JSON.Object}) = begin
+  isempty(cmds) && return cmds
+  key = (String(cli), mtime(cli))
+  lock(POOL_LOCK) do
+    COMMANDS_CACHE[key] = copy(cmds)
+  end
+  cmds
 end
 
 ensure_atexit!() = begin
@@ -115,7 +141,7 @@ parse_port(url::AbstractString) = begin
 end
 
 "Launch a new warm HTTP server for `(cli, scope)`, or return nothing if HTTP mode isn't usable"
-launch_server(cli::String, scope::String) = begin
+launch_server(cli::String, scope::String; initial_sessions::Int=1) = begin
   dir = mktempdir()
   info = joinpath(dir, "info.json")
   access = isempty(scope) ? ["--allow-any-path"] : ["--allow-path", scope]
@@ -158,7 +184,49 @@ launch_server(cli::String, scope::String) = begin
   try close(probe) catch end
   try rm(dir, recursive=true, force=true) catch end
   ensure_atexit!()
-  Server(cli, scope, proc, port, token, "", 1, 0, 0, nothing, false)
+  Server(cli, scope, proc, port, token, "", initial_sessions, 0, 0, false, 0, nothing, false)
+end
+
+"""
+Asynchronously start a warm HTTP server for `sandbox` (default: unrestricted) if
+none is running yet, so the first design open pays 0 ms server startup.
+"""
+warm!(; sandbox::Union{Nothing,AbstractString}=nothing) = begin
+  USE_HTTP[] || return nothing
+  cli = program()
+  cli === nothing && return nothing
+  scope = sandbox === nothing ? "" : abspath(sandbox)
+  key = (cli, mtime(cli))
+  wkey = (cli, scope)
+  should_launch = lock(POOL_LOCK) do
+    (key in HTTP_UNAVAILABLE || wkey in WARMING) && return false
+    any(s -> alive(s) && !s.tainted && s.cli == cli && s.scope == scope && s.sessions < MAX_SESSIONS, SERVERS) && return false
+    push!(WARMING, wkey)
+    true
+  end
+  should_launch || return nothing
+  @async begin
+    s = try
+      launch_server(cli, scope; initial_sessions=0)
+    catch
+      nothing
+    end
+    lock(POOL_LOCK) do
+      delete!(WARMING, wkey)
+      if s === nothing
+        push!(HTTP_UNAVAILABLE, key)
+      elseif any(x -> alive(x) && !x.tainted && x.cli == cli && x.scope == scope && x.sessions < MAX_SESSIONS, SERVERS)
+        kill_server!(s)
+      else
+        if IDLE_LIMIT[] > 0
+          gen = (s.idle_gen += 1)
+          s.reaper = Timer(_ -> reap_server!(s, gen), IDLE_LIMIT[])
+        end
+        push!(SERVERS, s)
+      end
+    end
+  end
+  nothing
 end
 
 "Mark a slot claimed on `s` and cancel any pending idle reaper (caller holds `POOL_LOCK`)"
@@ -179,12 +247,12 @@ acquire_server(cli::String, scope::String; skip::Union{Nothing,Server}=nothing) 
     filter!(s -> alive(s) || (kill_server!(s); false), SERVERS)
     for s in SERVERS
       s === skip && continue
-      if s.cli == cli && s.scope == scope && s.sessions < MAX_SESSIONS
+      if !s.tainted && s.cli == cli && s.scope == scope && s.sessions < MAX_SESSIONS
         return claim_slot!(s)
       end
     end
     # If a matching server is full only because a DELETE is in flight, let it finish briefly
-    any(s -> s !== skip && s.cli == cli && s.scope == scope && s.closing > 0, SERVERS) ? :wait : nothing
+    any(s -> s !== skip && !s.tainted && s.cli == cli && s.scope == scope && s.closing > 0, SERVERS) ? :wait : nothing
   end |> function(found)
     found === :unavailable && return nothing
     found isa Server && return found
@@ -195,11 +263,11 @@ acquire_server(cli::String, scope::String; skip::Union{Nothing,Server}=nothing) 
         got = lock(POOL_LOCK) do
           for s in SERVERS
             s === skip && continue
-            if alive(s) && s.cli == cli && s.scope == scope && s.sessions < MAX_SESSIONS
+            if alive(s) && !s.tainted && s.cli == cli && s.scope == scope && s.sessions < MAX_SESSIONS
               return claim_slot!(s)
             end
           end
-          any(s -> s !== skip && alive(s) && s.cli == cli && s.scope == scope && s.closing > 0, SERVERS) ? :wait : nothing
+          any(s -> s !== skip && alive(s) && !s.tainted && s.cli == cli && s.scope == scope && s.closing > 0, SERVERS) ? :wait : nothing
         end
         got isa Server && return got
         got === nothing && break
@@ -411,6 +479,7 @@ http_call!(e::Engine, method::String, sid::String, body::Vector{UInt8}) = begin
   for attempt in 1:2
     sock, reused = connect_http!(e)
     lock(e.lock) do; e.in_flight = true; end
+    lock(POOL_LOCK) do; s.busy_reqs += 1; end
     try
       status, headers, resp = http_exchange(sock, s.port, s.token, method, sid, body)
       if lowercase(get(headers, "connection", "")) == "close"
@@ -425,6 +494,10 @@ http_call!(e::Engine, method::String, sid::String, body::Vector{UInt8}) = begin
       (stopped || !reused || attempt == 2) && rethrow(err)
     finally
       lock(e.lock) do; e.in_flight = false; end
+      lock(POOL_LOCK) do
+        s.busy_reqs = max(0, s.busy_reqs - 1)
+        s.busy_reqs == 0 && s.closing == 0 && (s.tainted = false)
+      end
     end
   end
 end
@@ -651,6 +724,30 @@ run!(f, e::Engine, command::AbstractString, params=JSON.Object()) = begin
 end
 run!(e::Engine, command::AbstractString, params=JSON.Object()) = run!((_, _) -> nothing, e, command, params)
 
+"Run `work()` on a background thread and deliver its result to `f(result)` via `pump!`, keeping `busy(e) > 0` meanwhile."
+offload!(f, e::Engine, work) = begin
+  id = lock(e.lock) do
+    isempty(e.stopped) || return 0
+    n = (e.next += 1)
+    # Placeholder ignores stop-time error JSON so `f` is only invoked with `work()`'s result
+    e.waiting[n] = _ -> nothing
+    n
+  end
+  id == 0 && return e
+  Threads.@spawn begin
+    val = try
+      work()
+    catch err
+      @error "Background work for SolidCraft failed" exception=(err, catch_backtrace())
+      nothing
+    end
+    lock(e.lock) do
+      pop!(e.waiting, id, nothing) === nothing || push!(e.ready, (f, val))
+    end
+  end
+  e
+end
+
 "Give each answer that has come to its function"
 pump!(e::Engine) = begin
   yield()
@@ -713,13 +810,27 @@ stop!(e::Engine) = begin
     sk = (e.in_flight && e.socket !== nothing) ? (sock = e.socket; e.socket = nothing; sock) : nothing
     (s, sk)
   end
-  lock(POOL_LOCK) do
+  kill_srv = lock(POOL_LOCK) do
     delete!(RUNNING, e)
     srv === nothing || (srv.closing += 1)
+    # If we are aborting an in-flight request (e.g. a slow doc.open/export), SolidCraft's HTTP
+    # server cannot cancel it mid-call and holds the server lock until it finishes. If this is the
+    # only session on the server, kill the server immediately to stop wasted CPU/RAM; otherwise
+    # taint it so new designs don't pile behind the abandoned request.
+    if abort_sock !== nothing && srv isa Server
+      if srv.sessions <= 1
+        filter!(x -> x !== srv, SERVERS)
+        return srv
+      else
+        srv.tainted = true
+      end
+    end
+    nothing
   end
   if e.queue !== nothing
     try close(e.queue) catch end
     abort_sock === nothing || try close(abort_sock) catch end
+    kill_srv === nothing || kill_server!(kill_srv)
   else
     e.process === nothing || try close(e.process.in) catch end
     e.process === nothing || try kill(e.process) catch end

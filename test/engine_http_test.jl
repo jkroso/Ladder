@@ -116,6 +116,27 @@ else
       end
     end
 
+    @testset "warm! pre-starts a server reused by start, and offload! keeps busy until pumped" begin
+      Engines.stop_all!()
+      Engines.warm!()
+      deadline = time() + 5.0
+      while isempty(Engines.SERVERS) && time() < deadline
+        sleep(0.01)
+      end
+      @test length(Engines.SERVERS) == 1
+      srv = only(Engines.SERVERS)
+      e = Engines.start(joinpath(dir, "warm-reuse.sc"))
+      @test e.server === srv && length(Engines.SERVERS) == 1
+      got = Ref{Any}(nothing)
+      Engines.offload!(e, () -> (sleep(0.02); 42)) do val
+        got[] = val
+      end
+      @test Engines.busy(e) > 0
+      Engines.settle!(e)
+      @test got[] == 42
+      Engines.stop!(e)
+    end
+
     @testset "stop_all! terminates every warm server" begin
       procs = [s.process for s in Engines.SERVERS]
       @test !isempty(procs)

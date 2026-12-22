@@ -681,7 +681,7 @@ dark(t) = Ink.bright(t.surface) < 0.5
 "Open the design of `v`, if it isn't open, with the numbers that its page gives it"
 load!(v::DesignView) = begin
   v.model === nothing || return v.model
-  m = v.model = Designs.open_design(v.path; changes=given!(v))
+  m = v.model = Designs.open_design(v.path; changes=given!(v), readonly=v.readonly)
   isempty(v.parts[:given]) ? m : keep!(v, m)
 end
 
@@ -755,6 +755,7 @@ or when its page gives it other numbers. The design that showed stays until
 SolidCraft's program has given the new one.
 """
 follow!(v::DesignView) = begin
+  v.model === nothing && get(v.parts, :await_sums, false) === true && return nothing
   m = load!(v)
   next = get(v.parts, :next, nothing)
   if next === nothing
@@ -765,7 +766,7 @@ follow!(v::DesignView) = begin
     # A design that's still opening, with nothing to show yet, opens again at once
     changed && Designs.busy(m) && isempty(m.doc) && (Designs.close!(m); v.model = nothing; return load!(v))
     (changed && !Designs.busy(m) && time() >= get(v.parts, :again, 0.0)) || return m
-    next = v.parts[:next] = Designs.open_design(v.path; changes=given!(v))
+    next = v.parts[:next] = Designs.open_design(v.path; changes=given!(v), readonly=v.readonly)
     isempty(v.parts[:given]) || keep!(v, next)
   end
   Designs.tick!(next)
@@ -775,7 +776,7 @@ follow!(v::DesignView) = begin
     delete!(v.parts, :next)
     v.parts[:again] = time() + 2
     redraw_in!(v, 2)
-  elseif isempty(next.doc) || Designs.busy(next)
+  elseif isempty(next.doc) || !Designs.visual_ready(next)
     redraw_in!(v, 0.016)
   else
     Designs.close!(m)
@@ -846,7 +847,7 @@ vary!(v::DesignView, m) = begin
 end
 
 "Give the design that `v` shows the numbers of its page: each name with its value in SI units, as the scripts of a page get them"
-give!(v::DesignView, sums) = (v.parts[:sums] = sums; v)
+give!(v::DesignView, sums) = (v.parts[:sums] = sums; delete!(v.parts, :await_sums); v)
 
 "What the numbers that the page gave `v` change in its design's parameters, as `Designs.changes` gives it"
 from_page(v::DesignView) = begin
@@ -876,6 +877,10 @@ shown_only(v::DesignView) = begin
   m = follow!(v)
   t = theme(v)
   frame = v.fill ? (height(grow=grow),) : (height(v.height), radius(8px), border(1px, :solid, t.line))
+  if m === nothing
+    redraw_in!(v, 0.016)
+    return Box(width(grow=grow), frame..., background(t.surface), clip=true)
+  end
   if !isempty(m.problem)
     picture = saved_picture(v)
     return Column(width(grow=grow), frame..., padding(16px), child_gap=10px, Alignment.Center, justify=Alignment.Center, background(t.surface), clip=true,
@@ -929,7 +934,7 @@ drawn(v::DesignView) = begin
   m = v.model
   m === nothing && return false
   isempty(m.problem) || return true
-  v.fitted && !Designs.busy(m) && (v.stage === false || get(v.parts, :drawn, -1) == m.version)
+  v.fitted && Designs.visual_ready(m) && (v.stage === false || get(v.parts, :drawn, -1) == m.version)
 end
 
 describe(v::DesignView) = begin

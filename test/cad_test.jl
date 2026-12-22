@@ -967,4 +967,61 @@ else
       Models.close!(m)
     end
   end
+
+  @testset "readonly open skips editor RPCs, caches commands, and patches uncached param overrides" begin
+    dir = mktempdir()
+    try
+      # Build an uncached .sc design with one parameter `L = 20 mm` and an angle `A = 0 deg`
+      sc_path = joinpath(dir, "param_box.sc")
+      e = Engines.start(sc_path)
+      Engines.ask(e, "parameters.add", JSON.Object("name" => "L", "expression" => "20 mm"))
+      Engines.ask(e, "parameters.add", JSON.Object("name" => "A", "expression" => "0 deg"))
+      Engines.ask(e, "solid.box", JSON.Object("length" => "L", "width" => 10, "height" => 10, "name" => "Block"))
+      Engines.ask(e, "file.save", JSON.Object("path" => sc_path))
+      Engines.stop!(e)
+
+      # Strip cache/bodies.bin to simulate an uncached design file
+      uncached = joinpath(dir, "uncached.sc")
+      z = Models.Zips.contents(sc_path)
+      keep = Tuple{String,Vector{UInt8}}[(en.name, Models.Zips.bytes(sc_path, en)) for en in z.entries if !Models.Zips.isfolder(en) && !startswith(en.name, "cache/")]
+      Models.write_store_zip(uncached, keep)
+
+      # effective_changes drops unchanged values including equivalent angle/length units
+      @test isempty(Models.effective_changes(uncached, Dict("L" => "0.02 m", "A" => "0 rad")))
+      @test Models.effective_changes(uncached, Dict("L" => "50 mm", "A" => "0 rad")) == Dict("L" => "50 mm")
+      # patched_design_path patches uncached files and skips cached files
+      p_uncached = Models.patched_design_path(uncached, dir, Dict("L" => "50 mm"))
+      @test p_uncached !== nothing && isfile(p_uncached)
+      @test Models.file_params(p_uncached)[1].expr == "50 mm"
+      @test Models.patched_design_path(sc_path, dir, Dict("L" => "50 mm")) === nothing
+      # Readonly open with override evaluates directly to L = 50 mm (volume = 50*10*10 = 5000 mm^3) and skips list_commands
+      m = Models.open_design(uncached; changes=Dict("L" => "50 mm", "A" => "0 rad"), readonly=true)
+      try
+        Models.settle!(m)
+        @test isempty(m.commands)
+        @test Models.visual_ready(m) && Models.props_ready(m)
+        p = Models.properties(m)
+        @test p !== nothing && isapprox(p.volume_mm3, 5000.0, rtol=1e-4)
+      finally
+        Models.close!(m)
+      end
+      # Editor open populates and caches the command catalog across subsequent opens
+      m1 = Models.open_design(uncached; readonly=false)
+      try
+        Models.settle!(m1)
+        @test !isempty(m1.commands)
+      finally
+        Models.close!(m1)
+      end
+      m2 = Models.open_design(uncached; readonly=false)
+      try
+        @test !isempty(m2.commands)
+        Models.settle!(m2)
+      finally
+        Models.close!(m2)
+      end
+    finally
+      rm(dir, recursive=true, force=true)
+    end
+  end
 end
