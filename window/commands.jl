@@ -52,6 +52,7 @@ end
 @use "../page/copied_blocks" exports...
 @use "../page/editing" exports...
 @use "../page/page_menu" exports...
+@use "../page/select_more" select_less!
 @use "../page/printing" exports...
 @use "./tabs" exports...
 @use "../files/bytes_view" byte_key! byte_typed!
@@ -859,7 +860,8 @@ const COMMAND_GROUPS = with_added([
     Command(:cut, "Cut", :edit, "cmd+x", (e, w, _) -> cut!(e)),
     Command(:copy, "Copy", :look, "cmd+c", (e, w, _) -> copy_selection!(e)),
     Command(:paste, "Paste", :edit, "cmd+v", (e, w, _) -> paste!(e)),
-    Command(:select_all, "Select all", :look, "cmd+a", (e, w, _) -> select_all!(e)),
+    Command(:select_more, "Select a little more each time: the line, what's under it, its section, then the whole page", :look, "cmd+a", (e, w, _) -> select_step!(e)),
+    Command(:select_all, "Select all", :look, "", (e, w, _) -> select_all!(e)),
     Command(:select_word, "Select the word at the caret", :look, "cmd+d", (e, w, _) -> select_word!(e)),
     Command(:find, "Find in the page", :look, "cmd+f", (e, w, _) -> find!(e, w)),
     Command(:find_next, "Go to the next place that's found", :look, "cmd+g", (e, w, _) -> find_step!(e, 1)),
@@ -953,7 +955,7 @@ const BUNDLES = [
   "Emacs" => [
     :save => "ctrl+x ctrl+s, cmd+s", :open => "ctrl+x ctrl+f, cmd+o", :close => "ctrl+x ctrl+c, cmd+w",
     :undo => "ctrl+slash, ctrl+x u, cmd+z", :cut => "ctrl+w, cmd+x", :copy => "opt+w, cmd+c", :paste => "ctrl+y, cmd+v",
-    :commands => "opt+x, cmd+shift+p", :select_all => "ctrl+x h, cmd+a", :select_word => "opt+shift+2, cmd+d", :find => "ctrl+s, cmd+f", :find_last => "ctrl+r, cmd+shift+g", :comment => "opt+semicolon, cmd+slash",
+    :commands => "opt+x, cmd+shift+p", :select_all => "ctrl+x h", :select_word => "opt+shift+2, cmd+d", :find => "ctrl+s, cmd+f", :find_last => "ctrl+r, cmd+shift+g", :comment => "opt+semicolon, cmd+slash",
     :left => "ctrl+b, left", :right => "ctrl+f, right", :up => "ctrl+p, up", :down => "ctrl+n, down",
     :word_left => "opt+b, opt+left", :word_right => "opt+f, opt+right",
     :line_start => "ctrl+a, cmd+left, home", :line_end => "ctrl+e, cmd+right, end",
@@ -1471,10 +1473,12 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
   if K == Keys.escape && finding(e) && unmodified(w)
     close_find!(e)
   elseif K == Keys.escape && unmodified(w)
-    # Escape closes a popup. With none open, it puts a block that fills the window back into the page, or it takes
-    # away what the page's code came to. With none of that either, it hides the caret, and so every line shows as it reads.
+    # Escape closes a popup. With none open, it steps back from what ⌘A selected, or it puts a block that fills the
+    # window back into the page, or it takes away what the page's code came to. With none of that either, it hides the caret, and so every line shows as it reads.
     if e.popup != :none
       e.popup = :none
+    elseif select_less!(e)
+      # After ⌘A grew the selection, Escape puts back what was selected before, a step at a time
     elseif !isempty(others(b))
       # With several selections, Escape leaves the one that was there first, and the page goes back to it
       b.anchor, b.caret = first(b.others)

@@ -34,8 +34,9 @@
 @use "../blocks/day_view" exports...
 @use "./copied_blocks" exports...
 @use "./editing" exports...
+@use "./select_more" select_more!
 
-export INSERTS, PAGE_MENU, FIELD_MENU, add_front_matter!, context_menu!, cut!, page_act!, page_menu!, is_field_text, field_menu!
+export INSERTS, PAGE_MENU, FIELD_MENU, add_front_matter!, context_menu!, cut!, page_act!, page_menu!, is_field_text, field_menu!, select_step!
 
 # --- the menu of the page ------------------------------------------------------------------
 #
@@ -112,6 +113,14 @@ select_all!(e) = begin
   b.anchor, b.caret = (s, 0), line_end(b, t)
   e
 end
+
+"""
+What ⌘A does in the page of `e`: it selects a little more each time, out to
+the whole page. See "a selection that grows" in select_more.jl. A small field,
+like the words that you type to an agent, has all of its text selected at
+once, and so has a drawing that fills the window.
+"""
+select_step!(e) = is_field_text(e) || full_block(e) isa Union{CanvasView,SketchView} ? select_all!(e) : (select_more!(e); e)
 
 "The last line of the block that line `i` is in: the end of its table or of its code block, or the line itself"
 block_end(b::Buffer, i::Int) = begin

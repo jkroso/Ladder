@@ -234,8 +234,8 @@ end
   select!(e, w, (1, 2), (2, 4))
   type(e, w, "x")
   @test e.buf.lines[1] == "- xo"
-  # Everything selected leaves an empty page
-  key(w, Keys.a, cmd)
+  # Everything selected leaves an empty page. ⌘A selects the line's words first, and then the page.
+  key(w, Keys.a, cmd); key(w, Keys.a, cmd)
   key(w, Keys.backspace)
   @test e.buf.lines == [""]
 end

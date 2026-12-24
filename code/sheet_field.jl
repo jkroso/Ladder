@@ -203,7 +203,7 @@ sheet_field_key(s::PanelSheet, e, w, K, command) = begin
   K == Keys.escape && unmodified(w) && return nothing
   b = e.buf
   # ⌘A selects the rows, and not the lines of the block round them
-  command == :select_all && ((b.anchor, b.caret) = ((2, 0), line_end(b, length(b.lines) - 1)); touch!(e); return handled)
+  command in (:select_all, :select_more) && ((b.anchor, b.caret) = ((2, 0), line_end(b, length(b.lines) - 1)); touch!(e); return handled)
   command === nothing && return :text
   # ⌘Z goes on when the sheet has nothing of its own to take back
   command in (:undo, :redo) && isempty(command == :undo ? b.undo : b.redo) && return nothing

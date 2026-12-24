@@ -18,6 +18,7 @@
 @use "./page_extras" exports...
 @use "../code/levels_view" exports...
 @use "./page_mouse" exports...
+@use "./select_more" select_less!
 @use "../window/commands" exports...
 @use "../window/settings" FOLLOWED
 
@@ -605,7 +606,8 @@ owner_key!(::Transclusion, e, w, K, command, select) = begin
   b = e.buf
   s, t = shown_span(e)
   kind = command === nothing ? :none : COMMANDS[command].kind
-  K == Keys.escape && unmodified(w) && return (leave_part!(e); handled)
+  # Escape steps back from what ⌘A selected in the part, and then it leaves the part
+  K == Keys.escape && unmodified(w) && return (select_less!(e) || leave_part!(e); handled)
   if command == :plain
     e.plain = !e.plain
     return handled

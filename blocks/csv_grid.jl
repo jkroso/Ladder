@@ -901,7 +901,7 @@ grid_key!(v, e, K, w, command) = begin
   s = v.table
   (s isa FileSheet && w.focus === e && e.popup == :none && s.editing === nothing && isempty(s.table.problem)) || return nothing
   # ⌘A selects every cell, whether a cell was selected or not
-  command == :select_all && return pick_all!(v)
+  command in (:select_all, :select_more) && return pick_all!(v)
   s.pick === nothing && return nothing
   plain, shift = unmodified(w), only_held(w, Keys.shft)
   cmd, both = only_held(w, Keys.cmd), only_held(w, Keys.cmd | Keys.shft)

@@ -1336,7 +1336,7 @@ onblur(f::CellField, from) = begin
 end
 
 "The commands that the field of a cell does as the page does them. Any other is the page's or the window's."
-const CELL_COMMANDS = (:undo, :redo, :cut, :copy, :paste, :paste_copy, :select_all)
+const CELL_COMMANDS = (:undo, :redo, :cut, :copy, :paste, :paste_copy, :select_all, :select_more)
 
 # A key in the editor of the field's text is the field's first: see `cell_key!`. The field notes a key that its editor
 # takes, so that the key goes no further.

@@ -138,6 +138,7 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 | ⌘\ with both ⌘ keys | Hides the list of files and the panel at the right when either shows. When neither shows, it shows the two. |
 | ⌘⇧\ | Gives the list of files the keyboard. Press esc to go back to the text. |
 | ⌘⇧. | Shows the hidden and ignored files in the list of files, or leaves them out again |
+| ⌘A | Selects a little more each time you press it: the words of the line, then the line with all that's indented under it, then its list, then its section, then the whole page. Esc steps back, one press at a time. Select All, in the menu of a right-click and in the command palette, selects the whole page at once. |
 | ⌘Z and ⌘⇧Z | Undo and redo |
 | ⌥← and ⌥→ | Move the caret a word at a time |
 | ⌃⇧↑ and ⌃⇧↓ | Add a caret on the line above or below each caret. What you type then goes in at every caret, and ←, →, ↑, ↓, ⌘←, ⌘→ and ⌫ work at each of them. With some text of a line selected, the next line gets the same selection. A click with ⌥ held adds a caret where you click, and a click with ⌥ on one of several carets takes that caret away. Esc leaves the one caret that you started with. |

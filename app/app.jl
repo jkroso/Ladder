@@ -514,7 +514,7 @@ warm_up() = begin
   foreach(press, (Keys.minus, Keys.space, Keys.a, Keys.enter, Keys.enter))
   foreach(press, (Keys.tilde, Keys.tilde, Keys.tilde, Keys.s, Keys.h, Keys.e, Keys.e, Keys.t, Keys.enter))
   foreach(press, (Keys.a, Keys.tab, Keys.var"2", Keys.enter, Keys.b, Keys.tab, Keys.a, Keys.enter, Keys.enter))
-  # Select everything, copy nothing, make it bold and undo
+  # Select the words of the line, make them bold and undo
   press(Keys.a, Keys.cmd); press(Keys.b, Keys.cmd); press(Keys.z, Keys.cmd); press(Keys.escape)
   # Bigger and smaller text, the sidebar and the file finder
   press(Keys.equal, Keys.cmd); press(Keys.minus, Keys.cmd); press(Keys.var"0", Keys.cmd)

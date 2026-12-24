@@ -486,7 +486,7 @@ sheet_key(s::DesignSheet, e, w, K, command) = begin
   K == Keys.escape && return unmodified(w) && !isempty(follow_outcomes!(e)) && forget_outcomes!(e) ? handled : nothing
   b = e.buf
   # ⌘A selects the rows, and not the lines of the block round them
-  command == :select_all && ((b.anchor, b.caret) = ((2, 0), line_end(b, length(b.lines) - 1)); touch!(e); return handled)
+  command in (:select_all, :select_more) && ((b.anchor, b.caret) = ((2, 0), line_end(b, length(b.lines) - 1)); touch!(e); return handled)
   command === nothing && return :text
   # ⌘Z takes back the design's last change when the sheet has nothing of its own to take back
   command == :undo && isempty(b.undo) && return nothing
