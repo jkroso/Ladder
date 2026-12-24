@@ -87,6 +87,15 @@ pointed(v::ChartView) = begin
   m !== nothing && 1 <= m.label <= length(labels) ? labels[m.label] : nothing
 end
 
+# The page lists the box round a live part, and not the part itself. What the mouse is on in the box is what it's on in the part.
+pointed(b::LiveBlock) = begin
+  for it in b.items
+    name = it.content isa Live ? pointed(it.content.node) : nothing
+    name === nothing || return name
+  end
+  nothing
+end
+
 "Each part of the page that shows: the children of the document, in the order of their lines"
 shown_parts(e) = begin
   out = Any[]

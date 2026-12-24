@@ -79,10 +79,10 @@ end
   K.edit!(e.buf, (i, 0), K.line_end(e.buf, i), "Wall length = 10m to 12m"); frames()
   d = K.shown!(chart)
   @test d.labels[1] == "10m" && d.labels[2] == "10.1m" && d.labels[end] == "12m" && length(d.labels) == 21
-  # A sheet with no range is a table of its rows again
+  # A sheet with no range is a table of its rows again. The chart draws the rows in the unit that most of them have.
   K.edit!(e.buf, (i, 0), K.line_end(e.buf, i), "Wall length = 10m"); frames()
   K.write_block!(chart, K.CHART, String[]); frames()
-  @test K.shown!(chart).labels == ["Wall height", "Wall length", "Area", "Litres"]
+  @test K.shown!(chart).labels == ["Wall height", "Wall length"]
 end
 
 @testset "the sheet keeps its height while it shows one value, so a chart under it doesn't shake" begin
