@@ -1,6 +1,6 @@
 # Tests for the top bar over a web page, which takes the page's colour as a
 # browser's bar does: see "the top bar over a web page" in top_bar.jl, and
-# `edge_colour` in web/paint.jl. Run them with
+# `edge_colour` in UI.jl/Interface/Web/paint.jl. Run them with
 # `julia -O0 --project=. test/bar_tint_test.jl`. They write HTML files into a
 # temporary folder, and show them in a window that isn't on the screen. Set
 # `LADDER_SHOTS` to a folder, and they save pictures of the window there.

@@ -1,5 +1,7 @@
 # Ladder Architecture Review — Simplification & Deepening Opportunities
 
+> The web engine moved from `web/` in Ladder to `Interface/Web/` in UI.jl on 2026-12-27. A path here like `web/style.jl` is now `Interface/Web/style.jl` there. `web/agent.jl`, `web/browser_menu.jl` and `web/hiddenpage.jl` are still in Ladder.
+
 See the [editor performance roadmap](editor-performance.md) for edit propagation, incremental parsing, layout, UI invalidation and text storage.
 
 This document records architectural simplification opportunities found across Ladder (~114k lines across `main.jl`, 56 top-level `.jl` files, `web/`, `cad/`, `term/`, and `app/`, plus ~52k lines across 218 test files).

@@ -20,7 +20,7 @@
 #     link(s, x, y)   # the link at a point of the page, with where it goes, or nothing
 #
 # The program says where each letter of the page's words is drawn. `s.words`
-# has them as web/select.jl has a page's words, so its functions select them.
+# has them as UI.jl/Interface/Web/select.jl has a page's words, so its functions select them.
 #
 # A page can be very tall, so its picture is in strips, which a window draws
 # one under the other. The page is drawn without JavaScript. The program asks
@@ -36,7 +36,7 @@
 
 @use "../swift" target programs kept!
 @use "../swift" => Swift
-@use "../web/select" => Select
+@use "github.com/jkroso/UI.jl/Interface/Web/select" => Select
 
 const SOURCE = joinpath(@__DIR__, "webpage.swift")
 
@@ -87,7 +87,7 @@ open_link(url::AbstractString) = try OPENER[](url) catch; nothing end
 const Link = @NamedTuple{left::Float64, top::Float64, wide::Float64, tall::Float64, url::String}
 
 """
-A piece of the page's words that's drawn in one line, as web/select.jl has
+A piece of the page's words that's drawn in one line, as UI.jl/Interface/Web/select.jl has
 it. WebKit's text file doesn't say what cuts the words, so each can be seen
 anywhere on the page.
 """

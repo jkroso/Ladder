@@ -25,7 +25,7 @@
 @use "github.com/jkroso/Units.jl/Money" => Cash
 @use "github.com/jkroso/JSON.jl/read"
 @use Dates: Date
-@use "./web/fetch" => Webfetch
+@use "github.com/jkroso/UI.jl/Interface/Web/fetch" => Webfetch
 @use "./shared" SUMS_AGAIN STARTUP_WAKE
 
 "The address that gives the European Central Bank's latest rates"

@@ -3,8 +3,8 @@
 @use "github.com/jkroso/UI.jl" window_of open_url clipboard!
 @use "../base" exports...
 @use "../window/fill_view" exports... ZoomView zoom_out! zoom_by! fit_now! view_middle ZOOM_STEP
-@use "./browser" => Browsers
-@use "./browser" Browser
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" Browser
 
 menu_items(b::Browser) = begin
   w = window_of(b)

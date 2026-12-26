@@ -12,8 +12,8 @@
 @use "../agent/for_agents" Tool on_main
 @use "../agent/session" wait_for_frame!
 @use "../files/webpage_view" HTMLPage
-@use "./browser" => Browsers
-@use "./files" => Webfiles
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/files" => Webfiles
 
 """
 Hard-refresh the HTML page `v`: clear its in-memory cache, bypass and overwrite

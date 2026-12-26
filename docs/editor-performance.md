@@ -1,5 +1,7 @@
 # Editor performance
 
+> The web engine moved from `web/` in Ladder to `Interface/Web/` in UI.jl on 2026-12-27. A path here like `web/style.jl` is now `Interface/Web/style.jl` there. `web/agent.jl`, `web/browser_menu.jl` and `web/hiddenpage.jl` are still in Ladder.
+
 The first two stages make edits cheaper while keeping the current line array. Stage 3 reduces the layout data retained for offscreen code. A change of text storage comes later, once measurements isolate its cost.
 
 ## 1. Share edit ranges across consumers (implemented)
@@ -288,5 +290,5 @@ Keep `Vector{String}` as the baseline until the priorities above are addressed o
 ## Additional architectural experiments
 
 - **Background analysis.** Run expensive indexing on immutable snapshots with a buffer identity, revision and configuration key. Discard stale results on the UI thread. Coalesce pending requests and cap in-flight snapshots so a slow analysis cannot retain every version.
-- **Startup and native memory.** Bounded native handle caches (including `FontOwner`-finalized `sk_font_t`/`CTFontRef` eviction in [web/text.jl](../web/text.jl) and finalizer-backed Skia overlay images in [look.jl](../look.jl) and [window/palette.jl](../window/palette.jl)) prevent long-session native leaks. Continue measuring time to first editable frame, first use of optional editors, process resident memory, and `PAGE_MODULES` retention.
+- **Startup and native memory.** Bounded native handle caches (including `FontOwner`-finalized `sk_font_t`/`CTFontRef` eviction in [web/text.jl](https://github.com/jkroso/UI.jl/blob/main/Interface/Web/text.jl) and finalizer-backed Skia overlay images in [look.jl](../look.jl) and [window/palette.jl](../window/palette.jl)) prevent long-session native leaks. Continue measuring time to first editable frame, first use of optional editors, process resident memory, and `PAGE_MODULES` retention.
 - **Measurement discipline.** Keep small, medium and large fixtures. Report warm median and tail latency, allocated bytes, retained Julia objects and process memory separately. Use forced recomputation as the correctness reference for every incremental cache.

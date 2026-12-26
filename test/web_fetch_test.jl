@@ -1,4 +1,4 @@
-# Tests for web/fetch.jl and the curl wrappers in web/files.jl, remote.jl and
+# Tests for UI.jl/Interface/Web/fetch.jl and the curl wrappers in UI.jl/Interface/Web/files.jl, remote.jl and
 # linkcard.jl. Run them with `julia -O0 --project=. test/web_fetch_test.jl`.
 # They use no network: a script on PATH stands in for `curl`.
 
@@ -40,8 +40,8 @@ const old_path = ENV["PATH"]
 ENV["PATH"] = bin * ":" * old_path
 ENV["FAKE_ARGS"] = log
 
-@use "../web/fetch" => Webfetch
-@use "../web/files" => Webfiles
+@use "github.com/jkroso/UI.jl/Interface/Web/fetch" => Webfetch
+@use "github.com/jkroso/UI.jl/Interface/Web/files" => Webfiles
 @use "../files/remote" => Remote
 @use "../blocks/linkcard" => Cards
 
@@ -50,7 +50,7 @@ until(done) = (t = time(); while !done() && time() - t < 10; sleep(0.01); end; d
 "The arguments passed to the last fake `curl` call"
 last_args() = readlines(log)
 
-@testset "web/fetch.jl options and exit codes" begin
+@testset "UI.jl/Interface/Web/fetch.jl options and exit codes" begin
   out = joinpath(dir, "pic.part")
   job = Webfetch.start("https://example.com/a.png", out; seconds=30)
   @test job isa Base.Process

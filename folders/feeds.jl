@@ -32,7 +32,7 @@
 @use "../xml" Element parse_xml
 @use "./news" => News
 @use "./podcasts" => Podcasts
-@use "../web/entities" entities
+@use "github.com/jkroso/UI.jl/Interface/Web/entities" entities
 
 "The page of a folder of news that lists its feeds"
 const FILE = "Feeds.md"

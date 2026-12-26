@@ -4,7 +4,7 @@
 #   - `CoalesceQueue` — async background job coalescing (newer edits supersede queued work)
 #   - `JsonWorker` — strictly lazy JSON-lines stdio RPC worker with auto-restart and npm/bun installer
 #   - `fit_transform` / `zoom_viewport!` / `pan_viewport!` / `fit_viewport!` — 2D pan/zoom camera math
-#   - `SvgParseCache` / `parsed_svg_for!` — bounded cache of parsed vector SVGs via `web/svg.jl`
+#   - `SvgParseCache` / `parsed_svg_for!` — bounded cache of parsed vector SVGs via `UI.jl/Interface/Web/svg.jl`
 #   - `PreviewQueue` — bounded async preview runner for `file_preview` breadcrumbs
 #   - `choose_save_path` / `export_svg_png` — macOS save dialog and Skia PNG raster export
 #
@@ -17,7 +17,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color measure_text
 @use "github.com/jkroso/UI.jl" px skia_font image_source forget_image!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
-@use "./web/svg" => WebSvg
+@use "github.com/jkroso/UI.jl/Interface/Web/svg" => WebSvg
 @use Skia
 @use SHA: sha256
 @use Colors: @colorant_str, RGBA
@@ -452,7 +452,7 @@ zoom_viewport!(v, factor::Real, sx::Float64, sy::Float64, vb::NTuple{4,Float64};
   v
 end
 
-"Bounded LRU cache of parsed vector SVGs (`web/svg.jl`)."
+"Bounded LRU cache of parsed vector SVGs (`UI.jl/Interface/Web/svg.jl`)."
 @def mutable struct SvgParseCache
   items::Dict{String,Any} = Dict{String,Any}()
   order::Vector{String} = String[]

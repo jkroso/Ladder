@@ -59,7 +59,7 @@
 @use "../blocks/csv" => Csvs
 @use "../markdown" words
 @use "./sheet" shown ident
-@use "../web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
 @use "../files/remote" => Remote
 @use "../cad/view" => Designs
 @use "../image/view" => Images

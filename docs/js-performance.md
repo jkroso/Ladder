@@ -1,5 +1,7 @@
 # JavaScript Runtime Performance — Analysis & Optimization Plan
 
+> The web engine moved from `web/` in Ladder to `Interface/Web/` in UI.jl on 2026-12-27. A path here like `web/style.jl` is now `Interface/Web/style.jl` there. `web/agent.jl`, `web/browser_menu.jl` and `web/hiddenpage.jl` are still in Ladder.
+
 This document analyzes the performance of Ladder's JavaScript stack (`web/jsc.jl`, `web/script.jl`, `web/window.jl`, `web/context.jl`, `web/gl.jl`, `web/module.jl`, `web/live.jl`), compares it to Chrome/Safari, and outlines a prioritized optimization roadmap we can iterate on together.
 
 ---

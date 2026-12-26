@@ -20,7 +20,7 @@
 @use "./for_agents" on_main
 @use "./repl" => Repls
 @use "github.com/jkroso/UI.jl/Interface/draw" _soon
-@use "../web/jsc" => JSC
+@use "github.com/jkroso/UI.jl/Interface/Web/jsc" => JSC
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 @use Dates: Dates
 @use Base64: base64encode

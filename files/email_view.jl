@@ -36,8 +36,8 @@
 @use "../blocks/sheet" parts shown
 @use "./eml" => Eml
 @use "./webpage" => Webpages
-@use "../web" => Web
-@use "../web/select" => WebSelect
+@use "github.com/jkroso/UI.jl/Interface/Web/main" => Web
+@use "github.com/jkroso/UI.jl/Interface/Web/select" => WebSelect
 @use Colors: @colorant_str
 @use "../base" exports...
 @use "../blocks/map_view" exports...

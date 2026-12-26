@@ -3,7 +3,7 @@
 @use "github.com/jkroso/UI.jl" px rect
 @use "./drive.jl" drive
 @use Test: @testset, @test
-@use "../web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
 @use "../main.jl" => K
 
 const dir = realpath(mktempdir())

@@ -5,7 +5,7 @@
 @use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui rect show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache click_starts! click_ends! handled paint_key paint_key_pure
 @use "../code/highlight" tokens left_open
 @use "../blocks/sheet" parts
-@use "../web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
 @use "github.com/jkroso/URI.jl/FS" AbstractDirectory
 @use Colors: @colorant_str, RGB, RGBA
 @use "../base" exports...

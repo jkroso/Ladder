@@ -7,7 +7,7 @@
 @use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath skia_font with_clip draw paint_key paint_key_pure
 @use "../markdown" Kind Line callout
 @use "../markdown" COMMENT
-@use "../selection_shape" fill_joined
+@use "github.com/jkroso/UI.jl/Interface/Web/selection_shape" fill_joined
 @use "../code/highlight" tokens
 @use "../blocks/sheet" shown
 @use Colors: RGBA

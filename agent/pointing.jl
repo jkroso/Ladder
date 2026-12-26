@@ -26,8 +26,8 @@
 @use "../additions" add_command!
 @use "../files/webpage_view" exports...
 @use "./window" agent_shows PageCard
-@use "../web/browser" => Browsers
-@use "../web/source" => Sources
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/source" => Sources
 
 export WebPart, web_part, part_box, part_name, part_line, part_told, WrittenAt, PointedUI, PointedParts,
        same_point, point_rect, pointed_at, point_at!, pointing, stop_pointing!, point!, point_told,
@@ -125,7 +125,7 @@ const TAG_OF = WeakKeyDict{Any,Tuple{String,Float64,Any}}()
 """
 The start tag in the HTML file `path` of the element `x` of the page that
 the file made, or nothing: see "where an element's tag is" in
-web/source.jl. It's kept until the file changes, since the label of the part
+UI.jl/Interface/Web/source.jl. It's kept until the file changes, since the label of the part
 under the mouse asks for it in each frame.
 """
 part_tag(path, x) = begin

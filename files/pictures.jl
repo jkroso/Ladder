@@ -13,7 +13,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use Skia
-@use "../web/svg" => WebSvg
+@use "github.com/jkroso/UI.jl/Interface/Web/svg" => WebSvg
 @use "../shared" working! STARTUP_WAKE
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
@@ -175,7 +175,7 @@ end
 
 """
 The picture in the file at `path`. SVGs are rasterized with Ladder's own Skia
-SVG renderer (`web/svg.jl`) at `side` pixels along their longer side; other
+SVG renderer (`UI.jl/Interface/Web/svg.jl`) at `side` pixels along their longer side; other
 formats that Skia can't read (like HEIC and TIFF) go through macOS.
 """
 picture(path::AbstractString, side::Integer=1600) = begin

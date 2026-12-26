@@ -348,7 +348,7 @@
 @use "github.com/jkroso/UI.jl/Interface/media" silence! recording picture_size
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ThreeMF" => ThreeMF
 @use "./files/pictures" picture natural thumbnail finder_icon pdf_pages pdf_page pdf_size pdf_part pdf_lines forget_picture photo_place
-@use "./web/svg" parse_svg draw_svg
+@use "github.com/jkroso/UI.jl/Interface/Web/svg" parse_svg draw_svg
 @use "./spelling" misspelt guesses learn!
 @use "./files/transcribe" Transcription check! finished phrases words_between
 @use "./html" html footnotes NOTE escape
@@ -399,13 +399,13 @@
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 @use "./files/eml" => Eml
 @use "./files/webpage" => Webpages
-@use "./web" => Web
-@use "./web/select" => WebSelect
-@use "./web/browser" => Browsers
-@use "./web/files" => Webfiles
-@use "./web/fetch" => Webfetch
+@use "github.com/jkroso/UI.jl/Interface/Web/main" => Web
+@use "github.com/jkroso/UI.jl/Interface/Web/select" => WebSelect
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/files" => Webfiles
+@use "github.com/jkroso/UI.jl/Interface/Web/fetch" => Webfetch
 @use "./web/hiddenpage" => Hidden
-@use "./web/source" => Sources
+@use "github.com/jkroso/UI.jl/Interface/Web/source" => Sources
 @use "./files/remote" => Remote
 @use "./code/guard" => Guard
 Guard.LADDER[] = @__MODULE__

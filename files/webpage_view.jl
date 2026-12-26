@@ -1,7 +1,7 @@
 # A page of the web in the page, and an HTML file as its page
 #
 # A `view` block shows a page of the web, or the page of an HTML file, with
-# Ladder's own engine: see web/browser.jl and "a view of another file". Its
+# Ladder's own engine: see UI.jl/Interface/Web/browser.jl and "a view of another file". Its
 # line is the page's address, like https://julialang.org, or the name of an
 # HTML file beside the document. A block whose first line starts with a tag,
 # like `<h1>`, holds the HTML of the page itself.
@@ -40,9 +40,9 @@
 @use "github.com/jkroso/Units.jl/Money" => Cash
 @use "./eml" => Eml
 @use "github.com/jkroso/URI.jl/FS" => FS
-@use "../web/browser" => Browsers
-@use "../web/files" => Webfiles
-@use "../web/source" => Sources
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/files" => Webfiles
+@use "github.com/jkroso/UI.jl/Interface/Web/source" => Sources
 @use "../base" exports...
 @use "../blocks/linkcard_view" exports...
 @use "../page/page_async" TITLE_LOADING_HOOKS
@@ -69,7 +69,7 @@ site says may be kept is kept on the disk for the next page that names it. A
 test's own getter keeps nothing there.
 """
 web_files(e) = Webfiles.Files(getter=(a...; k...) -> WEB_GETTER[](a...; k...), online=() -> web_online(e),
-                              cache=WEB_GETTER[] === Webfiles.curl ? Webfiles.CACHE[] : "")
+                              cache=WEB_GETTER[] === Webfiles.curl ? Webfiles.cache_folder() : "")
 
 """
 What the lines of a `view` block of a page ask for: its address, or the HTML
@@ -297,7 +297,7 @@ so that a step down to its text or its bytes selects them there: see
 place of the click, so the caret goes there in the text.
 
 The page keeps no link from its words back to the HTML, so its words are found
-in the HTML by the letters round them: see web/source.jl. An end of the
+in the HTML by the letters round them: see UI.jl/Interface/Web/source.jl. An end of the
 selection whose letters the HTML doesn't have, like words that a script
 wrote, moves into the selection a letter at a time till it finds some that it
 has. It's nothing when neither end is found.

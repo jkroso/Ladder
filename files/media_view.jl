@@ -25,8 +25,8 @@
 @use "../blocks/csv" => Csvs
 @use "../trace/logs" => Logs
 @use "./eml" => Eml
-@use "../web" => Web
-@use "../web/fetch" => Webfetch
+@use "github.com/jkroso/UI.jl/Interface/Web/main" => Web
+@use "github.com/jkroso/UI.jl/Interface/Web/fetch" => Webfetch
 @use "./remote" => Remote
 @use "../base" exports...
 @use "../blocks/linkcard_view" exports...

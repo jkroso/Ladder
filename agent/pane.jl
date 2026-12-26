@@ -10,8 +10,8 @@
 @use "./for_agents" => Offer
 @use "../pasteboard" => Pasteboard
 @use "github.com/jkroso/JSON.jl" JSONNumber write_json
-@use "../web/browser" => Browsers
-@use "../web/source" => Sources
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/source" => Sources
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use Colors: RGBA
 @use InteractiveUtils: clipboard
@@ -768,7 +768,7 @@ about where you last clicked in it, and a few words for you. A selection
 goes with the paragraph that holds it, as the page shows its words. A click
 puts the caret, which the page doesn't draw: it goes as the words before
 it, with its paragraph. Each goes with its line and column in the file, when
-Ladder can tell where the page's words are in the HTML: see web/source.jl.
+Ladder can tell where the page's words are in the HTML: see UI.jl/Interface/Web/source.jl.
 They're kept until the selection, the page or the file changes, since the
 send button asks for them in each frame that the mouse is on it.
 """

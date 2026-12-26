@@ -6,7 +6,7 @@
 
 @use Test: @test, @testset
 @use "../files/webpage" => W
-@use "../web/select" => S
+@use "github.com/jkroso/UI.jl/Interface/Web/select" => S
 @use "../blocks/map" => Maps
 @use "./webpage_fake" => Fake
 

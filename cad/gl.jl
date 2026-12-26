@@ -1,7 +1,7 @@
 # The picture of a design, drawn by the graphics card.
 #
 # A `Stage` is an OpenGL context of macOS that draws off the screen, as
-# web/gl.jl has one for each WebGL canvas. The editor gives it the eye and a
+# UI.jl/Interface/Web/gl.jl has one for each WebGL canvas. The editor gives it the eye and a
 # list of things to draw, and gets back the pixels:
 #
 #     stage = Stage()
@@ -37,7 +37,7 @@ setcurrent(c) = Sys.isapple() ? ccall((:CGLSetCurrentContext, GL), Int32, (Ptr{C
 # `over!` that are no longer needed, each with the context it was made in.
 # Julia can run a finalizer in the middle of drawing the window, or on another
 # thread, so the finalizer only lists what's gone. `destroy_gone!` frees it
-# later, as web/gl.jl does.
+# later, as UI.jl/Interface/Web/gl.jl does.
 const GONE = Ptr{Cvoid}[]
 const GONE_STAGES = Tuple{Ptr{Cvoid},UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,Vector{UInt32},Vector{UInt32}}[]
 const GONE_FBOS = Tuple{Ptr{Cvoid},UInt32}[]

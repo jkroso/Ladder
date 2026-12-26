@@ -39,7 +39,7 @@
 @use "../files/pictures" natural pdf_pages pdf_page pdf_size
 @use "../blocks/sheet" parts
 @use "../blocks/spreadsheet" moved
-@use "../web/browser" => Browsers
+@use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
 @use "../cad/view" => Designs
 @use "../image/view" => Images
 @use "../video/view" => Videos

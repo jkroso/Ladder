@@ -10,11 +10,14 @@
 #
 #     @use "./base" exports...
 #
+# It also tells UI.jl's web engine that the app is Ladder (web/app_name.jl).
+#
 # This file defines nothing. It exports each name that one of those files
 # exports, so a new name in one of them needs no change here. A new file of
 # this kind needs a line here, and its name in the list under the lines.
 # main.jl loads those files itself, before any file that loads this one.
 
+@use "./web/app_name"
 @use "./look" => LowLook exports...
 @use "./menu" => LowMenu exports...
 @use "./flow" => LowFlow exports...
