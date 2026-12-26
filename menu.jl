@@ -318,7 +318,9 @@ open_beside!(card, i; lit=false) = begin
   right = all.left + all.width - 4px
   x = right + next.wide <= w.size[1] - 4px ? right : max(4px, all.left - next.wide + 4px)
   card.beside = next
-  popup!(w, next; anchor=(x, line.top - CARD_PAD - 1px), width=next.wide, key=card_key(next), theme=menu_theme())
+  # A click in `card` closes the menus over it before the click gets to its item, which can then open its menu again
+  popup!(w, next; anchor=(x, line.top - CARD_PAD - 1px), width=next.wide, key=card_key(next), theme=menu_theme(),
+         onclose=() -> card.beside === next && (card.beside = nothing))
   next
 end
 

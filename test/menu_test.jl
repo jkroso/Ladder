@@ -56,6 +56,19 @@ middle(l) = (r = rect(l); (K.num(r.left + r.width / 2), K.num(r.top + r.height /
     @test did == ["Other"] && isempty(popups(w))
   end
 
+  @testset "a click on the item of a menu in a menu leaves that menu open" begin
+    c = show!()
+    for _ in 1:2
+      click(middle(c.lines[4]))
+      @test K.menu_words(K.open_menu(w)) == ["Inner", "Other"] && length(popups(w)) == 2
+    end
+    # A click on a grey item closes the menu beside, and it opens again
+    click(middle(c.lines[2]))
+    @test K.open_menu(w) === c && c.beside === nothing
+    click(middle(c.lines[4])); click(middle(K.open_menu(w).lines[1]))
+    @test did == ["Inner"] && isempty(popups(w))
+  end
+
   @testset "letters go to the item with that name, and not into the page" begin
     c = show!()
     typed("g"); @test c.active == 5
