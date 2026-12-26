@@ -162,8 +162,9 @@ end
 Do `f`, and give the page that it shows the tab of the page that shows now, in
 the place of that page, as a link does in a tab of a web browser. A click in
 the sidebar's list of files or on the folder's path over it, and the arrows
-that go back and forward, show a page this way. A page that has a tab already
-shows in its own tab. It gives what `f` gives.
+that go back and forward, show a page this way. A file that has a tab already
+shows in its own tab, but a folder takes this one, since a folder can have more
+than one tab. It gives what `f` gives.
 
 With `step` true, as the arrows have it, the page takes the tab only when it
 undoes or does again a change of page in that tab: when the page that shows

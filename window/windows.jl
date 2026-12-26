@@ -862,7 +862,7 @@ inputs(e::Editor) = begin
   h = hash((e.width, e.widest, e.zoom, e.font, e.weight, e.theme, theme_shown(e), THEMES_WRITTEN[]), h)
   h = hash((e.look, e.applied, e.panel, e.side, e.right, e.hidden, e.full_screen, e.hide_bar), h)
   h = hash((e.plain, e.spelling, SPELL_EPOCH[], e.wrap, e.numbers, e.shade, e.guide, e.code_font), h)
-  h = hash((e.code_weight, e.code_scale, e.indent, e.folder, objectid(e.listed), length(e.listed), length(tabs(e)), state_of(e, TabsState).files), h)
+  h = hash((e.code_weight, e.code_scale, e.indent, e.folder, objectid(e.listed), length(e.listed), length(tabs(e)), objectid(active_tab(e)), state_of(e, TabsState).files), h)
   h = hash((length(e.back), length(e.ahead), e.files_scroll.offset,
             tscroll === nothing ? (0px, 0px) : (tscroll.offset, tscroll.viewport),
             opane === nothing ? (0px, 0px) : (opane.scroll.offset, opane.scroll.viewport)), h)
@@ -1009,6 +1009,7 @@ notice_kind!(:agent_asks, "An agent asks you")
 @def mutable struct AgentsWorking
   sessions::Base.IdSet{Any} = Base.IdSet{Any}()   # the sessions that were working
   asks::Base.IdSet{Any} = Base.IdSet{Any}()       # the steps that waited for you to allow or refuse them
+  told::Dict{String,Tab} = Dict{String,Tab}()     # the tab that the last notification for each path was about: a folder can have more than one
 end
 
 """
@@ -1061,18 +1062,28 @@ agents_done_tick!(e, front=(w = window_of(e); w !== nothing && window_front(w)))
     seen = front && place_shows(at, shown)
     waiting = asks_waiting(s)
     for it in waiting
-      it in kept.asks || seen || agent_asks!(s, it, place_path(at))
+      it in kept.asks || seen || (told_of!(kept, at); agent_asks!(s, it, place_path(at)))
       push!(asks, it)
     end
     state = agent_state(s)
     if state == :working || (s in kept.sessions && !isempty(waiting))
       push!(working, s)
     elseif s in kept.sessions && !s.held && !seen   # `held`: you stopped it
+      told_of!(kept, at)
       agent_done!(s, state, place_path(at))
     end
   end
   kept.sessions, kept.asks = working, asks
   nothing
+end
+
+"Note the tab that a notification is about, so that a click on it shows that one: see `told_tab`"
+told_of!(kept, at) = (at isa Tab && (kept.told[tab_path(at)] = at); nothing)
+
+"The tab of `path` in the window of `e` that the last notification was about, or else any tab of it, or nothing"
+told_tab(e, path) = begin
+  t = get(state_of(e, AgentsWorking).told, path, nothing)
+  t !== nothing && any(o -> o === t, tabs_at(e, path)) ? t : tab_at(e, path)
 end
 
 """
@@ -1175,9 +1186,9 @@ show_agent_tab!(e, path) = begin
   isempty(path) && return nothing
   e = top_editor(e)
   if has_tab(e, path)
-    choose_tab!(e, path)
+    choose_tab!(e, told_tab(e, path))
   elseif (i = findfirst(o -> has_tab(o, path), editors)) !== nothing
-    choose_tab!(editors[i], path)
+    choose_tab!(editors[i], told_tab(editors[i], path))
     w = window_of(editors[i])
     w === nothing || raise!(w)
   elseif isremote(path) || ispath(path)

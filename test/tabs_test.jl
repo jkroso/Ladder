@@ -421,21 +421,99 @@ end
   @test basename.(e.files) == ["a.md", "b.md", "c.md"] && K.input(e).placeholder == "Find a file, or type a path or a web address"
   shot(w, "new-tab.png")
   e.popup = :none; frames(w)
-  # A folder has one tab, so ⌘T on its page opens an empty new tab, and the finder lists the folder's files
+  # ⌘T on the folder's page opens another tab on the same folder
+  first_tab = K.active_tab(e)
   key(w, Keys.t, cmd); frames(w)
-  @test K.new_tab(e) && K.nofile(e) && e.popup == :finder
-  @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), f, ""] && basename.(e.files) == ["a.md", "b.md", "c.md"]
-  # ⌘W on it shows the folder's tab again
+  @test e.buf.path == f && !K.new_tab(e) && e.popup == :finder
+  @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), f, f] && basename.(e.files) == ["a.md", "b.md", "c.md"]
+  @test K.active_tab(e) === K.tabs(e)[4] !== first_tab
+  # ⌘W on it shows the folder's first tab again
   e.popup = :none
   key(w, Keys.w, cmd); frames(w)
-  @test e.buf.path == f && !K.new_tab(e) && names(e) == ["a.md", "b.md", basename(f)]
-  # ⌘T on a file whose folder has a tab opens an empty new tab too, and the file chosen takes its place
+  @test e.buf.path == f && K.active_tab(e) === first_tab && names(e) == ["a.md", "b.md", basename(f)]
+  # ⌘T on a file whose folder has a tab opens another on the folder too, and the file chosen takes its place
   K.choose_tab!(e, joinpath(f, "a.md")); frames(w)
   key(w, Keys.t, cmd); frames(w)
-  @test K.new_tab(e) && K.nofile(e) && e.popup == :finder && K.tab_rows(e)[end] == ""
-  K.open!(e, joinpath(f, "c.md")); frames(w)
-  @test !K.new_tab(e) && names(e) == ["a.md", "b.md", basename(f), "c.md"]
+  @test e.buf.path == f && e.popup == :finder && names(e) == ["a.md", "b.md", basename(f), basename(f)]
+  K.picker_open!(e, joinpath(f, "c.md")); frames(w)
+  @test names(e) == ["a.md", "b.md", basename(f), "c.md"] && K.tabs(e)[3] === first_tab
   close(w)
+end
+
+@testset "a folder can have two tabs, each with its own agent, and each goes its own way" begin
+  e, w, f = window("a.md", "b.md")
+  K.open_folder!(e, f); frames(w)
+  key(w, Keys.t, cmd); frames(w)
+  key(w, Keys.escape); frames(w)
+  file, one, two = K.tabs(e)
+  row(t) = only(item for item in K.tab_tree(e).children if item.firstchild.tab === t)
+  @test K.tab_path(one) == K.tab_path(two) == f && K.active_tab(e) === two && K.tab_tree(e).focused === row(two)
+  # The page's colour slides to the second one's row, and not to the first's
+  K.state_of(e, K.TabsState).cut_at = 0.0; frames(w)
+  @test K.joined_rect(e) == rect(row(two)) && K.cutout(e).top == rect(row(two)).top != rect(row(one)).top
+  shot(w, "tabs-one-folder.png")
+  # Their names don't need the folder's name to tell them apart: it's the same folder
+  @test K.tab_folder(e, f) === nothing
+  # Each has an agent of its own, and only the one in agent mode shows it
+  K.agent_mode!(e); frames(w)
+  @test two.agent_mode && !one.agent_mode && K.agent_shows(e)
+  click(w, middle(rect(row(one)))); frames(w)
+  @test K.active_tab(e) === one && e.buf.path == f && !K.agent_shows(e) && K.tab_tree(e).focused === row(one)
+  @test K.agent_pane(e) === one.agent !== two.agent
+  key(w, digit(3), cmd); frames(w)
+  @test K.active_tab(e) === two && K.agent_shows(e) && K.agent_pane(e) === two.agent
+  K.agent_mode!(e); frames(w)
+  # A file opened in the second leaves the first as it was, and ⌘⌥← comes back in the second
+  K.in_tab!(() -> K.open!(e, joinpath(f, "b.md")), e); frames(w)
+  @test names(e) == ["a.md", basename(f), "b.md"] && K.active_tab(e) === two
+  K.go_back!(e); frames(w)
+  @test names(e) == ["a.md", basename(f), basename(f)] && K.active_tab(e) === two
+  # The list that ⌥Tab drops down has both, and shows the one that's chosen
+  key(w, Keys.tab, opt); frames(w)
+  @test [item.firstchild.tab for item in K.drop_tree(e).children] == [file, one, two] && K.drop_tree(e).focused.firstchild.tab === two
+  key(w, Keys.up); key(w, Keys.enter); frames(w)
+  @test K.active_tab(e) === one
+  # A click on the notification of the second's agent shows the second
+  W = parentmodule(K.agents_done_tick!)   # the module of windows.jl, for the names that it does not export
+  W.told_of!(K.state_of(e, W.AgentsWorking), two)
+  W.show_agent_tab!(e, f); frames(w)
+  @test K.active_tab(e) === two
+  # A tab that doesn't show closes, and the one that shows stays
+  K.close_tab!(e, one); frames(w)
+  @test K.tabs(e) == [file, two] && K.active_tab(e) === two && e.buf.path == f
+  close(w)
+end
+
+@testset "an agent goes on in its own tab of a folder while another tab of that folder shows" begin
+  was = K.SESSION_COMMAND[]
+  K.SESSION_COMMAND[] = `sh -c 'cat > /dev/null'`   # a program that says nothing, like an agent that thinks for long
+  e, w, f = window("a.md", "b.md")
+  try
+    K.open_folder!(e, f); frames(w)
+    K.agent_mode!(e); frames(w)
+    one = K.active_tab(e)
+    p = K.agent_pane(e)
+    K.session!(p, e)
+    p.session.busy = true
+    key(w, Keys.t, cmd); key(w, Keys.escape); frames(w)
+    two = K.active_tab(e)
+    @test two !== one && !K.agent_mode(e) && K.tab_editor(p) === e
+    mark(t) = [m.name for m in K.tab_marks(e, f, tab=t)]
+    @test mark(one) == ["Working"] && isempty(mark(two))
+    # The new tab shows a file, so the folder's page goes behind the window for the first tab's agent
+    K.in_tab!(() -> K.open!(e, joinpath(f, "b.md")), e); frames(w)
+    @test K.active_tab(e) === two && K.tab_editor(p) !== e && K.tab_editor(p).buf.path == f
+    # Back in the folder, the second tab closes, and the first shows with its agent still at work
+    K.go_back!(e); frames(w)
+    @test K.active_tab(e) === two && K.tab_editor(p) === e
+    key(w, Keys.w, cmd); frames(w)
+    @test K.active_tab(e) === one && K.agent_pane(e) === p && K.running(p.session)
+    p.session.busy = false
+  finally
+    K.SESSION_COMMAND[] = was
+    K.close_agent!(e)
+    close(w)
+  end
 end
 
 @testset "the file chosen in the finder that ⌘T opened on a folder takes the folder's place in the new tab" begin
@@ -655,7 +733,7 @@ end
   full = K.num(card.height - row.height)
   gap() = K.num(rect(tab(e, "c.md")).top - rect(tab(e, "d.md")).top - K.TAB_H)
   key(w, digit(2), cmd)
-  @test s.left_files == d && K.files_open(e) < 0.2 && gap() > 0.8full
+  @test K.tab_path(s.left_files) == d && K.files_open(e) < 0.2 && gap() > 0.8full
   s.files_at = s.cut_at = time() - K.SLIDE_TIME / 2; frames(w)
   @test 0.3full < gap() < 0.7full
   slid()

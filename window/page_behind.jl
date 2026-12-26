@@ -48,7 +48,7 @@
 @use "../agent/window" current_agent_pane
 @use "../agent/ask" asked_page
 @use "./toasts" TOASTS
-@use "./tabs" tab_at all_tabs active_tab close_html_node!
+@use "./tabs" tab_at tabs_at all_tabs active_tab close_html_node!
 
 export part_page, behind_tick!, page_buffer, page_leaves!, send_behind!, off_screen, agent_works_on, PagesBehind, BEHIND_STAYS
 
@@ -253,8 +253,7 @@ The page at `path` leaves the window of `e`, which still shows it. It goes
 behind the window while an agent works on it. Else the window lets go of it.
 """
 page_leaves!(e, path) = begin
-  t = tab_at(e, path)
-  t === nothing || t.agent === nothing || (state_of(e, PagesBehind).sizes[path] = room_behind(e))
+  all(t -> t.agent === nothing, tabs_at(e, path)) || (state_of(e, PagesBehind).sizes[path] = room_behind(e))
   agent_works_on(e, path) ? send_behind!(e, path) : end_left!(e, path)
 end
 
@@ -335,11 +334,10 @@ code_runs(s) = s isa AgentSession && s.repl !== nothing && islocked(s.repl.lock)
 "True while the agent of the session `s` has a turn"
 works(s) = s isa AgentSession && (s.busy || s.beside > 0 || code_runs(s))
 
-"The sessions whose agents work on the page at `path` of the window of `e`: the one of its tab, and the one that Ask Agent gave a request about it"
+"The sessions whose agents work on the page at `path` of the window of `e`: the ones of its tabs, and the one that Ask Agent gave a request about it"
 sessions_on(e, path) = begin
-  t = tab_at(e, path)
   asked = asked_page(e)
-  Any[(t === nothing || t.agent === nothing || on_page(t.agent) ? () : (t.agent.session,))...,
+  Any[(t.agent.session for t in tabs_at(e, path) if t.agent !== nothing && !on_page(t.agent))...,
       (asked !== nothing && asked[1] == path ? (asked[2],) : ())...]
 end
 

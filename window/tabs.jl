@@ -27,7 +27,7 @@
 @use "../folders/git_marks" git_top GitBranch GitMark
 @use "../folders/file_changes" exports...
 
-export TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
+export tabs_at, TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
        drop_gone_tabs!, fill_tabs!, focus_panel!, new_tab, new_tab!, tab_left!, own_scroll!, own_side_menu,
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
@@ -82,8 +82,8 @@ const SIDE_MENU_3 = HookCache(Tuple{Any,Any,Any})
 #
 # ⌘W closes the tab of the file that shows: see "closing a file". ⌘T always
 # opens a new tab, at the bottom of the tabs, and the file finder over it: see
-# `new_tab!`. The tab shows the folder of the page, or, when that folder has a
-# tab already, no file, as a tab called New Tab. The file that you choose shows
+# `new_tab!`. The tab shows the folder of the page, or, for a page with no folder
+# of yours, no file, as a tab called New Tab. The file that you choose shows
 # in that tab. ⌘W on it closes it, and the tab that showed last shows again. ⌘1 shows
 # the first tab, ⌘2 the second, and so on to ⌘9, and ⌥Tab drops a list of all
 # the tabs down from the top left: see "the tabs in a list that drops down". While ⌘ is held by itself,
@@ -92,10 +92,17 @@ const SIDE_MENU_3 = HookCache(Tuple{Any,Any,Any})
 # gets a new name keeps its tab, and the tab of a file that goes to the Trash
 # closes. Ladder keeps the front window's tabs when it quits, and opens with
 # them the next time: see "where Ladder opens".
+#
+# A file has one tab, but a folder can have more than one: ⌘T on a folder's page
+# opens another tab on that folder, and each has an agent of its own. So a tab
+# is known by its `Tab`, not by its path: `TabsState.on` is the one that shows.
+# The tabs of one folder show the same page, so they scroll as one.
 
 "What a window keeps of its tabs between frames"
 @def mutable struct TabsState
   open::Vector{Tab} = Tab[]                         # the tabs that are open, in the order that they opened
+  on::Union{Nothing,Tab} = nothing                  # the tab of the page that shows, which tells the tabs of one folder apart: see `tab_at`
+  to::Union{Nothing,Tab} = nothing                  # while `show_tab_page!` runs, the tab that the page shows in: see `add_tab!`
   seen::Vector{Tab} = Tab[]                         # the tabs that showed and then left, the one that left last at the end: see `tab_before`
   twins::Set{String} = Set{String}()                # the names that two tabs have: see `tab_folder`
   keys_shown::Bool = false                          # the first nine tabs show their keys, like ⌘1
@@ -105,17 +112,16 @@ const SIDE_MENU_3 = HookCache(Tuple{Any,Any,Any})
   files_from::Float64 = 0.0                         # how far open the files were when they last began to open or close: see `files_open`
   files_at::Float64 = 0.0                           # when that was
   # The cutout, the shape where the tab of the page joins the page, as it slides from tab to tab: see "the cutout slides"
-  cut_on::String = ""                               # the file whose tab the cutout is on, or slides to
-  cut_row::Int = 0                                  # where that tab is in the list, or 0 when the file has no tab
+  cut_on::Union{Nothing,Tab} = nothing              # the tab that the cutout is on, or slides to
+  cut_row::Int = 0                                  # where that tab is in the list, or 0 when the page has no tab
   cut_from::Union{Nothing,Tuple{Float64,Float64}} = nothing   # the cutout's top, from the top of the list, and its height, where it began to slide, or nothing while it doesn't slide
   cut_at::Float64 = 0.0                             # when it began to slide
   cut_gone::Float64 = 1.0                           # how far it has slid in this frame, from 0 to 1
   replaced::Vector{String} = String[]               # recent non-folder pages replaced in-tab, oldest first: see `remember_replaced!`
   cut_was::Union{Nothing,Tuple{Float64,Float64}} = nothing    # its top and its height, as `cut_from`, where it was drawn last, or nothing when it wasn't
-  left_files::String = ""                           # the file of the tab that the folder's files slide shut under, as they slide open under the tab that shows
+  left_files::Union{Nothing,Tab} = nothing          # the tab that the folder's files slide shut under, as they slide open under the tab that shows
   left_tall::Float64 = 0.0                          # how tall they were there
-  twins_paths::Vector{String} = String[]            # tab paths for which `twins` and `row_index` were last computed
-  row_index::Dict{String,Int} = Dict{String,Int}()  # O(1) path -> row position for visible culling and ⌘1..⌘9 shortcuts
+  twins_paths::Vector{String} = String[]            # tab paths for which `twins` was last computed
   visible_range::UnitRange{Int} = 1:0               # tab rows currently within the tab list scroll viewport (empty = draw all)
 end
 
@@ -128,8 +134,35 @@ end
 "The tabs that are open in the window of `e`, at the top of the sidebar, in the order that they opened"
 tabs(e) = state_of(e, TabsState).open
 
-"The open tab whose address matches `path`, or nothing"
-tab_at(e, path) = (target = tab_target(path); target === nothing ? nothing : (i = findfirst(t -> t.path == target, tabs(e)); i === nothing ? nothing : tabs(e)[i]))
+"Every open tab of the page at `path`: a folder can have more than one"
+tabs_at(e, path) = (target = tab_target(path); target === nothing ? Tab[] : Tab[t for t in tabs(e) if t.path == target])
+
+"""
+The open tab of the page at `path`, or nothing. When a folder has more than
+one, it's the tab that shows, or else the one of them that showed last.
+"""
+tab_at(e, path) = begin
+  target = tab_target(path)
+  target === nothing && return nothing
+  s = state_of(e, TabsState)
+  s.on !== nothing && s.on.path == target && is_open(e, s.on) && return s.on
+  i = findlast(t -> t.path == target && is_open(e, t), s.seen)
+  i === nothing || return s.seen[i]
+  i = findfirst(t -> t.path == target, s.open)
+  i === nothing ? nothing : s.open[i]
+end
+
+"True when `t` is one of the open tabs of the window of `e`"
+is_open(e, t) = any(o -> o === t, tabs(e))
+
+"Note that `t` is the tab of the page that the window of `e` shows"
+on_tab!(e, t::Tab) = begin
+  s = state_of(e, TabsState)
+  s.on === t && return e
+  s.on, s.shown = t, ""             # it comes into sight in the list
+  state_of(e, ShownTab).buf = nothing   # two tabs of a folder have the same page, so `shown_tab` can't see the change
+  e
+end
 
 "True when the window of `e` has an open tab for `path`"
 has_tab(e, path) = tab_at(e, path) !== nothing
@@ -183,48 +216,86 @@ news_tab(path) = isdir(path) && (try FS.get(FSPath(path)) isa NewsDirectory catc
 show_tab_page!(e, path) = isdir(path) ? open_folder!(e, path, own=false) : open!(e, path)
 
 """
-Give the page that the window of `e` shows a tab at the bottom of the tabs,
-unless it has one. While `in_tab!` runs, the page takes the place of the page
-that showed, in that page's tab. A page of the settings takes the place of the
-one that has the settings' tab, so they share one tab.
+Show the page of the tab `t` in that tab. A tab that isn't open yet opens, at
+the bottom of the tabs, though its folder has another. Between two tabs of one
+folder the page stays as it is, and only the tab and its agent change.
 """
-add_tab!(e) = begin
-  path = e.buf.path
-  has_tab(e, path) && return into_agent_tab!(e, path)
-  if issettings(path)
-    i = findfirst(t -> issettings(tab_path(t)), tabs(e))
-    if i !== nothing
-      old = tab_path(tabs(e)[i])
-      tabs(e)[i].path = tab_target(path)
-      old != path && remember_replaced!(e, old)
-      return e
-    end
-  end
-  s = state_of(e, InTab)
-  i = isempty(s.into) || path == s.into ? nothing : findfirst(t -> tab_path(t) == s.into, tabs(e))
-  # A step back or forward only undoes or does again a change of page in the tab
-  i !== nothing && s.step && get(s.came, s.into, "") != path && get(s.came, path, "") != s.into && (i = nothing)
-  if i !== nothing && tabbable(path)
-    old = tab_path(tabs(e)[i])
-    tabs(e)[i].path = tab_target(path)
-    s.step || (s.came[path] = s.into)
-    s.into = path   # a page that it opens in turn, as a blog's folder opens its Readme, takes the same tab
-    old != path && remember_replaced!(e, old)
-    return e
-  end
-  if tabbable(path)
-    nt = state_of(e, NewTab)
-    if nt.open && nt.tab !== nothing
-      t = nt.tab
-      t.path = tab_target(path)
-      nt.tab = nothing
-      nt.open = false
-      push!(tabs(e), t)
-    else
-      push!(tabs(e), Tab(path))
+show_tab_page!(e, t::Tab) = begin
+  s = state_of(e, TabsState)
+  path = tab_path(t)
+  if path == e.buf.path
+    s.on === t && is_open(e, t) && return e
+    tab_left!(e)
+    is_open(e, t) || push!(s.open, t)
+    on_tab!(e, t)
+    isdir(path) && e.folder != path && go_folder!(e, path)
+    e.popup = :none
+    redraw_in!(e, 0)
+  else
+    s.to = t
+    try
+      show_tab_page!(e, path)
+    finally
+      s.to = nothing
     end
   end
   e
+end
+
+"""
+Give the page that the window of `e` shows a tab at the bottom of the tabs,
+unless it has one. While `show_tab_page!` runs, the page shows in the tab that
+it was given. While `in_tab!` runs, the page takes the place of the page
+that showed, in that page's tab. A folder does so though another tab shows it
+too, so a tab goes from folder to folder and back without a change of tab. A
+page of the settings takes the place of the one that has the settings' tab, so
+they share one tab.
+"""
+add_tab!(e) = begin
+  path = e.buf.path
+  tabbable(path) || return e
+  ts, to = tabs(e), state_of(e, TabsState).to
+  if to !== nothing && tab_path(to) == path
+    is_open(e, to) || push!(ts, to)
+    return on_tab!(e, to)
+  end
+  s = state_of(e, InTab)
+  t = isempty(s.into) || path == s.into ? nothing : tab_at(e, s.into)
+  # A step back or forward only undoes or does again a change of page in the tab
+  t !== nothing && s.step && get(s.came, s.into, "") != path && get(s.came, path, "") != s.into && (t = nothing)
+  if has_tab(e, path) && (t === nothing || !isdir(path))
+    into_agent_tab!(e, path)
+    return on_tab!(e, tab_at(e, path))
+  end
+  if issettings(path)
+    i = findfirst(t -> issettings(tab_path(t)), ts)
+    if i !== nothing
+      old = tab_path(ts[i])
+      ts[i].path = tab_target(path)
+      old != path && remember_replaced!(e, old)
+      return on_tab!(e, ts[i])
+    end
+  end
+  if t !== nothing
+    old = tab_path(t)
+    t.path = tab_target(path)
+    s.step || (s.came[path] = s.into)
+    s.into = path   # a page that it opens in turn, as a blog's folder opens its Readme, takes the same tab
+    on_tab!(e, t)
+    old != path && remember_replaced!(e, old)
+    return e
+  end
+  nt = state_of(e, NewTab)
+  if nt.open && nt.tab !== nothing
+    t = nt.tab
+    t.path = tab_target(path)
+    nt.tab = nothing
+    nt.open = false
+  else
+    t = Tab(path)
+  end
+  push!(ts, t)
+  on_tab!(e, t)
 end
 
 """
@@ -252,7 +323,7 @@ has_agent(t::Tab) = t.agent_mode || (t.agent isa AgentPane && t.agent.session !=
 
 "Forget the cached tab preview image of `path` for `e`, dropping it from UI.jl if no other window keeps it"
 forget_preview!(e, path) = begin
-  isempty(path) && return nothing
+  (isempty(path) || has_tab(e, path)) && return nothing   # another tab of the folder has the same picture
   kept = state_of(e, TabPreviews).kept
   delete!(kept, path)
   any(ed -> ed !== e && path in state_of(ed, TabPreviews).kept, editors) || forget_image!(preview_key(path))
@@ -370,9 +441,12 @@ of another in the same tab leaves that tab there too.
 """
 tab_left!(e) = begin
   e = top_editor(e)
+  s = state_of(e, TabsState)
+  # The page of a tab that has just closed is no other tab's, though its folder can have another
+  s.on === nothing || new_tab(e) || is_open(e, s.on) || return e
   t = active_tab(e)
   t === nothing && return e
-  seen = state_of(e, TabsState).seen
+  seen = s.seen
   filter!(s -> s !== t, seen)
   push!(seen, t)
   e
@@ -392,7 +466,7 @@ tab_before(e, not=nothing) = begin
 end
 
 """
-Take the tab of the file that shows out of the tabs, and give the tab that
+Take the tab of the page that shows out of the tabs, and give the tab that
 shows in its place: the tab that you were on before it. That's the tab that
 showed last, whatever its place in the list: see `tab_before`. When no other tab
 has shown since the window opened, as with the tabs that Ladder opens with,
@@ -402,9 +476,8 @@ nothing when no other tab is open.
 tab_after_close!(e) = begin
   drop_gone_tabs!(e)
   ts = tabs(e)
-  target = tab_target(e.buf.path)
-  i = target === nothing ? nothing : findfirst(t -> t.path == target, ts)
-  closed = i === nothing ? nothing : ts[i]
+  closed = active_tab(e)
+  i = closed === nothing ? nothing : findfirst(t -> t === closed, ts)
   if closed !== nothing
     deleteat!(ts, i)
     close_tab_agent!(closed)
@@ -412,27 +485,28 @@ tab_after_close!(e) = begin
   end
   isempty(ts) && return nothing
   before = tab_before(e, closed)
-  before === nothing || return tab_path(before)
-  tab_path(ts[i === nothing ? end : min(i, end)])
+  before === nothing || return before
+  ts[i === nothing ? end : min(i, end)]
 end
 
 """
-Close the tab of the file at `path`. When its file is the one that shows, the
-file closes as ⌘W closes it, and the tab that you were on before it shows.
+Close the tab `t`, or the tab at a path. When it's the one that shows, it
+closes as ⌘W closes it, and the tab that you were on before it shows.
 """
-close_tab!(e, path) = begin
+close_tab!(e, t::Tab) = begin
+  t === active_tab(e) && return (close_file!(e); nothing)
+  filter!(o -> o !== t, tabs(e))
+  close_tab_agent!(t)
+  forget_preview!(e, tab_path(t))
+  evict_closed!(e, tab_path(t))
+  nothing
+end
+close_tab!(e, path::AbstractString) = begin
   path == e.buf.path && return (close_file!(e); nothing)
-  ts = tabs(e)
-  target = tab_target(path)
-  i = target === nothing ? nothing : findfirst(t -> t.path == target, ts)
-  if i !== nothing
-    closed = ts[i]
-    deleteat!(ts, i)
-    close_tab_agent!(closed)
-  end
+  t = tab_at(e, path)
+  t === nothing || return close_tab!(e, t)
   forget_preview!(e, path)
   evict_closed!(e, path)
-  nothing
 end
 
 "Whether ⌘T opened a new tab in the window that no file has taken yet: see `new_tab`"
@@ -457,11 +531,10 @@ end
 
 """
 Open a new tab, at the bottom of the tabs, on the folder of the page that
-shows: the folder that a file is in, or the folder whose page it is. A folder
-has one tab, so when it has a tab already, as the folder whose page shows does,
-the new tab is empty, and the file finder lists that folder's files. A page
+shows: the folder that a file is in, or the folder whose page it is. The folder
+can have a tab already, and then it has one more. A page
 with no folder of your own, like a web page or a page of a site's viewer such
-as x.com's, gets an empty new tab too. A new tab that shows already stays. The
+as x.com's, gets an empty new tab. An empty new tab that shows already stays. The
 file finder opens over the page in each case, as ⌘O opens it, to find a file
 to show. The file that you choose there shows in the new tab, in the place of
 the folder's page.
@@ -469,16 +542,14 @@ the folder's page.
 new_tab!(e) = begin
   e = top_editor(e)
   folder = new_tab_folder(e)
-  nt = state_of(e, NewTab)
-  nt.tab === nothing && (nt.tab = Tab())
-  nt.open = true
-  if folder === nothing || has_tab(e, folder)
-    folder === nothing || e.folder == folder || go_folder!(e, folder)
+  if folder === nothing
+    nt = state_of(e, NewTab)
+    nt.tab === nothing && (nt.tab = Tab())
+    nt.open = true
     nofile(e) || show_no_file!(e)
     open_finder!(e)
   else
-    # The folder takes the new tab's place, as a file from the finder does: see `add_tab!`
-    open_folder!(e, folder, own=false)
+    show_tab_page!(e, Tab(folder))   # a tab of its own, though the folder can have one already
     # The file that you choose takes the folder's place in turn, so ⌘T makes one tab, not two
     open_finder!(e, into=e.buf.path)
   end
@@ -501,24 +572,30 @@ end
 show_tab!(e, n) = begin
   e = top_editor(e)
   drop_gone_tabs!(e)
-  n <= length(tabs(e)) && choose_tab!(e, tab_path(tabs(e)[n]))
+  n <= length(tabs(e)) && choose_tab!(e, tabs(e)[n])
   nothing
 end
 
 "The tabs' rows, by the path of each one's file: the tabs, and \"\" for a new tab that shows"
 tab_rows(e) = new_tab(e) ? [tab_paths(e); ""] : tab_paths(e)
 
-"Show the file of the tab at `path`, and give the text the keyboard. A tab whose file has gone closes."
-choose_tab!(e, path) = begin
+"The tabs that have rows in the sidebar: the ones that are open, and an empty new tab that shows"
+row_tabs(e) = new_tab(e) ? all_tabs(e) : tabs(e)
+
+"Show the page of the tab `t`, or of the tab at a path, and give the text the keyboard. A tab whose file has gone closes."
+choose_tab!(e, t::Union{Nothing,Tab}) = begin
   drop_gone_tabs!(e)
-  has_tab(e, path) && path != e.buf.path && show_tab_page!(e, path)
+  t !== nothing && is_open(e, t) && t !== active_tab(e) && show_tab_page!(e, t)
   focus(e)
   nothing
 end
+choose_tab!(e, path::AbstractString) = choose_tab!(e, tab_at(e, path))
 
 "A file that's open, as a tab at the top of the sidebar"
 @def mutable struct TabLabel <: SemanticUI
   path::String = ""
+  tab::Union{Nothing,Tab} = nothing
+  row::Int = 0           # where it is in the list
   close::Any = nothing   # its ×, made the first time the mouse is over the tab
   files::Any = nothing   # the name of its folder that opens the folder's files, made the first time it's the tab of the file that shows: see `TabFiles`
   room::Any = nothing    # how wide its name's line was, the last time its name was fitted to it: see `name_room`
@@ -529,7 +606,7 @@ end
 
 "The × at the right end of a tab, while the mouse is over the tab. A click on it closes the tab."
 @def mutable struct TabClose <: SemanticUI
-  path::String = ""
+  tab::Union{Nothing,Tab} = nothing
 end
 
 """
@@ -543,6 +620,9 @@ becomes the path over them: see `place_moves`. A click on the row closes them.
   words::String = ""   # the folder's name, as `tab_place` gives it, or what the folder's kind says: see `tab_line`
 end
 
+"True when `l` is the row of the tab of the page that shows"
+tab_shows(e, l) = l.tab !== nothing && l.tab === active_tab(e)
+
 "True when the window shows the file of a tab, so that tab holds the folder's files"
 tab_holds_files(e) = e.buf.path in tab_rows(e)
 
@@ -553,7 +633,7 @@ toggle_tab_files!(e) = begin
   s.files = !s.files
   # They open and close under this tab. They don't come from the tab that they left the last time another tab showed,
   # so that tab has no room under it that slides shut: see `files_left`.
-  s.left_files = ""
+  s.left_files = nothing
   w = window_of(e)
   !s.files && w !== nothing && w.focus === file_tree(e) && focus(e)
   e
@@ -576,7 +656,7 @@ onkey(c::TabFiles, ev::KeyPress{Keys.mouse_left}) = (click_starts!(c, ev); handl
 onkey(c::TabFiles, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> toggle_tab_files!(editor(c)), c, ev)
 
 "The tabs' list. It's a tree with no groups, so the keys and the clicks that work in the sidebar's tree of files work in it too."
-tab_tree(e) = node!(() -> Tree.ListTree(guides=true, frame=false, arrows=false, onchoose=item -> choose_tab!(e, item.firstchild.path)), e, :tab_tree)
+tab_tree(e) = node!(() -> Tree.ListTree(guides=true, frame=false, arrows=false, onchoose=item -> choose_tab!(e, item.firstchild.tab)), e, :tab_tree)
 
 """
 How tall a tab is: room for its name, for a line under it that says where the
@@ -599,8 +679,7 @@ TabItem(l::TabLabel) = (item = TabItem(); add_child!(item, l); item)
 # shows that tab's file.
 onkey(item::TabItem, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(item.firstchild)
-  path = item.firstchild.path
-  (!isempty(path) && path == e.buf.path) || return nothing
+  (!isempty(item.firstchild.path) && tab_shows(e, item.firstchild)) || return nothing
   click_starts!(item, ev)
   focus(e)
   handled
@@ -633,7 +712,7 @@ tab_item(e, item, active) = begin
   row = tab_row(active, Tree.hovered(item), inner)
   row.from = item
   if !card
-    gap = files_left(e, item.firstchild.path)
+    gap = files_left(e, item.firstchild.tab)
     tab = Box(width(grow=grow), padding(TAB_CARD_EDGE, 0px), row)
     return gap > 0px ? Column(width(grow=grow), Alignment.Start, tab, Box(width(grow=grow), height(gap))) : tab
   end
@@ -661,7 +740,7 @@ moves back up and becomes the line. A line that says what the kind of a folder
 says, like how many emails an inbox holds, doesn't say where the file is, so it
 stays.
 """
-place_moves(e, l::TabLabel) = l.moves && l.path == e.buf.path ? files_open(e) : 0.0
+place_moves(e, l::TabLabel) = l.moves && tab_shows(e, l) ? files_open(e) : 0.0
 
 """
 The line under the tab's name and the path over the folder's files, part of the
@@ -916,12 +995,13 @@ frame, as of the page that leaves, would otherwise find the cutout there already
 """
 joined_rect(e) = begin
   on = state_of(e, TabsState).cut_on
+  on === nothing && return nothing
   item = nothing
   for i in tab_tree(e).children
-    i.firstchild.path == on && (item = i; break)
+    i.firstchild.tab === on && (item = i; break)
   end
   item === nothing && return nothing
-  !isempty(on) && (state_of(e, TabsState).files || files_open(e) > 0) ? rect(node!(TabCard, e, :tab_card)) : rect(item)
+  !isempty(tab_path(on)) && (state_of(e, TabsState).files || files_open(e) > 0) ? rect(node!(TabCard, e, :tab_card)) : rect(item)
 end
 
 """
@@ -935,16 +1015,17 @@ end
 
 """
 Start the cutout's slide when another tab shows, and find how far it has slid
-in this frame: see "the cutout slides". `rows` are the files of the tabs.
+in this frame: see "the cutout slides". `rows` are the tabs of the list.
 """
 slide_cutout!(e, rows) = begin
   s = state_of(e, TabsState)
   opened(e) > 0 || (s.cut_was = nothing)   # a shut sidebar drew no cutout to slide from
-  at = something(findfirst(==(e.buf.path), rows), 0)
-  if e.buf.path != s.cut_on
+  on = active_tab(e)
+  at = something(findfirst(t -> t === on, rows), 0)
+  if on !== s.cut_on
     s.cut_from = at != s.cut_row ? s.cut_was : nothing
     s.cut_from === nothing || files_change_tab!(e, s.cut_on, rows)
-    s.cut_at, s.cut_on = time(), e.buf.path
+    s.cut_at, s.cut_on = time(), on
   end
   s.cut_row = at
   s.cut_gone = eased(0.0, 1.0, s.cut_at)
@@ -962,18 +1043,18 @@ under the other, so the tabs between move with them and don't jump.
 files_change_tab!(e, from, rows) = begin
   s = state_of(e, TabsState)
   r = rect(node!(SlidFiles, e, :slid_files))
-  (s.files && from in rows && r !== nothing) || return
+  (s.files && from !== nothing && any(t -> t === from, rows) && r !== nothing) || return
   s.left_files, s.left_tall = from, num(r.height) * files_open(e)
   s.files_from, s.files_at = 0.0, time()
 end
 
 """
-The room under the tab of `path` that the folder's files leave as they slide
+The room under the tab `t` that the folder's files leave as they slide
 shut under it: see `files_change_tab!`
 """
-files_left(e, path) = begin
+files_left(e, t) = begin
   s = state_of(e, TabsState)
-  path == s.left_files && s.files && files_sliding(e) || return 0px
+  t !== nothing && t === s.left_files && s.files && files_sliding(e) || return 0px
   s.left_tall * (1 - files_open(e)) * px
 end
 
@@ -1236,11 +1317,11 @@ const NO_MARK_KEYS = Tuple{Symbol,String}[]
 inputs(l::TabLabel) = begin
   e, path = editor(l), l.path
   Tree.hovered(l.parent) && return nothing
-  shows = path == e.buf.path
+  shows = tab_shows(e, l)
   shows && l.files === nothing && return nothing
   s = state_of(e, TabsState)
-  idx = get(s.row_index, path, 0)
-  idx in eachindex(s.open) && tab_path(s.open[idx]) == path || return nothing
+  idx = l.row
+  idx in eachindex(s.open) && s.open[idx] === l.tab || return nothing
   !shows && !isempty(s.visible_range) && !(idx in s.visible_range) && return (:outside, path)
   (isempty(path) || isremote(path) || s.open[idx].agent !== nothing ||
    haskey(e.nodes, (:chat, path)) || haskey(e.nodes, (:term, path))) && return nothing
@@ -1268,7 +1349,7 @@ inputs(l::TabLabel) = begin
   changed = haskey(e.buffers, path) && dirty(e.buffers[path])
   folder = tab_folder(e, path)
   room = peek_name_room(l)
-  h = hash((path, shows, tab_icon(e, path), folder !== nothing, folder === nothing ? "" : folder, tab_keys(e, path)))
+  h = hash((path, shows, tab_icon(e, path), folder !== nothing, folder === nothing ? "" : folder, tab_keys(e, l.tab)))
   h = hash((room === nothing ? -1px : room, said !== nothing, said === nothing ? "" : string(said), marks_key, tally, awaited, changed, e.theme), h)
   h = hash(shows ? files_open(e) : 0.0, h)
   hash((colours.ink, colours.dim, colours.faint, colours.accent, colours.string, colours.number), h)
@@ -1276,18 +1357,17 @@ end
 
 describe(l::TabLabel) = begin
   e = editor(l)
-  shows = l.path == e.buf.path
+  shows = tab_shows(e, l)
   over = Tree.hovered(l.parent)
   s = state_of(e, TabsState)
   if !shows && !over && !isempty(s.visible_range)
-    idx = get(s.row_index, l.path, 0)
-    idx > 0 && !(idx in s.visible_range) && return Box(width(grow=grow), height(grow=grow))
+    l.row > 0 && !(l.row in s.visible_range) && return Box(width(grow=grow), height(grow=grow))
   end
   over && l.close === nothing && (l.close = own!(l, TabClose()))
-  over && (l.close.path = l.path)
+  over && (l.close.tab = l.tab)
   # The tab's own name of the folder, so the mouse over it is over this tab
   shows && l.files === nothing && (l.files = own!(l, TabFiles()))
-  shortcut = tab_keys(e, l.path)
+  shortcut = tab_keys(e, l.tab)
   closer = over && isempty(shortcut)
   folder = tab_folder(e, l.path)
   icon = tab_icon(e, l.path)
@@ -1334,7 +1414,7 @@ describe(l::TabLabel) = begin
     Box(fixed(20px), height(grow=grow), Alignment.Center, Icon(icon, size=16px, color=shows ? colours.ink : colours.dim)),
     # The line under the name loses its end, and not git's letter or the dots after it, when it's too long for the sidebar
     words_col)
-  with_children!(row, tab_marks(e, l.path; marks=emarks))
+  with_children!(row, tab_marks(e, l.path; marks=emarks, tab=l.tab))
   # While ⌘ is held, the keys that show the tab take the place of the dots
   with_children!(row, !isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) : tab_dots(e, l.path))
   closer || return row
@@ -1511,19 +1591,13 @@ end
 "True when the tabs show the keys that show them: while ⌘ is held by itself, from the moment it goes down"
 tab_keys_shown(e) = (w = window_of(e); w !== nothing && only_held(w, Keys.cmd))
 
-"The keys that show the tab of the file at `path`, like ⌘1, while the tabs show their keys, or \"\""
-tab_keys(e, path) = state_of(e, TabsState).keys_shown ? tab_key(e, path) : ""
+"The keys that show the tab `t`, like ⌘1, while the tabs show their keys, or \"\""
+tab_keys(e, t) = state_of(e, TabsState).keys_shown ? tab_key(e, t) : ""
 
-"The keys that show the tab of the file at `path`, like ⌘1, or \"\" for a tab after the ninth"
-tab_key(e, path) = begin
-  s = state_of(e, TabsState)
-  n = get(s.row_index, path, 0)
-  if n == 0 || n > length(s.open) || tab_path(s.open[n]) != path
-    target = tab_target(path)
-    idx = target === nothing ? nothing : findfirst(t -> t.path == target, s.open)
-    n = idx === nothing ? 0 : idx
-  end
-  (n == 0 || n > 9) ? "" : String(strip(hint(e, Symbol(:tab_, n))))
+"The keys that show the tab `t`, like ⌘1, or \"\" for a tab after the ninth"
+tab_key(e, t) = begin
+  n = findfirst(o -> o === t, tabs(e))
+  n === nothing || n > 9 ? "" : String(strip(hint(e, Symbol(:tab_, n))))
 end
 
 "Cached `object(e, path)` for open tabs so sidebar redraws don't walk from `/` with `FS.get` every frame"
@@ -1549,14 +1623,11 @@ work for it, a question mark while it waits
 for you to answer it, and a tick when it has done. The dots come after these:
 see `tab_dots`.
 """
-tab_marks(e, path; @nospecialize(marks=missing)) = begin
+tab_marks(e, path; @nospecialize(marks=missing), tab=tab_at(e, path)) = begin
   isempty(path) && return Any[]
-  s = state_of(e, TabsState)
-  idx = get(s.row_index, path, 0)
-  t = (1 <= idx <= length(s.open) && tab_path(s.open[idx]) == path) ? s.open[idx] : tab_at(e, path)
   remote = isremote(path)
   talk = remote ? nothing : get(e.nodes, (:chat, path), nothing)   # the agent of a session's own file
-  state = tab_agent_state(t === nothing ? nothing : t.agent, talk)
+  state = tab_agent_state(tab === nothing ? nothing : tab.agent, talk)
   v = remote ? nothing : get(e.nodes, (:term, path), nothing)
   working = state == :working || (v !== nothing && Terms.busy(v))
   mark = working ? ("Working", Spinner(size=11px)) :
@@ -1587,7 +1658,7 @@ tab_agent_state(panes...) = begin
 end
 
 # A click with the middle button closes a tab, as it does in a web browser
-onkey(l::TabLabel, ::KeyPress{Keys.mouse_middle}) = (close_tab!(editor(l), l.path); handled)
+onkey(l::TabLabel, ::KeyPress{Keys.mouse_middle}) = (close_tab!(editor(l), l.tab); handled)
 
 describe(c::TabClose) =
   Box(fixed(18px), height(18px), radius(4px), Alignment.Center, justify=Alignment.Center, name="Close",
@@ -1595,7 +1666,7 @@ describe(c::TabClose) =
     Icon("x-lg", size=10px, color=ishovered(c) ? colours.ink : colours.dim))
 
 cursor(::TabClose) = :hand
-onkey(c::TabClose, ::KeyPress{Keys.mouse_left}) = (close_tab!(editor(c), c.path); handled)
+onkey(c::TabClose, ::KeyPress{Keys.mouse_left}) = (close_tab!(editor(c), c.tab); handled)
 
 """
 The file's menu, for a right-click on its tab. It has no Rename, since the
@@ -1614,49 +1685,33 @@ that shows. Tabs whose files have gone close, once a second.
 fill_tabs!(e, tree) = begin
   s = state_of(e, TabsState)
   time() - s.checked > 1 && (drop_gone_tabs!(e); s.checked = time())
-  rows = tab_rows(e)
-  # A row made before tabs were two lines tall is made again
-  same = true
-  idx = 0
-  n_rows = length(rows)
-  for item in tree.children
-    idx += 1
-    if !(item isa TabItem) || idx > n_rows || item.firstchild.path != rows[idx]
-      same = false
-      break
+  rows = row_tabs(e)
+  fits(item, t) = item isa TabItem && item.firstchild.tab === t && item.firstchild.path == tab_path(t)
+  items = collect(tree.children)
+  if length(items) != length(rows) || !all(k -> fits(items[k], rows[k]), eachindex(rows))
+    foreach(detach!, items)
+    for t in rows
+      k = findfirst(item -> fits(item, t), items)
+      add_child!(tree, k === nothing ? TabItem(TabLabel(path=tab_path(t), tab=t)) : items[k])
     end
   end
-  if !same || idx != n_rows
-    # A loop, and not a Dict of a generator: Julia compiled that the first time a tab closed
-    kept = Dict{String,TabItem}()
-    for item in tree.children
-      item isa TabItem && (kept[item.firstchild.path] = item)
-    end
-    foreach(detach!, collect(tree.children))
-    foreach(p -> add_child!(tree, get(() -> TabItem(TabLabel(path=p)), kept, p)), rows)
-  end
-  cur_path = e.buf.path
   focused = nothing
-  for item in tree.children
-    if item.firstchild.path == cur_path
-      focused = item
-      break
-    end
+  for (k, item) in enumerate(tree.children)
+    item.firstchild.row = k
+    tab_shows(e, item.firstchild) && (focused = item)
   end
   tree.focused = focused
-  find_twins!(e, rows)
+  find_twins!(e)
   tree
 end
 
-"Keep the names that two tabs have, so `tab_folder` can tell them apart, and index row positions"
+"Keep the names that the tabs of two different files have, so `tab_folder` can tell them apart"
 find_twins!(e, rows=tab_rows(e)) = begin
   s = state_of(e, TabsState)
   s.twins_paths == rows && return s.twins
   empty!(s.twins)
-  empty!(s.row_index)
   seen = Set{String}()
-  for (k, p) in enumerate(rows)
-    s.row_index[p] = k
+  for p in unique(rows)
     isempty(p) && continue
     n = tab_name(p)
     n in seen ? push!(s.twins, n) : push!(seen, n)
@@ -1708,7 +1763,7 @@ shows. While the tab of the file that shows holds the folder's files, the tabs
 have the whole sidebar, and scroll when they need more room than that.
 """
 tab_list(e) = begin
-  rows = tab_rows(e)
+  rows = row_tabs(e)
   isempty(rows) && return ()
   state_of(e, TabsState).keys_shown = tab_keys_shown(e)
   tree = fill_tabs!(e, tab_tree(e))
@@ -1720,7 +1775,8 @@ tab_list(e) = begin
     ts = state_of(e, TabsState)
     # The list of files scrolls with the tabs: see `files_scroll`
     e.nodes[:files_in] = (scroll=scroll, first=tree, gap=pad)
-    at = findfirst(==(e.buf.path), rows)
+    on = active_tab(e)
+    at = findfirst(t -> t === on, rows)
     if ts.shown != e.buf.path
       scroll.viewport > 0px ? (scroll_into_view!(scroll, high * (at - 1), high * at + 2pad); ts.shown = e.buf.path) :
                               redraw_in!(e, 0)
@@ -1739,7 +1795,8 @@ tab_list(e) = begin
   delete!(e.nodes, :files_in)
   needs = high * length(rows) + 2pad + 1px   # with the line under the tabs, which takes room in their box
   room = max(high + 2pad, (window_size(e)[2] - side_top(e)) * TABS_MOST)
-  at = findfirst(==(e.buf.path), rows)
+  on = active_tab(e)
+  at = findfirst(t -> t === on, rows)
   if needs > room && at !== nothing && state_of(e, TabsState).shown != e.buf.path
     # The scroll knows how tall it is once it has been laid out, so a scroll that's new waits a frame
     if scroll.viewport > 0px
@@ -1779,7 +1836,7 @@ end
 "The list of all the tabs that ⌥Tab drops down"
 @def mutable struct TabsDrop <: SemanticUI
   top::px = 0px      # where the list's top is in the window
-  shown::String = "" # the tab of the shaded row, when it was last scrolled into sight
+  shown::Union{Nothing,Tab} = nothing   # the tab of the shaded row, when it was last scrolled into sight
 end
 
 "A tab's row in the list that ⌥Tab drops down"
@@ -1788,6 +1845,7 @@ end
 "What a tab's row in the list that ⌥Tab drops down shows: its name and its keys, over a picture of its page"
 @def mutable struct TabPreview <: SemanticUI
   path::String = ""
+  tab::Union{Nothing,Tab} = nothing
 end
 
 PreviewItem(t::TabPreview) = (item = PreviewItem(); add_child!(item, t); item)
@@ -1802,7 +1860,7 @@ end
 page_drawn!(e) = (PAINTING_PICTURE[] || (state_of(e, TabPreviews).laid = e.buf.path); nothing)
 
 "The rows of the list that ⌥Tab drops down: a tree of its own"
-drop_tree(e) = node!(() -> Tree.ListTree(guides=false, frame=false, arrows=false, onchoose=item -> drop_chosen!(e, item.firstchild.path)), e, :tabs_drop_tree)
+drop_tree(e) = node!(() -> Tree.ListTree(guides=false, frame=false, arrows=false, onchoose=item -> drop_chosen!(e, item.firstchild.tab)), e, :tabs_drop_tree)
 
 "True while the window `w` shows the list of tabs that ⌥Tab drops down"
 tabs_dropped(w) = any(p -> p.key == :tabs_drop, popups(w))
@@ -1891,12 +1949,12 @@ drop_tabs!(e) = begin
   keep_preview!(e)
   tree = fill_drop!(e, drop_tree(e))
   rows = collect(tree.children)
-  tree.focused = rows[something(findfirst(item -> item.firstchild.path == e.buf.path, rows), 1)]
+  tree.focused = rows[something(findfirst(item -> tab_shows(e, item.firstchild), rows), 1)]
   b = get(e.nodes, :panel, nothing)   # the top bar's button that shows the sidebar
   r = b === nothing ? nothing : rect(b)
   top = r === nothing ? above_page(e) + DROP_GAP : r.top + r.height + DROP_GAP
   d = node!(TabsDrop, e, :tabs_drop)
-  d.top, d.shown = top, ""
+  d.top, d.shown = top, nothing
   popup!(w, d, anchor=(DROP_X, top, 0px, 0px), placement=:below, width=drop_w(e), key=:tabs_drop)
   nothing
 end
@@ -1906,27 +1964,32 @@ Make the rows of the list that ⌥Tab drops down match the tabs. The shaded row
 stays on its tab while that tab is there. The pictures of tabs that closed go.
 """
 fill_drop!(e, tree) = begin
-  ts = tab_paths(e)
+  ts = tabs(e)
+  paths = tab_paths(e)
   kept = state_of(e, TabPreviews).kept
   for p in collect(kept)
-    p in ts || (forget_image!(preview_key(p)); delete!(kept, p))
+    p in paths || (forget_image!(preview_key(p)); delete!(kept, p))
   end
-  length(tree.children) == length(ts) && all(((item, p),) -> item.firstchild.path == p, zip(tree.children, ts)) && return tree
-  was = tree.focused === nothing ? e.buf.path : tree.focused.firstchild.path
-  made = Dict(item.firstchild.path => item for item in tree.children if item isa PreviewItem)
-  foreach(detach!, collect(tree.children))
-  foreach(p -> add_child!(tree, get(() -> PreviewItem(TabPreview(path=p)), made, p)), ts)
+  fits(item, t) = item.firstchild.tab === t && item.firstchild.path == tab_path(t)
+  items = collect(tree.children)
+  length(items) == length(ts) && all(k -> fits(items[k], ts[k]), eachindex(ts)) && return tree
+  was = tree.focused === nothing ? active_tab(e) : tree.focused.firstchild.tab
+  foreach(detach!, items)
+  for t in ts
+    k = findfirst(item -> fits(item, t), items)
+    add_child!(tree, k === nothing ? PreviewItem(TabPreview(path=tab_path(t), tab=t)) : items[k])
+  end
   rows = collect(tree.children)
-  at = something(findfirst(item -> item.firstchild.path == was, rows), findfirst(item -> item.firstchild.path == e.buf.path, rows), 1)
+  at = something(findfirst(item -> item.firstchild.tab === was, rows), findfirst(item -> tab_shows(e, item.firstchild), rows), 1)
   tree.focused = isempty(rows) ? nothing : rows[at]
   tree
 end
 
-"Close the list that ⌥Tab dropped down, and show the tab of `path`"
-drop_chosen!(e, path) = begin
+"Close the list that ⌥Tab dropped down, and show the tab `t`"
+drop_chosen!(e, t) = begin
   w = window_of(e)
   w === nothing || close_popup!(w, :tabs_drop)
-  choose_tab!(e, path)
+  choose_tab!(e, t)
 end
 
 "Shade the row `by` rows on from the shaded one, round from one end of the list to the other"
@@ -1954,8 +2017,8 @@ tab_icon(e, path) = isempty(path) ? "plus-lg" : !isempty(web_address(path)) ? "g
 
 describe(t::TabPreview) = begin
   e = editor(t)
-  shows = t.path == e.buf.path
-  keys = tab_key(e, t.path)
+  shows = tab_shows(e, t)
+  keys = tab_key(e, t.tab)
   key = preview_key(t.path)
   wide, high = preview_w(e), preview_h(e, t.path)
   picture = has_image(key) ?
@@ -1982,8 +2045,8 @@ describe(d::TabsDrop) = begin
     # Too many tabs for the window scroll, and the shaded row comes into sight as the keys move it
     scroll = node!(() -> own_scroll!(Scroll(width(grow=grow), height(grow=grow))), e, :tabs_drop_scroll)
     at = something(findfirst(item -> item === tree.focused, rows), 1)
-    picked = tree.focused === nothing ? "" : tree.focused.firstchild.path
-    if d.shown != picked
+    picked = tree.focused === nothing ? nothing : tree.focused.firstchild.tab
+    if d.shown !== picked
       above = sum(highs[1:at-1]; init=0px)
       scroll.viewport > 0px ? (scroll_into_view!(scroll, above, above + highs[at] + 2DROP_PAD); d.shown = picked) : redraw_in!(e, 0)
     end
@@ -2008,7 +2071,7 @@ tabs_drop_key!(d::TabsDrop, w, K::Keys) = begin
     drop_step!(e, K == Keys.down ? 1 : -1)
   elseif K == Keys.enter && free
     tree = drop_tree(e)
-    tree.focused === nothing || drop_chosen!(e, tree.focused.firstchild.path)
+    tree.focused === nothing || drop_chosen!(e, tree.focused.firstchild.tab)
   else
     # Any other key closes the list, and goes on to the page
     close_popup!(w, :tabs_drop)
@@ -2051,7 +2114,7 @@ sidebar_inputs(s::Sidebar, e) = begin
   b = e.buf
   holds = tab_holds_files(e)
   (holds || length(ts.open) > 0) && ts.shown != b.path && return nothing
-  tabs_h = UInt(length(ts.open))
+  tabs_h = hash(objectid(ts.on), UInt(length(ts.open)))
   @inbounds for t in ts.open
     t.agent === nothing || return nothing
     tabs_h = hash(tab_path(t), tabs_h)
