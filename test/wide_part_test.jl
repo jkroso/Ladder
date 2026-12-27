@@ -253,3 +253,31 @@ end
   wide = fillable(e, i).wide
   @test wide isa K.WideButton && K.wide_tip(wide) == "Force the model to fit the page"
 end
+
+@testset "a page of the web in a wide view keeps its width while the mouse moves over it" begin
+  write(joinpath(dir, "look.html"), "<body style=\"margin:0\"><div style=\"height:300px\">A page</div></body>")
+  e, w = window("""
+    # A page of the web
+
+    ```view wide
+    look.html
+    aspect: 2:1
+    ```
+
+    The end.
+    """; name="web.md")
+  frames(w, 6)
+  it = K.item(e, line(e, "```view"))
+  wide = K.num(K.table_room(e)) - 2
+  b = it.content.node.browser
+  r = rect(b)
+  @test isapprox(K.num(b.wide), wide, atol=0.5)
+  # The block's geometry is used again in these frames, and the view in it is still described
+  seen = map(1:8) do i
+    at(w, (K.num(r.left) + 40i, K.num(r.top) + 20i))
+    (K.num(b.wide), K.num(b.high))
+  end
+  @test all(s -> isapprox(s[1], wide, atol=0.5) && isapprox(s[2], wide / 2, atol=1), seen)
+  # The text round the block has its own width again
+  @test K.num(e.width) < wide - 100
+end

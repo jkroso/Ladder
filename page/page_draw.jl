@@ -4,7 +4,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color rectangle font_metrics
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath skia_font with_clip draw paint_key paint_key_pure
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath skia_font with_clip draw paint_key paint_key_pure refresh_enter refresh_exit
 @use "../markdown" Kind Line callout
 @use "../markdown" COMMENT
 @use "github.com/jkroso/UI.jl/Interface/Web/selection_shape" fill_joined
@@ -355,6 +355,18 @@ inputs(b::LiveBlock) = begin
   Base.tls_world_age() < Base.get_world_counter() && !(b.items[1].content.node isa ChartView) && return nothing
   (objectid(b.items[1].content), overhang(b), e.width)
 end
+
+# When the block's geometry is used again, UI.jl still describes the part in it, and not through `describe(e, it, ::Live)`.
+# So the text is as wide as the part here too, or a page of the web in a wide `view` block would go back to the text's width.
+refresh_enter(b::LiveBlock) = begin
+  out = overhang(b)
+  out < 0px || return nothing
+  e = editor(b)
+  saved = Some((e.width, e.flows))
+  widen_text!(e, e.width - 2out)
+  saved
+end
+refresh_exit(b::LiveBlock, saved::Some) = (e = editor(b); (e.width, e.flows) = something(saved); nothing)
 
 const DirectBlock = Union{Paragraph,Heading,List,Quote,CodeBlock,Rule}
 

@@ -36,7 +36,7 @@
 @use "./page_async" PageLoadState LoadingBox page_async page_load_state page_pending LAYOUT_BUDGET
 
 export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
-       own_page, unlist!, text_room, table_room, widest, at_width
+       own_page, unlist!, text_room, table_room, widest, at_width, widen_text!
 
 # --- the page's lines, laid out ----------------------------------------------------
 #
@@ -1499,10 +1499,13 @@ widen_part(l::Live, width, room) = begin
   Live(l.node, l.tall, min(0px, (w - clamp(got, w, r)) / 2))
 end
 
+"Make the page's text `width` wide, with its layouts for that width. The caller keeps `e.width` and `e.flows`, and puts them back."
+widen_text!(e, width) = ((e.width, e.flows) = (width, get!(() -> FlowStore(false), e.flows, (:wide, width))); nothing)
+
 "Do `f` while the page's text is `width` wide, as a part that's wider than the text is made and described"
 at_width(f, e, width) = begin
   was, flows = e.width, e.flows
-  e.width, e.flows = width, get!(() -> FlowStore(false), e.flows, (:wide, width))
+  widen_text!(e, width)
   try
     f()
   finally
