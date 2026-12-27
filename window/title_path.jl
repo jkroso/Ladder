@@ -49,7 +49,7 @@ export FolderList, FolderRow, PartArrow, RUN_ICONS, SearchButton, SearchChip, Se
        search_kinds_name, fit_runs, marked_words, TS_GAP, search_list, search_place, search_rows!, search_summary, search_tick!,
        searchable, show_title_trail!, take_option!, title_edited, title_go!, title_listing,
        title_parts, title_place, title_steps, title_trail!, title_wide, title_widths,
-       pinned_on_pane, trail_can_show, trail_ground, trail_parts_wide, trail_pinned, trail_view, under_lines,
+       name_covered, trail_can_show, trail_ground, trail_parts_wide, trail_parts_most, under_heading!, pinned_left, trail_pinned, trail_view, under_lines,
        unfill_page!, SearchAsked, search_asked, TitlePathState, lists_files, listed_folder
 
 # --- the file's name in the top bar ----------------------------------------------------------
@@ -75,7 +75,7 @@ inputs(t::Title) = begin
   b = e.buf
   !isempty(b.path) && renaming(e, :title) == b.path && return nothing
   (nofile(e), b.path, title_edited(e), bar_space(e).title, bar_name(e), focus_parts(e),
-   pinned_on_pane(e), colours.dim, colours.faint)
+   name_covered(e), colours.dim, colours.faint)
 end
 
 describe(t::Title) = begin
@@ -98,8 +98,8 @@ describe(t::Title) = begin
   named = bar_name(e)
   # The headings over the caret and the component that it's on follow the name, as the path does. The name
   # stays in the middle while they change, so as much room as they take is empty before it. When there's
-  # too little room, the biggest headings go first.
-  parts = focus_parts(e)
+  # too little room, the biggest headings go first. They go from a copy, since the path has more room and shows them all.
+  parts = copy(focus_parts(e))
   face = Face(SANS, "", 13px, colours.ink, false)
   while !isempty(parts) && measure(face, named) + 2parts_wide(parts) > room
     popfirst!(parts)
@@ -107,8 +107,8 @@ describe(t::Title) = begin
   after = parts_wide(parts)
   left_pad = isempty(parts) ? (pad_loading ? TT_RING : 0px) : after + (pad_loading ? 6px + TT_RING : 0px)
   state_of(e, TitlePathState).lead = left_pad == 0px ? 0px : left_pad + 6px   # how far the name is from the left of the title, for the path
-  # A pinned path over the agent's pane has no background, so the name under it isn't drawn. It keeps its room, so the path stays where it is.
-  Row(child_gap=6px, Alignment.Center, opacity=pinned_on_pane(e) ? 0.0 : 1.0,
+  # The name under a pinned path isn't drawn: see `name_covered`. It keeps its room, so the path stays where it is.
+  Row(child_gap=6px, Alignment.Center, opacity=name_covered(e) ? 0.0 : 1.0,
     (left_pad == 0px ? () : (Box(width(left_pad)),))...,
     label(elide(named, 13px, max(room - 2after, 40px)), 13px, color=colours.dim),
     (edited ? (label("— edited", 13px, color=colours.faint),) : ())...,
@@ -175,9 +175,11 @@ end
 #   - A right-click on a name shows the menu of that folder or file.
 #   - A click on the file's name pins the path: it stays open when the mouse
 #     leaves it, and while you open folders from it, until a second click on
-#     the name. A pinned path is in the middle of the bar, where the file's
-#     name is, and has no border or shadow, since it's part of the bar. Its
-#     file's name isn't shaded, as no name is until the mouse is over it.
+#     the name. The folders and the file's name of a pinned path are in the
+#     middle of the bar, and the headings follow them. So the folders and the
+#     name stay where they are while the headings change, as they do when you
+#     scroll the page. It has no border or shadow, since it's part of the bar.
+#     Its file's name isn't shaded, as no name is until the mouse is over it.
 #     The pin is a setting: every window has it, and it stays the next time
 #     the app opens.
 #
@@ -209,7 +211,7 @@ end
   parts::Vector{Entry} = Entry[]                                 # the headings over the caret and the component that it's on, after the file's name
   marks::Dict{Int,Any} = Dict{Int,Any}()                         # the TitlePart of each of those
   drops::Dict{Int,Any} = Dict{Int,Any}()                         # the PartArrow after the file's name (0) and after each heading, by its place in `parts`
-  centred::Bool = false                                          # true when it's where a pinned path is: in the middle of the bar, or at the end of its room over the agent's pane (see `pane_path_room`)
+  centred::Bool = false                                          # true when it's where a pinned path is: in the middle of the bar (see `pinned_left`), or at the end of its room over the agent's pane (see `pane_path_room`)
   title_at::Any = nothing                                        # where the file's name was in the bar when the path was put in place
   ring::Any = nothing                                            # the Spinner at the end of the path while the page is loading
 end
@@ -282,11 +284,15 @@ end
 over_pane(e) = agent_shows(e) && name_on_pane(e)
 
 """
-True when a pinned path shows over the agent's pane. It has no background
-there, as the agent's name beside it has none, so the file's name in the bar
-under it isn't drawn.
+True when the path shows where a pinned path is, so the file's name in the bar
+under it isn't drawn. Over the agent's pane that path has no background, as the
+agent's name beside it has none. In the bar it has one, but with little room it
+starts so far to the left that the end of the name can be past its end.
 """
-pinned_on_pane(e) = over_pane(e) && trail_pinned(e) && (w = window_of(e); w !== nothing && any(p -> p.key == :title_trail, popups(w)))
+name_covered(e) = begin
+  v, w = state_of(e, TitlePathState).trail, window_of(e)
+  v !== nothing && v.centred && w !== nothing && any(p -> p.key == :title_trail, popups(w))
+end
 
 "How wide each name of `steps` is in the top bar. The file's name is a little bolder."
 title_widths(steps) = [measure(Face(SANS, i == length(steps) ? "Medium" : "", 13px, colours.ink, false), n) + 2TT_PAD
@@ -331,6 +337,39 @@ folder_arrow(e) = e.buf.view == :file && !isremote(e.buf.path) && title_path_fs(
 
 "How wide the path's parts after the file's name are: each heading and the component, with the › before each, and the › after the last heading, or the › after a folder's name"
 trail_parts_wide(e, parts) = searchable(e) ? parts_wide(parts) + (isempty(parts) || parts[end].level < 7 ? TT_ARROW : 0px) : folder_arrow(e) ? TT_ARROW : 0px
+
+"""
+The most room that the parts after the file's name take anywhere on the page
+of `e`, and at least what `parts` take, which are the ones that show now. A
+pinned path keeps this room, so that its folders and the file's name stay where
+they are while you scroll. At the end of the parts is a component, or a run of
+text like a link, whose room is that of the widest kind.
+"""
+trail_parts_most(e, parts) = begin
+  now = trail_parts_wide(e, parts)
+  s = state_of(e, TitlePathState)
+  (searchable(e) && s.outline !== nothing && s.outline[1] === e.buf) || return now
+  found = s.outline[3]
+  kept = s.parts_most
+  if kept === nothing || kept[1] !== found
+    run = maximum(part_width(Entry(0, 8, kind, icon, 0)) for (kind, icon) in RUN_ICONS)
+    heads, most = Entry[], 0px
+    for x in found
+      x.level < 7 && under_heading!(heads, x)
+      most = max(most, parts_wide(heads) + TT_ARROW + max(run, x.level < 7 ? 0px : part_width(x)))
+    end
+    kept = s.parts_most = (found, most)
+  end
+  max(now, kept[2])
+end
+
+"Put the heading `x` at the end of `heads`, the headings over a place in the page. It takes the place of the last one of its size or smaller."
+under_heading!(heads, x) = begin
+  while !isempty(heads) && heads[end].level >= x.level
+    pop!(heads)
+  end
+  push!(heads, x)
+end
 
 const EMPTY_ENTRIES = Entry[]
 
@@ -391,11 +430,7 @@ focus_parts(e) = begin
   for x in found
     x.line > line && break
     if x.level < 7
-      # A heading takes the place of the last one of its size or smaller
-      while !isempty(heads) && heads[end].level >= x.level
-        pop!(heads)
-      end
-      push!(heads, x)
+      under_heading!(heads, x)
       on = nothing
     else
       # The caret is on a component from the line that opens its block to the one that closes it
@@ -533,6 +568,16 @@ edited_wide(e) = title_edited(e) ? measure(Face(SANS, "", 13px, colours.ink, fal
 "How wide the loading spinner is at the end of the path, with its room, or 0px when idle"
 loading_wide(e) = title_ring_showing(e) ? TT_RING + TT_PAD : 0px
 
+"""
+The left edge of a pinned path in the top bar. The folders and the file's name,
+`names` wide, have their middle at `middle`, the middle of the bar's room for
+the name, which is `room` wide. When the headings after them can need more room
+than that leaves, `most`, the path starts further left, but not before the
+room does. None of this depends on the headings that show now, so the path
+stays where it is while they change.
+"""
+pinned_left(middle, room, names, most) = min(middle - names / 2, middle + room / 2 - min(names + most, room))
+
 "Put the path to `path` over the top bar, with the file's name where the bar shows it"
 show_title_trail!(e, t, w, path) = begin
   r = rect(t)
@@ -558,7 +603,10 @@ show_title_trail!(e, t, w, path) = begin
   # Over the agent's pane it doesn't stay: the folders of a pinned path there are shrunk to fit its small room, often to
   # their first letters, so the path that the mouse is over shows at once, with their whole names.
   v.centred = trail_pinned(e) || (v.centred && any(p -> p.key == :title_trail, popups(w)) && !over_pane(e))
-  shown = title_steps(all, room - more)
+  # A pinned path in the bar keeps room for the longest headings of the page, so that its folders stay as they are while the headings change
+  still = v.centred && !inpage && !over_pane(e)
+  most = still ? trail_parts_most(e, parts) + edited_wide(e) + loading_wide(e) : more
+  shown = title_steps(all, room - most)
   # In the page the name is in the middle of its room, and the path stays in that room. While the mouse shows the path,
   # the file's name stays where it was, under the mouse, so the folders before it have only the room from the left end
   # to the name, and their names shrink to fit it, as in the sidebar. A pinned path is in the middle of the room, with
@@ -578,10 +626,11 @@ show_title_trail!(e, t, w, path) = begin
   before = sum(widths[1:end-1], init=0px) + TT_ARROW * (length(shown) - 1) + TT_EDGE + 1px + TT_PAD
   # The name is in the middle of its room in the bar, with the headings after it and as much room before it, so the middle of the name's node is the bar's
   x = span !== nothing ? span[2] - total :
+      still ? pinned_left(r.left + r.width / 2, something(bar_space(e).title, wide), total - more, most) :
       v.centred ? r.left + r.width / 2 - total / 2 : r.left + state_of(e, TitlePathState).lead - before
   # In the page the path stays in the name's room, so it lies over nothing else of the page
   inpage && (x = clamp(x, lo, max(lo, lo + room - total)))
-  x = clamp(x, start, max(start, wide - 8px - total))
+  x = clamp(x, start, max(start, wide - 8px - (total - more + most)))
   # Over the agent's pane the name is in the middle of the bar's height, as the agent's heading is: see `name_on_pane`
   top = inpage ? r.top + (r.height - TT_H) / 2 :
         over_pane(e) ? bar_top(e) + (bar_height(e) - TT_H) / 2 :
@@ -1200,6 +1249,7 @@ end
   lead::px = 0px                                 # how far the file's name is from the left of the title in the bar, for the path
   outline::Union{Nothing,Tuple} = nothing        # the text that shows, its version and its outline, kept until the text changes: see `focus_parts`
   outline_meta::Any = nothing                    # (kinds_vec, line_count) for incremental outline skip on prose edits
+  parts_most::Union{Nothing,Tuple} = nothing     # that outline, and the most room that its headings and components take in the path: see `trail_parts_most`
   fs_cache::Union{Nothing,Tuple{String,Float64,Bool,Bool,Bool}} = nothing   # short-TTL stat cache for path checks
   focus_cache::Union{Nothing,Tuple} = nothing    # cached `focus_parts(e)` for `(buf, version, caret, plain)`, then the line it's for when the caret is out of the window
   hover::Union{Nothing,Float64} = nothing        # when the mouse came over the file's name, or nothing while the path has no reason to show

@@ -442,6 +442,61 @@ end
   @test parts() == ["Top"]
 end
 
+@testset "the folders and the file's name of a pinned path stay where they are while the headings change" begin
+  words(n) = join(("Line $i of some words.\n" for i in 1:n), "\n")
+  deep = made(joinpath(site, "a page with quite a long name.md"), "Before.\n\n$(words(30))\n# Top\n\n$(words(30))\n## First\n\n$(words(30))\n### Deep\n\n```sheet\nx = 1\n```\n\n$(words(30))\n## Last\n\n$(words(30))")
+  K.open!(e, deep); frames()
+  b = e.buf
+  b.reading = false; b.caret = b.anchor = (1, 0)
+  K.pin_trail!(e); at((550, 400)); frames(6)
+  line(h) = findfirst(==(h), b.lines)
+  scroll!(h) = (e.scroll.offset = K.px(K.top_of_line(e, line(h)) - K.num(K.READ_AT) + 60); frames(4))
+  "The left edge and the width of each folder, of the file's name and of the › after it"
+  places() = [(K.num(r.left), K.num(r.width)) for r in (rect.(trail().crumbs[p] for (_, p) in trail().steps if !isempty(p))..., rect(drop(0)))]
+  right() = (r = rect(trail()); K.num(r.left + r.width))
+  # The path's headings at each stop on the way down the page, and where the rest of the path was
+  tour() = begin
+    e.scroll.offset = 0px; frames(4)
+    seen = [(titles(), places(), right())]
+    for h in ("# Top", "## First", "### Deep", "## Last")
+      scroll!(h); push!(seen, (titles(), places(), right()))
+    end
+    seen
+  end
+  stays(seen) = all(x -> length(x[2]) == length(seen[1][2]) && all(maximum(abs.(p .- q)) < 0.01 for (p, q) in zip(x[2], seen[1][2])), seen)
+  @test K.trail_pinned(e) && showing(:title_trail)
+  wide = tour()
+  @test [x[1] for x in wide] == [[], ["Top"], ["Top", "First"], ["Top", "First", "Deep"], ["Top", "Last"]]
+  @test stays(wide)
+  @test wide[4][3] > wide[3][3] > wide[2][3] > wide[1][3]   # only the end of the path moves
+  shot("title-pinned-deep")
+  # The path starts further left than the middle, since the longest headings of the page need the room after it
+  middle_off(x) = (t = rect(e.nodes[:title]); (x[2][1][1] + sum(x[2][end-1])) / 2 - K.num(t.left + t.width / 2))
+  @test middle_off(wide[1]) < -20
+  # The caret on a component, then in the page's words, doesn't move them either
+  caret!(line("x = 1")); e.scroll.offset = K.px(K.top_of_line(e, line("### Deep")) - 200); frames(4)
+  @test titles() == ["Top", "First", "Deep", "Sheet"] && places() == wide[1][2]
+  # With more room, the folders and the name are in the middle of the bar, where the name is without the path
+  b.caret = b.anchor = (1, 0)
+  w.size = typeof(w.size)(1600px, w.size[2]); frames(6)
+  wider = tour()
+  @test stays(wider) && abs(middle_off(wider[end])) <= 1
+  shot("title-pinned-wider")
+  # In a narrow window the folders shrink, and start further left, once for the whole page
+  for size in (560px, 460px, 400px)
+    w.size = typeof(w.size)(size, w.size[2]); frames(6)
+    narrow = tour()
+    @test maximum(length(x[1]) for x in narrow) == 3
+    @test stays(narrow)
+    @test all(x -> x[2][1][1] >= 0 && x[3] <= K.num(size), narrow)
+    shot("title-pinned-narrow-$(round(Int, K.num(size)))")
+  end
+  w.size = typeof(w.size)(1100px, w.size[2])
+  e.scroll.offset = 0px
+  K.pin_trail!(e); at((550, 400)); frames(6)
+  @test !showing(:title_trail)
+end
+
 @testset "while a picture or a block fills the window, a click on the path's heading goes back to it in the page" begin
   figs = made(joinpath(jobs, "figures.md"), """
   # Figures

@@ -258,8 +258,11 @@ end
 
 "The path's box in the window"
 path_box() = rect(only(p for p in popups(w) if p.key == :title_trail).content)
-"How far the middle of the path is from the middle of the file's name in the bar"
-off_middle() = (r = path_box(); t = rect(e.nodes[:title]); abs(K.num(r.left + r.width / 2) - K.num(t.left + t.width / 2)))
+"How far the middle of the path's folders and file's name is from the middle of the file's name in the bar"
+off_middle() = begin
+  t, last = rect(e.nodes[:title]), rect(crumb(trail().path))
+  abs(K.num((path_box().left + K.TT_EDGE + 1px + last.left + last.width) / 2) - K.num(t.left + t.width / 2))
+end
 "The colours of the window where the line under the name `c` goes, at the middle of its words, as the window draws it now"
 under(c) = begin
   file = joinpath(dir, "under.png")

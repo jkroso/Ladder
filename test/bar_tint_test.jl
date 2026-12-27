@@ -346,7 +346,7 @@ end
   # It has no background: the glass shows under it, as it does beside the agent's name. The file's name in the bar
   # under it isn't drawn, so it doesn't show through.
   @test near(colour_at((K.num(pinned.left) + 4, K.num(pinned.top + pinned.height / 2))), rgb(K.glass_colour(e)))
-  @test K.pinned_on_pane(e)
+  @test K.name_covered(e)
   # The folders' names shrink to fit that room
   @test K.state_of(e, K.TitlePathState).trail.steps != K.state_of(e, K.TitlePathState).trail.all
   shot("bar-tint-agent-pinned")
