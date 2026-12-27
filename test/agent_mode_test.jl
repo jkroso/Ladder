@@ -2446,7 +2446,7 @@ try
     frames()
   end
 
-  @testset "/usage, while the agent works, runs at once in a program of its own, and the reply that the agent was writing goes on over it and over words that wait" begin
+  @testset "/usage runs at once in a program of its own, its answer shows over the field till you close it, and the talk keeps nothing of it" begin
     K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
     K.new_session!(pane); frames()
     pane.field.buf.lines = ["go slow"]
@@ -2465,11 +2465,64 @@ try
     K.take_line!(s, """{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Half "}}}""")
     n = length(heard_lines())
     K.send_words!(pane)
-    it = last(items())
+    it = s.ran
+    answer() = (k = findfirst(q -> q.key == K.SLASH_MENU, K.popups(w)); k === nothing ? nothing : K.popups(w)[k].scene)
+    in_answer(name) = only(r for r in flat(answer()) if hasproperty(r.from, :name) && r.from.name == name)
+    said = length(items())
     @test it isa K.RanBeside && it.words == "/usage" && !it.reply.whole && s.busy && pane.field.buf.lines == [""]
+    K.focus(pane.field)
     frames()
-    @test named("Ran beside") !== nothing
+    # It shows where the list of commands does, on the slot's top line, also before the command has done
+    list, slot = answer(), K.rect(K.pane_slot(pane))
+    @test list !== nothing && abs(K.num(list.top + list.height - slot.top)) < 1 && in_answer("Command answer") !== nothing
     ok = until(() -> it.reply.whole)
+    frames()
+    @test in_answer("Reply").height > 20px && !any(x -> x isa K.RanBeside || x isa K.YouSaid && x.words == "/usage", items()) && length(items()) == said
+    # A long answer scrolls, and stays inside the window
+    short, was = it.reply.text, answer().height
+    more = "What's contributing to your usage?
+Last 24h · 3190 requests · 36 sessions
+  88%  Start fresh when you switch tasks · run /clear
+  24%  Check which model \"general-purpose\" subagents use
+
+"
+    it.reply.text, it.reply.n = short * "
+
+" * more^2, it.reply.n + 1
+    frames(w, 2); shot("usage-answer")
+    @test answer().height > was + 100px && answer().top >= K.above_page(e)
+    it.reply.text, it.reply.n = short * "
+
+" * more^12, it.reply.n + 1
+    frames(w, 2); shot("usage-answer-long")
+    list = answer()
+    @test list.top >= K.above_page(e) && abs(K.num(list.top + list.height - slot.top)) < 1 && pane.parts[:answer_scroll].content_height > pane.parts[:answer_scroll].viewport
+    it.reply.text, it.reply.n = short, it.reply.n + 1
+    # Esc closes it and doesn't stop the agent
+    key(Keys.escape); frames()
+    @test s.ran === nothing && answer() === nothing && s.busy && !s.stopped && w.focus === pane.field
+    # So does its button
+    pane.field.buf.lines = ["/usage"]
+    K.send_words!(pane)
+    until(() -> s.ran.reply.whole); frames()
+    b = in_answer("Close answer")
+    click((b.left + 12px, b.top + 12px)); frames()
+    @test s.ran === nothing && answer() === nothing && w.focus === pane.field
+    # A click in the answer leaves it, and Esc closes it from there and gives the field the keyboard. A click elsewhere closes it.
+    pane.field.buf.lines = ["/usage"]
+    K.send_words!(pane)
+    until(() -> s.ran.reply.whole); frames()
+    r = in_answer("Reply")
+    click((r.left + 20px, r.top + 8px)); frames()
+    @test s.ran !== nothing && answer() !== nothing && w.focus !== pane.field
+    key(Keys.escape); frames()
+    @test s.ran === nothing && answer() === nothing && w.focus === pane.field
+    pane.field.buf.lines = ["/usage"]
+    K.send_words!(pane)
+    until(() -> s.ran.reply.whole); frames()
+    talk = named("Talk")
+    click((talk.left + 40px, K.rect(pane).top + 70px)); frames()
+    @test s.ran === nothing && answer() === nothing
     @test ok && !it.bad && it.reply.text == "Current week (all models): 50% used\nCurrent week (Fable): 11% used"
     # The agent's program never got it, and goes on with its turn
     @test s.busy && length(heard_lines()) == n
@@ -2480,11 +2533,11 @@ try
     K.give!(pane, only(s.waiting))
     ok = until(() -> length(heard_lines()) > n)
     @test ok && occursin("wait your turn", last(heard_lines())) && items()[end] isa K.YouSaid && items()[end].words == "Then wait your turn"
-    # The agent's words go on in the reply that it was writing, over the command and your words, and show once
+    # The agent's words go on in the reply that it was writing, over your words, and show once
     K.take_line!(s, """{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"and the rest."}}}""")
-    @test items()[end-2].text == "Half and the rest." && !items()[end-2].whole && count(x -> x isa K.AgentReply, items()) == 1
+    @test items()[end-1].text == "Half and the rest." && !items()[end-1].whole && count(x -> x isa K.AgentReply, items()) == 1
     K.take_line!(s, """{"type":"assistant","message":{"content":[{"type":"text","text":"Half and the rest."}]}}""")
-    @test items()[end-1] === it && items()[end-2] isa K.AgentReply && items()[end-2].text == "Half and the rest." && items()[end-2].whole
+    @test items()[end-1] isa K.AgentReply && items()[end-1].text == "Half and the rest." && items()[end-1].whole
     @test count(x -> x isa K.AgentReply, items()) == 1
     # A reply of a new turn comes after your words
     K.take_line!(s, """{"type":"result","subtype":"success","is_error":false,"result":""}""")
@@ -2493,15 +2546,29 @@ try
     @test items()[end] isa K.AgentReply && items()[end].text == "Now yours." && items()[end-1] isa K.YouSaid
     K.take_line!(s, """{"type":"assistant","message":{"content":[{"type":"text","text":"Now yours."}]}}""")
     frames()
-    # A session's file keeps the command and its answer as your words and a reply
+    # A session's file keeps nothing of the command
     text = K.talk_text(s)
-    @test occursin("<!-- ladder:you -->\n/usage\n", text) && occursin("Current week (Fable): 11% used", text)
-    @test [typeof(x) for x in K.read_talk(text).items][end-4:end] == [K.AgentReply, K.YouSaid, K.AgentReply, K.YouSaid, K.AgentReply]
-    # With no turn under way, it goes to the agent's program as its other commands do
+    @test !occursin("/usage", text) && !occursin("Current week", text)
+    # With no turn under way, it runs in a program of its own too
+    n = length(heard_lines())
     pane.field.buf.lines = ["/usage"]
     K.send_words!(pane)
-    ok = until(() -> !s.busy && occursin("\"content\":\"/usage\"", last(heard_lines())))
-    @test ok && any(x -> x isa K.YouSaid && x.words == "/usage", items())
+    @test !s.busy && s.ran isa K.RanBeside && until(() -> s.ran.reply.whole) && !s.ran.bad && length(heard_lines()) == n
+    # Typing a slash puts the list in its place
+    K.focus(pane.field)
+    typed("/")
+    @test s.ran === nothing && length(K.slash_menu(pane).rows) > 1
+    K.field!(pane, ""); frames()
+    # Given before Claude Code has listed its commands, it waits for the list. A list without it, as with an API key, runs nothing.
+    kept = pop!(K.AGENT_COMMANDS, ("Claude", s.dir))
+    pane.field.buf.lines = ["/usage"]
+    K.send_words!(pane)
+    frames(w, 5)
+    @test s.ran isa K.RanBeside && !s.ran.reply.whole
+    K.AGENT_COMMANDS[("Claude", s.dir)] = filter(c -> c.name != "usage", kept)
+    @test until(() -> s.ran.reply.whole) && s.ran.bad && occursin("doesn't list", s.ran.reply.text)
+    K.drop_answer!(pane)
+    K.AGENT_COMMANDS[("Claude", s.dir)] = listed
     filter!(c -> c.name != "usage", listed)
   end
 
@@ -2524,7 +2591,7 @@ try
     n = length(acp_lines())
     K.send_words!(pane)
     s = pane.session
-    it = last(items())
+    it = s.ran
     @test it isa K.RanBeside && it.words == "/usage" && !s.busy && pane.field.buf.lines == [""]
     ok = until(() -> it.reply.whole)
     @test ok && !it.bad && occursin("**Gemini Models**", it.reply.text) && occursin("Weekly Limit: 42% remaining", it.reply.text) && occursin("Five Hour Limit: 100% remaining", it.reply.text)
@@ -2533,7 +2600,7 @@ try
     # /credits works too
     pane.field.buf.lines = ["/credits"]
     K.send_words!(pane)
-    it = last(items())
+    it = s.ran
     @test it isa K.RanBeside && it.words == "/credits"
     ok = until(() -> it.reply.whole)
     @test ok && !it.bad && occursin("Remaining credits: 0", it.reply.text)
@@ -2546,7 +2613,7 @@ try
     n = length(acp_lines())
     pane.field.buf.lines = ["/quota"]
     K.send_words!(pane)
-    it = last(items())
+    it = s.ran
     @test it isa K.RanBeside && it.words == "/quota" && s.busy
     ok = until(() -> it.reply.whole)
     @test ok && !it.bad && occursin("Weekly Limit: 42% remaining", it.reply.text) && s.busy && length(acp_lines()) == n
@@ -2599,7 +2666,7 @@ try
     n = length(acp_lines())
     pane.field.buf.lines = ["/usage"]
     K.send_words!(pane)
-    it = last(items())
+    it = s.ran
     @test it isa K.RanBeside && it.words == "/usage" && !s.busy && pane.field.buf.lines == [""]
     ok = until(() -> it.reply.whole)
     @test ok && !it.bad && occursin("**Session usage** (`grok-4.7-build`)", it.reply.text) && occursin("- Cost: \$3.79", it.reply.text)
@@ -2612,7 +2679,7 @@ try
     n = length(acp_lines())
     pane.field.buf.lines = ["/usage"]
     K.send_words!(pane)
-    it = last(items())
+    it = s.ran
     @test it isa K.RanBeside && it.words == "/usage" && s.busy
     ok = until(() -> it.reply.whole)
     @test ok && !it.bad && occursin("- Turns: 12 (76 model calls)", it.reply.text) && s.busy && length(acp_lines()) == n

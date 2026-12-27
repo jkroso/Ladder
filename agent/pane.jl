@@ -44,7 +44,7 @@ export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_r
        menu_rows, menu_efforts, effort_wide, model_menu_wide, row_choice, choose_model!,
        effort_slot, effort_button, text_between, MOST_PICKED, page_context, MOST_PARAGRAPH,
        html_picked, html_letters, page_letters, html_told, html_outline, send_words!, SLASH_MENU,
-       SLASH_MOST, SLASH_ROW, SLASH_CROWN, SLASH_INSET, SlashMenu, SlashRow, SlashLens, slash_menu,
+       SLASH_MOST, SLASH_ROW, SLASH_CROWN, SLASH_INSET, SlashMenu, SlashRow, SlashLens, slash_menu, drop_answer!, command_answer,
        slash_wide, slash_parts, slash_rows, field!, slash_tick!, look_for_sessions!, slash_key!,
        slash_pick!, run_own!, resume_session!, row_of, attached, AGENT_PICTURES, agent_pictures,
        made_pictures, attach!, unattach!, paste_for_agent!, give_files!, agent_pane_at,
@@ -59,7 +59,7 @@ export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_r
        line_depth, outline_points, point_along, scroll_place, glide_target, set_scroll!, glide_page!, page_glide_tick!,
        outline_follows!, outline_shows,
        widen_for_agent!, narrow_from_agent!, agent_mode!, mode_shown!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
-       TALK_MARK, chats, pane_wide, pane_context, talk_mark, talk_body, talk_part, talk_parts,
+       TALK_MARK, chats, pane_wide, pane_context, talk_mark, talk_body, talk_part,
        talk_text, read_talk, load_talk!, chat_part, TALK_SLIDE, TalkRoom, said_nothing, talk_page,
        talk_greeting, chat_tick!, close_chats!, new_agent_session!, agent_dir, Recall, said_file,
        pane_dir, on_edge, recall_key!, suggested, take_suggested!, PaneText, PaneWords, PaneKept, ChatFiles
@@ -179,16 +179,18 @@ end
 """
 What a key does in the words that you type to the agent, before their editor
 does what it does with a key: `handled` when the key is done with, or :text
-when it's the editor's. Return gives the words to the agent, or puts them
+when it's the editor's. Esc closes the answer of a command like /usage, when
+one shows over the field (see `drop_answer!`). Return gives the words to the agent, or puts them
 with the words that wait while the agent works, ⇧Return starts a new line, ↑ and ↓ bring back the words that you gave before (see
 `recall_key!`), Tab or → puts the agent's guess at your next words in the
 empty box (see `take_suggested!`), ⇧Tab puts the agent in its next mode (see
-`next_mode!`), and Esc stops the agent while it works, as the Stop button
+`next_mode!`), and with no such answer Esc stops the agent while it works, as the Stop button
 does. Your words stay. The rest is as in a reply: see `pane_key!`.
 """
 owner_key!(o::PaneField, e, w, K, command, select) = begin
   p = o.pane
   if K == Keys.escape && unmodified(w)
+    drop_answer!(p) && return handled
     s = p.session
     s !== nothing && s.busy && (stop!(s); redraw_in!(editor(p), SOON))
     return handled
@@ -210,11 +212,11 @@ owner_key!(o::PaneSaid, e, w, K, command, select) = pane_key!(o.pane, w, K, comm
 """
 What a key does in any part of the agent's pane `p`: `handled` when the key
 is done with, or :text when it's the part's editor's. A command for the
-window runs in the window's page. Esc does nothing here: only in your words
-does it stop the agent.
+window runs in the window's page. Esc closes the answer of a command, and
+does nothing else here: only in your words does it stop the agent.
 """
 pane_key!(p::AgentPane, w, K, command) = begin
-  K == Keys.escape && return handled
+  K == Keys.escape && (drop_answer!(p); return handled)
   (command !== nothing && (command_kind(command) == :window || command in (:find, :find_next, :find_last))) || return :text
   run!(editor(p), w, command, false)
   handled
@@ -1001,9 +1003,12 @@ send_words!(p::AgentPane) = begin
   end
   p.error = ""
   if goes_beside(s, words)
-    # A command like /usage, given while the agent works, runs at once in a program of its own: see "a command beside a turn"
+    # A command like /usage runs at once in a program of its own, and shows over the field: see "a command beside a turn"
+    drop_answer!(p)
     run_beside!(s, words)
   else
+    # An answer that you've had time to read goes when you say something else
+    s.ran !== nothing && s.ran.reply.whole && drop_answer!(p)
     # A command of the agent's goes as you typed it, with nothing before it, as the agent reads a command only at the start of a message
     bare = goes_bare(s, words)
     about, told = bare ? ("", "") : pane_context(p, e)
@@ -1014,8 +1019,8 @@ send_words!(p::AgentPane) = begin
     bare || on_page(p) || drop_points!(e)
     # An agent at rest takes the words at once, after any that it left when its turn went wrong
     at_rest(s) && give!(p, first(s.waiting))
+    p.follow = true
   end
-  p.follow = true
   # A new field takes the keyboard, when the old one had it
   w = window_of(e)
   typing = w !== nothing && w.focus === p.field
@@ -1361,7 +1366,8 @@ const SLASH_INSET = 4px     # the room between the list's outline and its rows
 """
 The list over the field of the pane `of`, while its words start with a
 slash. `rows` are what it lists now, each a kind and a thing: a command, an
-earlier session, a model, or a line of words. `over` is the row that the
+earlier session, a model, or a line of words. The answer of a command like
+/usage shows in the list's place, as its only row: see `command_answer`. `over` is the row that the
 arrows or the mouse are on, and `top` the first row that shows. `typed` is
 the text that `over` was last set for.
 """
@@ -1480,7 +1486,8 @@ end
 """
 In each frame: show the list of commands over the field of the pane `p`
 while the field has the keyboard and its words start with a slash, and take
-it away when they don't. The first slash starts the agent's program, which
+it away when they don't. The answer of a command that ran beside the session
+shows there too, till you close it. The first slash starts the agent's program, which
 lists the agent's commands. `/resume` and a space looks for the earlier
 sessions.
 """
@@ -1490,10 +1497,19 @@ slash_tick!(p::AgentPane, e) = begin
   menu = slash_menu(p)
   text = join(p.field.buf.lines, "\n")
   rows = w.focus === p.field ? slash_rows(p, text) : Any[]
+  s = p.session
+  ran = s === nothing ? nothing : s.ran
+  if ran !== nothing
+    if isempty(rows)
+      rows = Any[(:answer, ran)]
+    elseif ran.reply.whole
+      drop_answer!(p)   # the list takes its place
+    end
+  end
   text == menu.typed || (menu.typed = text; menu.over = menu.top = 1)
   menu.rows = rows
   mode = isempty(rows) ? :none : first(first(rows)) == :note ? (startswith(text, "/resume") ? :session : :model) : first(first(rows))
-  if mode != :none && !menu.woke
+  if !(mode in (:none, :answer)) && !menu.woke
     menu.woke = true
     try session!(p, e) catch end   # an agent that isn't on this Mac has no commands of its own. Your words say so when you send them.
   end
@@ -1507,10 +1523,15 @@ slash_tick!(p::AgentPane, e) = begin
       k === nothing || close_popup!(w, SLASH_MENU)
       menu.open = false
     end
+  elseif k === nothing && menu.open && mode == :answer
+    # Another pane's list took its place, as a window shows one of them
+    menu.open = false
+    drop_answer!(p)
   elseif k === nothing
     # It's beside the slot's place, not the slot: the words in the slot are a part of the pane, so a list beside the slot itself would count as hidden.
     # It stands on the slot's top line, so the two are one shape.
-    popup!(w, menu, anchor=(r.left, r.top, r.width, r.height), placement=:top, gap=0px, width=slash_wide(r), key=SLASH_MENU, modal=false, theme=component_theme(e.zoom))
+    popup!(w, menu, anchor=(r.left, r.top, r.width, r.height), placement=:top, gap=0px, width=slash_wide(r), key=SLASH_MENU, modal=false, theme=component_theme(e.zoom),
+           onaway=() -> (r = p.session === nothing ? nothing : p.session.ran; r !== nothing && r.reply.whole && drop_answer!(p)))   # a click elsewhere closes an answer that has come
     menu.open = true
   else
     # The slot moves when the window's size changes, and when the field of a session's file slides down
@@ -1518,9 +1539,27 @@ slash_tick!(p::AgentPane, e) = begin
     q.anchor, q.width = (r.left, r.top, r.width, r.height), slash_wide(r)
   end
   # The agent's program lists its commands a moment after it starts
-  s = p.session
+  s = p.session   # the first slash can have started it
   mode == :command && s !== nothing && !s.turns && running(s) && !haskey(AGENT_COMMANDS, (s.agent, s.dir)) && (yield(); redraw_in!(e, 0.1))
   nothing
+end
+
+"""
+Close the answer of the command, like /usage, that shows over the field of
+the pane `p`. Nothing keeps it. The field gets the keyboard when the answer
+had it. False when no answer shows.
+"""
+drop_answer!(p::AgentPane) = begin
+  s = p.session
+  (s === nothing || s.ran === nothing) && return false
+  sub = pop!(p.parts, (:reply, objectid(s.ran.reply)), nothing)
+  delete!(p.parts, :answer_scroll)
+  s.ran = nothing
+  e = editor(p)
+  w = window_of(e)
+  sub !== nothing && w !== nothing && w.focus === sub && p.field !== nothing && focus(p.field)
+  redraw_in!(e, SOON)
+  true
 end
 
 "Look for the earlier sessions of the folder of the pane `p`: Ladder reads Claude Code's and Codex's, and asks an agent that speaks ACP for its own"
@@ -1641,6 +1680,12 @@ describe(m::SlashMenu) = with_pane_colours(!on_page(m.of)) do
   p = m.of
   e = editor(p)
   n = length(m.rows)
+  # The list has the slot's colours, as the slot's border lies on its background
+  page = on_page(p)
+  lens = get!(() -> own!(m, SlashLens(menu=m)), p.parts, :slash_lens)
+  lens.fill, lens.line = solid_on_glass(e, 0.07; page), solid_on_glass(e, 0.07 + 0.93 * 0.1; page)
+  lens.shade = RGBA(0, 0, 0, page ? 0.14 : 0.5)
+  n == 1 && first(m.rows[1]) == :answer && return Stack(width(grow=grow), Alignment.Start, name="Command answer", lens, command_answer(p, e, m.rows[1][2]))
   m.over = clamp(m.over, 1, max(1, n))
   # The row that the arrows are on is always one of those that show
   m.top = clamp(m.top, max(1, m.over - SLASH_MOST + 1), m.over)
@@ -1648,11 +1693,6 @@ describe(m::SlashMenu) = with_pane_colours(!on_page(m.of)) do
   shown = min(SLASH_MOST, n - m.top + 1)
   more = n > SLASH_MOST ? (Row(width(grow=grow), height(20px), Alignment.Center, padding(10px, 0px), name="More rows",
                                Box(label("$(m.top)–$(m.top + shown - 1) of $n  ·  ↑↓ for the rest", 11px, color=colours.faint))),) : ()
-  # The list has the slot's colours, as the slot's border lies on its background
-  page = on_page(p)
-  lens = get!(() -> own!(m, SlashLens(menu=m)), p.parts, :slash_lens)
-  lens.fill, lens.line = solid_on_glass(e, 0.07; page), solid_on_glass(e, 0.07 + 0.93 * 0.1; page)
-  lens.shade = RGBA(0, 0, 0, page ? 0.14 : 0.5)
   # A line under each row, as the command palette has, which starts and ends where the row's words do.
   # The row that the arrows are on has none at its top or foot, so its colour is whole.
   rows = Any[]
@@ -1665,6 +1705,44 @@ describe(m::SlashMenu) = with_pane_colours(!on_page(m.of)) do
   card = Column(width(grow=grow), Alignment.Start, radius(SLASH_CROWN * px - SLASH_INSET), clip=true, rows..., more...)
   Stack(width(grow=grow), Alignment.Start, name="Commands", lens, Box(width(grow=grow), padding(SLASH_INSET, SLASH_INSET, SLASH_INSET, SLASH_INSET), card))   # top, right, bottom, left
 end
+
+"""
+What the command `it`, like /usage, printed, in the place of the list of
+commands of the pane `p`: the command with a button that closes it, and under
+that the answer, or a turning ring while the command runs. A long answer
+scrolls, so its top stays in the window. A drag selects its words.
+"""
+command_answer(p::AgentPane, e, it::RanBeside) = begin
+  r = rect(pane_slot(p))
+  room = (r === nothing ? 320px : slash_wide(r)) - 32px
+  name = first(split(it.words))
+  head = Row(width(grow=grow), height(WAITING_BUTTON), Alignment.Center, child_gap=8px,
+    Box(label(name, 13px, color=colours.dim)), Box(width(grow=grow)), pane_button(p, :dismiss))
+  body = if !it.reply.whole
+    Row(height(24px), Alignment.Center, child_gap=8px,
+        Box(fixed(16px), height(16px), Alignment.Center, justify=Alignment.Center, Spinner(size=12px)),
+        Box(label("Running $name", 13px, color=colours.dim)))
+  elseif it.bad
+    words_block(e, it.reply.text, PICK_FAILED, room; size=12.5px)
+  else
+    was = talk_on_page[]
+    talk_on_page[] = on_page(p)
+    text = try talk_row(p, e, it.reply, room) finally talk_on_page[] = was end
+    sub = p.parts[(:reply, objectid(it.reply))]
+    tall = isempty(sub.layout) ? 0px : lowest(sub, sub.layout)
+    most = max(80px, (r === nothing ? 400px : r.top - above_page(e)) - 64px)   # less the command's own row and the room round it
+    scroll = get!(() -> Scroll(width(grow=grow)), p.parts, :answer_scroll)
+    scroll.height = height(min(tall, most))
+    reuse!(scroll, text)
+  end
+  Column(width(grow=grow), Alignment.Start, padding(8px, 10px, 14px, 16px), child_gap=6px, head, body)   # top, right, bottom, left
+end
+
+# What an answer draws, like a table, has the colours of its pane
+refresh_enter(m::SlashMenu) = refresh_enter(m.of)
+refresh_exit(m::SlashMenu, saved::Some) = refresh_exit(m.of, saved)
+draw_enter(ctx, ui::ConcreteRect, m::SlashMenu) = draw_enter(ctx, ui, m.of)
+draw_exit(ctx, ui::ConcreteRect, m::SlashMenu, saved::Some) = draw_exit(ctx, ui, m.of, saved)
 
 describe(::SlashLens) = Box(fixed(1px), height(1px))
 
@@ -2186,7 +2264,7 @@ pane_talk(p::AgentPane, e, room) = begin
     push!(rows, talk_row(p, e, it, room))
     k += 1
   end
-  # While the agent thinks, with nothing of its own under way to show it. Your words that wait for the turn, and a command that ran beside it, are no part of it.
+  # While the agent thinks, with nothing of its own under way to show it. Your words that wait for the turn are no part of it.
   now = agent_newest(items)
   waits = s !== nothing && s.busy && (now === nothing || hides_newest || !(now isa AgentStep && now.state == :going) &&
                                                          !(now isa AgentReply && !now.whole) &&
@@ -2361,16 +2439,6 @@ end
 
 "A line that the session says of itself"
 talk_row(p::AgentPane, e, it::SessionNote, room) = words_block(e, it.words, it.bad ? PICK_FAILED : colours.dim, room; size=12.5px)
-
-"A command that ran beside a turn: your words, and under them what it printed, or a turning ring while it runs"
-talk_row(p::AgentPane, e, it::RanBeside, room) = begin
-  answer = !it.reply.whole ?
-    Row(height(24px), Alignment.Center, child_gap=8px,
-        Box(fixed(16px), height(16px), Alignment.Center, justify=Alignment.Center, Spinner(size=12px)),
-        Box(label("Running $(first(split(it.words)))", 13px * talk_zoom(e), color=colours.dim))) :
-    it.bad ? words_block(e, it.reply.text, PICK_FAILED, room; size=12.5px) : talk_row(p, e, it.reply, room)
-  Column(width(grow=grow), Alignment.Start, child_gap=10px, name="Ran beside", talk_row(p, e, YouSaid(words=it.words), room, it), answer)
-end
 
 "A step of the agent as a line: a ring that turns while it's under way, and then the icon of its tool"
 step_row(e, it::AgentStep, room) = begin
@@ -2656,6 +2724,10 @@ describe_pane_button(b::PaneButton) = begin
     Box(fixed(20px), height(20px), radius(10px), Alignment.Center, justify=Alignment.Center, name="Take away",
         background(over ? RGBA(0, 0, 0, 0.85) : RGBA(0, 0, 0, 0.6)),
       Icon("x-lg", size=9px, color=RGBA(1, 1, 1, 1)))
+  elseif b.action == :dismiss
+    Box(fixed(WAITING_BUTTON), height(WAITING_BUTTON), radius(WAITING_BUTTON / 2), Alignment.Center, justify=Alignment.Center, name="Close answer",
+        background(over ? on_glass(0.14) : clear),
+      Icon("x-lg", size=9px, color=over ? colours.ink : colours.dim))
   elseif b.action in (:now, :unwait)
     # The buttons of words that wait: see `waiting_row`
     now = b.action == :now
@@ -2753,6 +2825,7 @@ onkey(b::PaneButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.action == :unattach && unattach!(p, b.what)
   b.action == :now && give!(p, b.what)
   b.action == :unwait && unwait!(p, b.what)
+  b.action == :dismiss && drop_answer!(p)
   b.action in (:allow, :refuse) && s !== nothing && answer!(s, b.what, b.action == :allow)
   # A run that shows its steps has 0 as its count
   b.action == :steps && ((k, n) = b.what; shows = n == 0; delete!(p.open, shows ? k : -k); push!(p.open, shows ? -k : k))
@@ -2769,6 +2842,7 @@ onmouse(b::PaneButton, ev::MouseMove) = begin
         b.action == :new ? "End this session, and start a new one" : b.action == :agent ? "Choose the agent" :
         b.action == :model ? "Choose the model" :
         b.action == :mode ? "Choose how much $(pane_agent(b.of, editor(b.of))) asks you. ⇧Tab changes it too." :
+        b.action == :dismiss ? "Close this. Esc closes it too." :
         b.action == :unattach ? "Don't send this picture" :
         b.action == :now ? (at_rest(b.of.session) ? "Send these words now" : "Send these words now, while $(pane_agent(b.of, editor(b.of))) works. You can't change them after that.") :
         b.action == :unwait ? "Take these words away. $(pane_agent(b.of, editor(b.of))) doesn't get them." : ""
@@ -3693,11 +3767,6 @@ talk_part(it::AgentStep) = (talk_mark("step", Dict("tool" => it.tool, "state" =>
 talk_part(it::AgentWants) = (talk_mark("asked", Dict("tool" => it.tool, "answer" => String(it.answer), "detail" => it.detail)), it.words)
 talk_part(it::SessionNote) = (talk_mark("note", it.bad ? Dict("bad" => true) : nothing), it.words)
 
-"The parts of a session's file that keep `it`: one, or for a command that ran beside a turn, your words and then what it printed"
-talk_parts(it) = (talk_part(it),)
-talk_parts(it::RanBeside) = !it.reply.whole ? (talk_part(YouSaid(words=it.words)),) :
-  (talk_part(YouSaid(words=it.words)), talk_part(it.bad ? SessionNote(words=it.reply.text, bad=true) : it.reply))
-
 """
 The text of the file that keeps the session `s`: a line with the agent, its
 folder and the session's name, and then each thing that you and the agent
@@ -3709,7 +3778,8 @@ talk_text(s::AgentSession, before="") = begin
   head = Dict("agent" => s.agent, "folder" => s.dir, "id" => s.id)
   isempty(s.model) || (head["model"] = s.model)
   println(io, talk_mark("session", head))
-  for it in s.items, (mark, words) in talk_parts(it)
+  for it in s.items
+    mark, words = talk_part(it)
     print(io, "\n", mark, "\n", talk_body(words), "\n")
   end
   String(take!(io))

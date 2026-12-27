@@ -32,7 +32,7 @@
 @use "../markdown" Kind
 @use "github.com/jkroso/URI.jl/FS" => FS
 
-export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, newest, agent_newest, AgentSession, SESSION_COMMAND, TOOL_WAIT, PROGRAMS, ends_with_ladder!, end_programs!, BRIEF_SHOWS, skill_file, of_skill, brief_more,
+export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, RanBeside, agent_newest, AgentSession, SESSION_COMMAND, TOOL_WAIT, PROGRAMS, ends_with_ladder!, end_programs!, BRIEF_SHOWS, skill_file, of_skill, brief_more,
        session_brief, session_command, session_options, running, note!, start!, ended!, tell!, user_message,
        pictures_note, AGENT_PICTURE_KINDS, AGENT_PICTURE_MOST, picture_block, sendable_picture, model!,
        model_note!, close!, step_of, open_reply, agent_state, asks_you, take_line!, model_answer!, stream_event!, step_file,
@@ -47,7 +47,7 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        opening_line, codex_line!, SlashCommand, OWN_COMMANDS, AGENT_COMMANDS, EarlierSession, commands!,
        one_line_of, claude_commands, acp_commands, own_command, slash_commands, slash_named, goes_bare,
        BESIDE_COMMANDS, ANTIGRAVITY_COMMANDS, GROK_COMMANDS, goes_beside, beside_command, grok_usage_command,
-       run_beside!, beside_said, antigravity_beside, antigravity_usage, antigravity_credits,
+       run_beside!, lists_command, listed_soon, LIST_WAIT, beside_said, antigravity_beside, antigravity_usage, antigravity_credits,
        grok_beside, grok_session_usage, SUGGEST_WAIT, suggesting, unsuggest!,
        ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, in_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
@@ -119,10 +119,11 @@ end
 end
 
 """
-A command of the agent's, like /usage, that you gave while the agent worked,
-and that a program of its own ran beside the turn: see `run_beside!`. `words`
-are the command, and `reply` is what it printed, whole once the command has
-done. `bad` is true when it failed, and `reply` then says why.
+A command of the agent's, like /usage, that a program of its own ran beside
+the session: see `run_beside!`. `words` are the command, and `reply` is what
+it printed, whole once the command has done. `bad` is true when it failed,
+and `reply` then says why. It's no part of what the session holds: it shows
+over the field till you close it.
 """
 @def mutable struct RanBeside
   words::String = ""
@@ -131,19 +132,11 @@ done. `bad` is true when it failed, and `reply` then says why.
 end
 
 """
-The newest of `items` that's part of the agent's turns or of your words, or
-nothing. A command that ran beside a turn is no part of them: the agent's
-words go on in the reply that it was writing when you gave the command.
-"""
-newest(items) = (k = findlast(it -> !(it isa RanBeside), items); k === nothing ? nothing : items[k])
-
-"""
 The newest of `items` that the agent's turns made, or nothing. Words that
 you gave while the agent worked come after it, and wait for its turn to end,
-so the reply that it was writing goes on over them. So does a command that
-ran beside the turn.
+so the reply that it was writing goes on over them.
 """
-agent_newest(items) = (k = findlast(it -> !(it isa RanBeside || it isa YouSaid), items); k === nothing ? nothing : items[k])
+agent_newest(items) = (k = findlast(it -> !(it isa YouSaid), items); k === nothing ? nothing : items[k])
 
 """
 A session of an agent in a window: the program, the folder that it runs in,
@@ -189,6 +182,7 @@ program has stopped. `busy` is true while the agent works on what you said.
   before::Any = nothing        # the session's name and what it showed before it went on with an earlier one, which come back if the agent can't open that one
   unbriefed::Bool = false      # the agent's session was made outside Ladder, so your next words tell it what Ladder says of itself
   beside::Int = 0              # how many of the agent's commands run beside its turn now, each in a program of its own: see `run_beside!`
+  ran::Union{Nothing,RanBeside} = nothing   # the last of those commands, whose answer shows over the field till you close it
   helpers::Vector{String} = String[]   # what each agent that this one started in the background works on, while it works: see `HELPER_TASKS`
   reported::Bool = false       # a background task of the program has reported back, so a turn can start that Ladder didn't start
 end
@@ -625,8 +619,7 @@ agent_state(s::AgentSession) = begin
   k = findlast(it -> it isa YouSaid, s.items)
   k === nothing && return isempty(s.helpers) ? :none : :working
   turn = @view s.items[k+1:end]
-  last_one = findlast(it -> !(it isa RanBeside), turn)
-  last_one !== nothing && turn[last_one] isa SessionNote && turn[last_one].bad && return :none
+  !isempty(turn) && last(turn) isa SessionNote && last(turn).bad && return :none
   any(it -> it isa AgentReply && asks_you(it.text), turn) && return :asking
   isempty(s.helpers) ? :done : :working
 end
@@ -2262,12 +2255,14 @@ end
 # Claude Code runs a command that you give while it works only when its turn
 # has ended, though its terminal shows /usage at once. Some commands show
 # the same in each session, like /usage, which shows how much of your plan
-# you have used. Ladder runs such a command in a program of its own, beside
-# the turn, as soon as you give it: the answer shows under your words a few
-# seconds later, and the agent goes on with its turn. The command costs no
-# tokens, as the agent's program answers it itself.
+# you have used. Ladder runs such a command in a program of its own, as soon
+# as you give it, whether the agent works or not. The answer shows over the
+# field a few seconds later, where the list of commands does, till you close
+# it. The talk and the session's file keep nothing of it, and the agent goes
+# on with its turn. The command costs no tokens, as the agent's program
+# answers it itself.
 
-"Claude Code's commands that show the same in each session, so a program of their own can run them beside a turn. /cost and /stats are other names of /usage."
+"Claude Code's commands that show the same in each session, so a program of their own can run them. /cost and /stats are other names of /usage."
 const BESIDE_COMMANDS = ("usage", "cost", "stats")
 
 "Antigravity's commands that `agy acp` doesn't list or run, so Ladder lists them and runs each in a program of its own"
@@ -2282,8 +2277,9 @@ const GROK_COMMANDS = [
 
 """
 True when `words` are a command that a program of its own runs beside the
-session `s`. For Claude Code, that's while a turn is under way, and only when
-Claude Code listed the command (with an API key it has no /usage). For
+session `s`. For Claude Code, that's only when it listed the command (with an
+API key it has no /usage), or hasn't listed its commands yet: `run_beside!`
+then waits for the list. For
 Antigravity and Grok, their ACP programs don't handle /usage (or Antigravity's
 /quota and /credits), so they always run in a program of their own.
 """
@@ -2293,8 +2289,26 @@ goes_beside(s::AgentSession, words::AbstractString) = begin
   who = agent_kind(s.agent).name
   who == "Antigravity" && return any(c -> c.name == named[1], ANTIGRAVITY_COMMANDS)
   who == "Grok" && return any(c -> c.name == named[1], GROK_COMMANDS)
-  (!s.busy || speaks_acp(s) || who != "Claude") && return false
-  named[1] in BESIDE_COMMANDS && any(c -> c.name == named[1], get(AGENT_COMMANDS, (s.agent, s.dir), SlashCommand[]))
+  (speaks_acp(s) || who != "Claude") && return false
+  named[1] in BESIDE_COMMANDS && (!haskey(AGENT_COMMANDS, (s.agent, s.dir)) || lists_command(s, named[1]))
+end
+
+"True when the agent of the session `s` has listed a command called `name`"
+lists_command(s::AgentSession, name) = any(c -> c.name == name, get(AGENT_COMMANDS, (s.agent, s.dir), SlashCommand[]))
+
+const LIST_WAIT = 15.0   # seconds that a command waits for Claude Code's program to list its commands
+
+"""
+Wait till Claude Code has listed the commands of the session `s`, which it
+does a moment after it starts. True when `name` is one of them. With an API
+key it isn't, and `claude -p` would give the words to the model.
+"""
+listed_soon(s::AgentSession, name) = begin
+  till = time() + LIST_WAIT
+  while !haskey(AGENT_COMMANDS, (s.agent, s.dir)) && running(s) && time() < till
+    sleep(0.05)
+  end
+  lists_command(s, name)
 end
 
 "The command that runs the agent's command `words` in a program of its own, beside the session `s`. Safe mode starts Claude Code with no plugins, MCP servers or hooks, so it starts quickly."
@@ -2329,14 +2343,14 @@ run_capture(command, dir) = begin
 end
 
 """
-Run the agent's command `words`, like /usage, in a program of its own, while
-the program of the session `s` works on its turn. Your words show at once,
-and what the command printed shows under them when it has done. A task waits
-for the program: the window gives it its turns (see `pane_tick!`).
+Run the agent's command `words`, like /usage, in a program of its own, beside
+the program of the session `s`. It's the session's `ran`, which shows over
+the field at once, and what the command printed shows there when it has done.
+A task waits for the program: the window gives it its turns (see `pane_tick!`).
 """
 run_beside!(s::AgentSession, words::AbstractString) = begin
   it = RanBeside(words=String(words))
-  push!(s.items, it)
+  s.ran = it
   s.beside += 1
   s.version += 1
   who, sid, dir = agent_kind(s.agent).name, s.id, s.dir
@@ -2346,6 +2360,8 @@ run_beside!(s::AgentSession, words::AbstractString) = begin
       plan_out, plan_err, plan_ok = run_capture(grok_usage_command(s), dir)
       sess_out, sess_err, sess_ok = isempty(sid) ? ("", "", false) : run_capture(grok_usage_command(s, sid), dir)
       grok_beside(plan_out, plan_err, plan_ok, sess_out, sess_err, sess_ok, !isempty(sid))
+    elseif who == "Claude" && !listed_soon(s, first(slash_named(words)))
+      ("$(s.agent) doesn't list the command $(first(split(words))) here, so Ladder didn't run it.", true)
     else
       out, err, ok = run_capture(command, dir)
       beside_said(out, err, ok)
@@ -2516,7 +2532,7 @@ the command ran, with `said`, what the agent's program says of it, if
 anything. Some commands only show something in the agent's own terminal.
 """
 ran_note!(s::AgentSession, said::AbstractString="") = begin
-  it = newest(s.items)
+  it = isempty(s.items) ? nothing : last(s.items)
   (it isa YouSaid && isempty(it.about) && slash_named(it.words) !== nothing) || return s
   note!(s, isempty(strip(said)) ? "$(s.agent) ran $(first(split(it.words))). It gave nothing to show here." : String(strip(said)))
 end
