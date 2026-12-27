@@ -31,6 +31,8 @@ Row(Box(Box()), Box())
 [Wall(1.0, "a")]
 (many=collect(1:150), wall=Wall(1.0, "a"))
 (println("one"); println("two"); Wall(2.0, "b"))
+(long=4.2, name="north")
+Tuple(1:60)
 """
 const file = joinpath(dir, "walls.jl")
 write(file, CODE)
@@ -79,8 +81,11 @@ only!(v, o) = (foreach(p -> p.open = p === o, K.outcomes(v.e)); v.frames())
   long = K.members(collect(1:150))
   @test length(long) == K.MEMBERS + 1 && K.brief_text(long[end].second) == "50 more"
   # A list shows its parts only when one of them has parts
-  @test !K.has_members([1, 2, 3]) && !K.has_members((a=1, b="two")) && !K.has_members(Dict("k" => 1))
+  @test !K.has_members([1, 2, 3]) && !K.has_members((1, 2)) && !K.has_members(Dict("k" => 1))
   @test K.has_members([(a=1,)]) && K.has_members(Ref(1))
+  # A named tuple always does, as a struct does, and a tuple does when Julia's one line of it is too long for the box
+  @test K.has_members((a=1, b="two")) && !K.has_members((;))
+  @test K.has_members(Tuple(1:60), string(Tuple(1:60))) && !K.has_members((1, 2), "(1, 2)")
   @test length(K.brief_text("a"^500)) == K.MEMBER_COLS
   @test K.brief_text([1 2; 3 4]) == "[1 2; 3 4]"
 end
@@ -250,6 +255,19 @@ end
   o = outcome(v, 12)
   only!(v, o)
   @test o.shown != o.brief && isempty(K.printed_rest(o))
+  close(v.w)
+end
+
+@testset "a named tuple opens to its fields, and a tuple that's cut to its items" begin
+  v = opened(file)
+  o = outcome(v, 19)
+  @test o.brief == "(long = 4.2, name = \"north\")" && o.more && !o.open
+  only!(v, o)
+  @test names(o) == ["long", "name"] && [m.text for m in o.body.members] == ["4.2", "\"north\""]
+  o = outcome(v, 20)
+  @test endswith(o.brief, "…") && o.more && !o.open
+  only!(v, o)
+  @test names(o) == string.(1:60) && line(o, "60").text == "60"
   close(v.w)
 end
 

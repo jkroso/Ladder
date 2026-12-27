@@ -48,11 +48,12 @@
 # A value has the colours that a code block gives Julia code: its numbers, its
 # strings and the names of its types.
 # What went wrong shows in red. On a page, a value that's a UI node shows as the
-# node. The box of a struct opens to show a line for each of the struct's
-# fields: the field's name and its value. In a file of code, a UI node shows
+# node. The box of a struct or of a named tuple opens to show a line for each of
+# its fields: the field's name and its value. In a file of code, a UI node shows
 # that way too, with a line for each of its children under its fields. A line
 # whose value has parts of its own has an arrow: click it to show them under
 # it. A list that has a struct or a node in it opens to a line for each item.
+# So does a tuple that's too long for its box, as Julia writes it on one line.
 # A type that the page's code made shows by its name alone, like `Wall`, with
 # no module in front of it.
 #
@@ -93,7 +94,7 @@ export OUTCOME_GAP, OUTCOME_LINES, OUTCOME_COLS, OUTCOME_NODE_W, OUTCOME_EDGE, M
        window_call, RUNNING_WINDOW, FRONT_WINDOW, acting_window, run_code, with_printed, code_ran!,
        written_in, clipped, Unset, Unlisted, NODE_LINKS, plainly_shown, field_pairs, members,
        find_members, has_members, brief_text, member_lines, unfolded, printed_rest, member_cols,
-       outcome_line, outcome_wide, outcomes, outcome_of, shown_by_caret, outcome!, SPIN_TURN, SPIN_FRAME, CodeRun, run_pieces!,
+       outcome_line, outcome_wide, outcomes, opened_outcome, outcome_of, shown_by_caret, outcome!, SPIN_TURN, SPIN_FRAME, CodeRun, run_pieces!,
        run_piece, run_tick!, came_back!, run_here!, sum_code_at, run_sum_here!, in_its_sum,
        sheet_code_at, run_sheet_here!, in_its_row,
        sum_box_place, run_all!, bring_failed!, follow_outcomes!, forget_outcomes!, outcome_over,
@@ -102,6 +103,7 @@ export OUTCOME_GAP, OUTCOME_LINES, OUTCOME_COLS, OUTCOME_NODE_W, OUTCOME_EDGE, M
 const OUTCOME_GAP = 14px        # between the end of a line of code and the box of what it came to
 const OUTCOME_LINES = 30        # the most lines of a value that Julia writes
 const OUTCOME_COLS = 100        # and the most characters of each
+const OUTCOME_CUT = OUTCOME_COLS + 20   # a line that's longer than this is cut there, with an …
 const OUTCOME_NODE_W = 420px    # how wide a value that's a UI node shows
 const OUTCOME_EDGE = 12px       # the least space between a box and the right edge of the window
 const MEMBERS = 100             # the most items of a list that the open box of an outcome lists
@@ -124,7 +126,7 @@ outcome_face(size, ink=colours.ink) = Face(codefont(), codestyle(), size, ink, f
   failed::Bool = false
   node::Any = nothing               # a Shown, when the value is a UI node
   subject::Any = nothing            # the value itself, when it's a function, a module or a type, which has more to show than its text
-  whole::Any = nothing              # the value itself, when the open box lists its parts: a struct, or a UI node in a file of code
+  whole::Any = nothing              # the value itself, when the open box lists its parts: a struct, a named tuple, or a UI node in a file of code
   given::Any = nothing              # the value itself, for the items that `menu_items` gives it
   open::Bool = false                # the rest shows under the box
   body::Any = nothing               # the OutcomeBody that shows the rest
@@ -441,7 +443,7 @@ end
 clipped(text) = begin
   lines = split(text, '\n')
   length(lines) > OUTCOME_LINES + 10 && (lines = [lines[1:OUTCOME_LINES+10]; "…"])
-  join((length(l) > OUTCOME_COLS + 20 ? first(l, OUTCOME_COLS + 20) * "…" : l for l in lines), "\n")
+  join((length(l) > OUTCOME_CUT ? first(l, OUTCOME_CUT) * "…" : l for l in lines), "\n")
 end
 
 "What a line shows for a field that has no value yet"
@@ -512,15 +514,16 @@ find_members(value) = begin
 end
 
 """
-True when the open box of an outcome lists the parts of `value`: a struct, a UI
-node, or a list that has one of those in it. A list of numbers or of strings
-shows as Julia writes it.
+True when the open box of an outcome lists the parts of `value`: a struct, a
+named tuple, a UI node, or a list that has one of those in it. A list of
+numbers or of strings shows as Julia writes it, unless that's `text` and the
+box cuts a line of it, as it does with a long tuple.
 """
-has_members(value) = begin
+has_members(value, text="") = begin
   found = members(value)
   isempty(found) && return false
-  value isa Union{AbstractVector,Tuple,NamedTuple,AbstractDict} || return true
-  any(p -> !isempty(members(p.second)), found)
+  value isa Union{AbstractVector,Tuple,AbstractDict} || return true
+  any(l -> length(l) > OUTCOME_CUT, eachsplit(text, '\n')) || any(p -> !isempty(members(p.second)), found)
 end
 
 "`value` as Julia writes it on one line, in no more than `cols` characters. `home` is as it is for `value_text`."
@@ -573,6 +576,9 @@ outcome_wide(o::Outcome, cell) = cell * length(o.shown) + o.size * 0.8 + 20px
 
 "What the code of the page came to, for each piece of it that ran and hasn't changed since"
 outcomes(e) = get!(() -> Outcome[], e.nodes, (:outcomes, e.buf.path))::Vector{Outcome}
+
+"True while a box of the page of `e` is open. Each click in it can change what shows, so the window describes each frame then."
+opened_outcome(e) = (list = get(e.nodes, (:outcomes, e.buf.path), nothing); list !== nothing && any(o -> o.open, list::Vector{Outcome}))
 
 "The outcome of the page of `e` whose box shows the node that `target` is, or is a part of, or nothing"
 outcome_of(e, target) = begin
@@ -713,9 +719,10 @@ run_piece(k, code, m, path, dir, nodes, run=run_in) = begin
       node = true
       value_text(value, m)
     else
+      written = shows === nothing ? "" : declared(shows) ? type_brief(shows, m) : value_text(shows, m)
       # In a file of code a node is a value like any other, and its box lists its fields and its children
-      whole = has_members(shows)
-      shows === nothing ? "" : declared(shows) ? type_brief(shows, m) : value_text(shows, m)
+      whole = has_members(shows, written)
+      written
     end
   catch err
     # A value whose own `show` fails

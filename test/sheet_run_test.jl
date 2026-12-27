@@ -9,7 +9,7 @@
 K.RUN_WAIT[] = Inf   # the code runs in a thread of its own, and each result is there when the key's handler ends
 @use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/UI.jl"...
-@use "./drive" drive
+@use "./drive" drive middle
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -18,6 +18,8 @@ const TEXT = """
 # Wall
 
 Paint costs !`price = 3` dollars a litre.
+
+An order is !`order = (fabrication = 4.05USD, additional_fees = 0.0USD, assembly = 41.21USD, parts = 26.08USD, shipping = 39.47USD, import_taxes = 24.97USD, goods = 71.34USD, boards = 5)`.
 
 ```sheet
 Wall length = 16m
@@ -28,6 +30,7 @@ Twice = x * 2
 X = 5
 In cm = wall length in cm
 Cost = price * 2
+Goods = order.goods
 ```
 
 Some words.
@@ -44,7 +47,7 @@ const e = K.build_editor(page)
 e.right = false   # the outline at the right of the page is not part of these tests
 const w = Window(e, size=(1800px, 900px))
 const b = e.buf
-const (; frames, key, typed) = drive(w)
+const (; frames, key, typed, click, shot) = drive(w)
 frames()
 
 line(start) = findfirst(l -> startswith(l, start), b.lines)
@@ -92,6 +95,7 @@ const twice = line("Twice")
 const cm = line("In cm")
 const cost = line("Cost")
 const floor = line("Floor")
+const goods = line("Goods")
 
 @testset "⌘Return in a sheet runs the part of an expression that's selected" begin
   @test K.item(e, area).content isa K.Sheet
@@ -143,6 +147,23 @@ end
   run!()
   o = outcome(area)
   @test o !== nothing && o.failed
+end
+
+@testset "the box of a named tuple that's too long for it opens to a line for each field" begin
+  select!(goods, "order")
+  run!()
+  o = outcome(goods)
+  @test o !== nothing && !o.failed && startswith(o.brief, "(fabrication = 4.05 USD") && endswith(o.brief, "…")
+  @test o.more && !o.open   # an arrow says that there's more to show
+  shot("named tuple, closed")
+  click(middle(rect(o)))
+  @test o.open && rect(o.body) !== nothing
+  @test [m.name for m in o.body.members] == ["fabrication", "additional_fees", "assembly", "parts", "shipping", "import_taxes", "goods", "boards"]
+  @test [m.text for m in o.body.members][[1, 7, 8]] == ["4.05 USD", "71.34 USD", "5"]
+  @test all(m -> rect(m) !== nothing, o.body.members)
+  shot("named tuple, open")
+  click(middle(rect(o)))
+  @test !o.open && outcome(goods) === o
 end
 
 @testset "a sheet with its names in the margin" begin

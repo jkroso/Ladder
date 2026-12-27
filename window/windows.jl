@@ -836,7 +836,7 @@ inputs(e::Editor) = begin
   page_object(e) === nothing || return nothing
   (length(FRAME_TICKS) == STD_FRAME_TICKS[] && isempty(inbox[]) && folder_pages_empty() &&
    isempty(WEB_PAGES_DUE) && isempty(EACH_FRAME) && isempty(TOASTS) && !Notices.waiting() && isempty(fresh(e)) &&
-   isempty(GIT_RUNS) && isempty(state_of(e, CodeRuns).list) && isempty(terminals(e)) &&
+   isempty(GIT_RUNS) && isempty(state_of(e, CodeRuns).list) && !opened_outcome(e) && isempty(terminals(e)) &&
    isempty(chats(e)) && length(BAR_PARTS) == STD_BAR_PARTS[] && !in_browser(b.path)) || return nothing
   (state_of(e, FindState).open || state_of(e, PageGlide).line != 0 || scrub_deferring(e) ||
    look_waits(e) || STARTUP_LOADING[] || e.reveal || e.applied != look_key(e) ||
