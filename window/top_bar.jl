@@ -265,7 +265,7 @@ onkey(b::ToolButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(b, ev) do
   b.action == :back && go_back!(e)
   b.action == :forward && go_forward!(e)
   b.action in BLOG_ACTIONS && blog_act!(e, b.action)
-  haskey(BUTTONS, b.action) && BUTTONS[b.action].run(e)
+  haskey(BUTTONS, b.action) && button_run!(BUTTONS[b.action], e)
   hush!(b)
   # A button that opened the palette, like Commit's, leaves the keyboard in it
   e.popup == :commands || focus(e)
@@ -315,8 +315,8 @@ tip(b::ToolButton) = begin
     return to === nothing ? "No file to go forward to" : "Forward to $to" * hint(e, :forward)
   end
   b.action in BLOG_ACTIONS && return blog_tip(e, b.action)
-  b.action == :right_panel && return BUTTONS[:right_panel].tip(e) * right_hint(e)
-  haskey(BUTTONS, b.action) && return BUTTONS[b.action].tip(e)
+  b.action == :right_panel && return button_tip(BUTTONS[:right_panel], e) * right_hint(e)
+  haskey(BUTTONS, b.action) && return button_tip(BUTTONS[b.action], e)
   b.action == :outside || return ""
   "Open in $(app_name(outside_app(e.buf.path)))"
 end

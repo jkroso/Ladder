@@ -40,7 +40,7 @@ off(b::ToolButton) = (b.action == :back && step_words(editor(b)) === nothing) ||
                      (b.action == :forward && step_words(editor(b), editor(b).ahead) === nothing) ||
                      (b.action in BLOG_ACTIONS && blog_off(editor(b), b.action)) ||
                      # A button that code from the startup page added says so itself
-                     (haskey(BUTTONS, b.action) && BUTTONS[b.action].off(editor(b)))
+                     (haskey(BUTTONS, b.action) && button_off(BUTTONS[b.action], editor(b)))
 
 """
 The button beside the one that shows the sidebar. A click makes the sidebar

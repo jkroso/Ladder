@@ -91,6 +91,26 @@ end
   busy[] = false
 end
 
+@testset "a button that comes while a frame draws" begin
+  # An agent's code runs on a thread of its own, so it can add a button after a frame has started. The frame
+  # then meets functions that are newer than it is, which stopped Ladder on 2026-12-27.
+  b = e.nodes[:notes]
+  before = Base.get_world_counter()
+  Core.eval(@__MODULE__, :(const late = (ran=Ref(0),)))
+  Core.eval(@__MODULE__, :(K.BUTTONS[:notes] = (run=o -> (late.ran[] += 1), tip=o -> "Late", off=o -> false, on=o -> true, busy=o -> false, strong=false)))
+  @test !Base.invoke_in_world(before, K.off, b)
+  @test Base.invoke_in_world(before, K.tip, b) == "Late"
+  @test Base.invoke_in_world(before, K.describe, b) isa K.GeometricUI
+  Base.invoke_in_world(before, click, middle(b.rect))
+  @test Base.invokelatest(() -> late.ran[]) == 1
+  # The same with the kind of value that Ladder's own buttons have
+  before = Base.get_world_counter()
+  Core.eval(@__MODULE__, :(K.BUTTONS[:notes] = K.ButtonSpec(run=o -> nothing, tip=o -> "Later", off=o -> true, on=o -> true, busy=o -> true)))
+  @test Base.invoke_in_world(before, K.off, b)
+  @test Base.invoke_in_world(before, K.tip, b) == "Later"
+  @test Base.invoke_in_world(before, K.describe, b) isa K.GeometricUI
+end
+
 @testset "the name of the page in the top bar, and of its card" begin
   K.PAGE_TITLES[:notes] = o -> innotes(o) ? "A note of mine" : nothing
   K.MATTER_TITLES[:notes] = o -> innotes(o) ? "NOTE" : nothing

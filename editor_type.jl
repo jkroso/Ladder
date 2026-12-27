@@ -12,7 +12,7 @@
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use "./look" exports...
-@use "./shared" SyncDict
+@use "./shared" SyncDict in_latest
 @use "./flow" exports...
 @use "./buffer" exports...
 @use "./folder_page" exports...
@@ -37,7 +37,7 @@ export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
        NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown,
-       ButtonSpec, button_on, button_busy, button_half
+       ButtonSpec, button_on, button_busy, button_off, button_tip, button_run!, button_half
 
 # --- what a window holds ---------------------------------------------------------
 
@@ -1131,10 +1131,15 @@ end
 ButtonSpec(; run, tip, off=_ -> false, strong::Bool=false, on=_ -> false, busy=_ -> false, half::Union{Bool,Symbol}=false) =
   ButtonSpec(run, tip, off, strong, on, busy, half)
 
-button_on(s::ButtonSpec, e) = s.on(e)
-button_on(s, e) = get(s, :on, _ -> false)(e)
-button_busy(s::ButtonSpec, e) = s.busy(e)
-button_busy(s, e) = get(s, :busy, _ -> false)(e)
+# An agent's code or an extension can add a button from another thread while a frame draws. Its functions are then newer
+# than the frame, and Julia refuses a plain call to them, so each one is called with `in_latest`.
+button_on(s::ButtonSpec, e)::Bool = in_latest(s.on, e)
+button_on(s, e)::Bool = haskey(s, :on) && in_latest(s.on, e)
+button_busy(s::ButtonSpec, e)::Bool = in_latest(s.busy, e)
+button_busy(s, e)::Bool = haskey(s, :busy) && in_latest(s.busy, e)
+button_off(s, e)::Bool = in_latest(s.off, e)
+button_tip(s, e) = in_latest(s.tip, e)
+button_run!(s, e) = in_latest(s.run, e)
 button_half(s::ButtonSpec) = s.half
 button_half(s) = get(s, :half, false)
 
