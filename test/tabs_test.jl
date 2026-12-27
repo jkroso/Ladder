@@ -516,6 +516,30 @@ end
   end
 end
 
+@testset "a session that starts while another tab shows is of its own tab's page and folder" begin
+  was = K.SESSION_COMMAND[]
+  K.SESSION_COMMAND[] = `sh -c 'cat > /dev/null'`
+  e, w, f = window("a.md")
+  other = folder("x.md")
+  try
+    show!(e, w, f, "a.md")
+    p = K.agent_pane(e)
+    K.open!(e, joinpath(other, "x.md")); frames(w)
+    @test K.active_tab(e).agent !== p && K.pane_dir(p) == f
+    s = K.session!(p, e)
+    @test s.dir == f && s.page == realpath(joinpath(f, "a.md"))
+    # The tab that shows has its own page and folder
+    q = K.agent_pane(e)
+    @test q !== p && K.pane_dir(q) == other
+    s = K.session!(q, e)
+    @test s.dir == other && s.page == realpath(joinpath(other, "x.md"))
+  finally
+    K.SESSION_COMMAND[] = was
+    K.close_agent!(e)
+    close(w)
+  end
+end
+
 @testset "the file chosen in the finder that ⌘T opened on a folder takes the folder's place in the new tab" begin
   e, w, f = window("a.md", "b.md", "c.md")
   other = folder("x.md", "y.md")

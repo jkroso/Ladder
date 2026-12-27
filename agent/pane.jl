@@ -220,22 +220,30 @@ pane_key!(p::AgentPane, w, K, command) = begin
   handled
 end
 
-"The folder that an agent of the window of `e` works in: the top folder of the file's repository, or else the file's own folder"
-agent_dir(e) = begin
-  b = e.buf
-  onmac = !isempty(b.path) && !isremote(b.path)
-  top = repo_of(e)
-  !isempty(top) ? top : onmac ? (isdir(b.path) ? b.path : dirname(b.path)) : isempty(e.folder) ? homedir() : e.folder
+"The folder that an agent of the window of `e` works in, for the page at `path`: the top folder of the file's repository, or else the file's own folder"
+agent_dir(e, path=e.buf.path) = begin
+  onmac = !isempty(path) && !isremote(path)
+  top = repo_at(path)
+  !isempty(top) ? top : onmac ? (isdir(path) ? path : dirname(path)) : isempty(e.folder) ? homedir() : e.folder
 end
 
-"The session of the pane `p` of the window of `e`, with its program running. The first words start it, in the top folder of the file's repository."
+"The path of the page of the pane `p`: the page of its own tab, whatever tab the window of `e` shows"
+pane_path(p::AgentPane, e) = begin
+  i = findfirst(t -> t.agent === p, all_tabs(e))
+  i === nothing && return e.buf.path
+  t = all_tabs(e)[i]
+  t === active_tab(e) ? e.buf.path : tab_path(t)
+end
+
+"The session of the pane `p` of the window of `e`, with its program running. The first words start it, in the top folder of the repository of its tab's file."
 session!(p::AgentPane, e) = begin
   on_page(p) && p.session === nothing && load_talk!(p, e)   # a session's file has its session from the file
   s = p.session
   if s === nothing
-    b = e.buf
+    path = pane_path(p, e)
+    b = path == e.buf.path ? e.buf : get(e.buffers, path, nothing)
     agent = pane_agent(p, e)
-    s = AgentSession(agent=agent, dir=agent_dir(e), page=writes(b) ? truepath(b.path) : "", turns=by_turns(agent), model=chosen_model(agent), mode=chosen_mode(agent))
+    s = AgentSession(agent=agent, dir=agent_dir(e, path), page=b !== nothing && writes(b) ? truepath(path) : "", turns=by_turns(agent), model=chosen_model(agent), mode=chosen_mode(agent))
   end
   beside!(s, p)
   # An agent that works by turns has no program between turns: `say!` starts one
@@ -1273,7 +1281,7 @@ end
 said_file() = joinpath(dirname(settings_file()), "prompts")
 
 "The folder that the agent of the pane `p` works in, or will work in when your first words start it"
-pane_dir(p::AgentPane) = p.session === nothing ? agent_dir(editor(p)) : p.session.dir
+pane_dir(p::AgentPane) = p.session === nothing ? (e = editor(p); agent_dir(e, pane_path(p, e))) : p.session.dir
 
 "True when the caret of the editor `sub` is on its top line on the screen, for `by` = -1, or on its bottom line, for 1, and nothing is selected"
 on_edge(sub, by) = begin

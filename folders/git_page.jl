@@ -67,7 +67,7 @@ export GitDirectory, RepoView, GitPanel, follow_words, GIT_RUNS, send_command, S
        file_tally, open_first!, file_changes, message_by, message_lines, commit_when, touched_words,
        commit_file, commit_change, unsaved_in, with_windows, commit_file!, commit_part,
        MESSAGE_COMMAND, MOST_DIFF, message_command, recent_messages, message_prompt, talk_prompt,
-       read_message, clean_message, text_diff, committed_text, with_changes, commit_now!, repo_of,
+       read_message, clean_message, text_diff, committed_text, with_changes, commit_now!, repo_of, repo_at,
        save_for_commit!, ticked_text, commit_scope!, commit_all_files!, commit_staged_files!,
        commit_ticked!, commit_tick!, commit_staged!, commit_all!, commit_text!, choosing,
        choose_changes!, tick_key, ticked, TickChange, CommitMore, COMMIT_LIST, COMMIT_WAYS,
@@ -1723,7 +1723,9 @@ end
 The top folder of the repository of what the window `e` shows: a file, or a
 folder like a repository's page. It's "" when git keeps neither.
 """
-repo_of(e) = (path = e.buf.path; isempty(path) ? "" : git_top(isdir(path) ? path : dirname(path)))
+repo_of(e) = repo_at(e.buf.path)
+"The top folder of the repository of the file or folder at `path`, or \"\" when git keeps neither"
+repo_at(path) = isempty(path) ? "" : git_top(isdir(path) ? path : dirname(path))
 
 "Save the windows' changes that a commit of `what` takes: those of the file at `path`, or with `:all` those of every file of the repository at `root`"
 save_for_commit!(e, root, path, what) = begin
