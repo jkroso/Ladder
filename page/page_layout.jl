@@ -33,7 +33,7 @@
 @use "../window/fill_view" fill_wide
 @use "./caret_span" caret_span
 @use "./kpi_bar" kpi_room
-@use "./page_async" PageLoadState LoadingBox page_async page_load_state page_pending LAYOUT_BUDGET
+@use "./page_async" PageLoadState LoadingBox page_async page_load_state page_pending LAYOUT_BUDGET FORCE_SYNC_PAGE
 
 export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width, widen_text!
@@ -897,7 +897,95 @@ reconcile_prog_caret!(prog::ProgressiveLayout, b::Buffer, ks::Vector{Line}, runs
   true
 end
 
-"Realize estimated item `k` in `prog`, splicing if a grouped block falls back to line-by-line flows. Returns index shift."
+"What the last layout of `e` was for, so a resize keeps previous heights and anchors scroll."
+mutable struct LayoutState
+  buf::WeakRef
+  view::Symbol
+  version::Int
+  plain::Bool
+  width::px
+  room::px
+end
+LayoutState() = LayoutState(WeakRef(nothing), :markdown, -1, false, 0px, 0px)
+
+remember_layout!(e, b::Buffer, width::px, room::px) = begin
+  lst = state_of(e, LayoutState)
+  lst.buf = WeakRef(b)
+  lst.view = b.view
+  lst.version = b.version
+  lst.plain = b.plain
+  lst.width = width
+  lst.room = room
+  nothing
+end
+
+"Carry over known item heights from `prev` into `est_items` so a resize keeps accurate vertical positions."
+seed_layout_heights!(est_items::Vector{Item}, prev::AbstractVector{Item}) = begin
+  (isempty(est_items) || isempty(prev)) && return est_items
+  m = length(prev)
+  p = 1
+  top = 0px
+  @inbounds for k in eachindex(est_items)
+    it = est_items[k]
+    f, l = it.first, it.last
+    while p <= m && prev[p].last < f
+      p += 1
+    end
+    h = 0px
+    matched = false
+    q = p
+    while q <= m
+      pit = prev[q]
+      pit.first > l && break
+      ov_lo = max(f, pit.first)
+      ov_hi = min(l, pit.last)
+      if ov_lo <= ov_hi
+        matched = true
+        if ov_lo == pit.first && ov_hi == pit.last
+          h += pit.tall
+        else
+          h += pit.tall * ((ov_hi - ov_lo + 1) / (pit.last - pit.first + 1))
+        end
+      end
+      pit.last <= l || break
+      q += 1
+    end
+    p = q
+    tall_k = matched ? h : it.tall
+    est_items[k] = Item(f, l, top, tall_k, est_flow(tall_k))
+    top += tall_k
+  end
+  est_items
+end
+
+"Find `(line, top)` of the item at the top of the viewport for scroll anchoring across width changes."
+scroll_anchor(e, layout) = begin
+  (hosted(e) === nothing && !FORCE_SYNC_PAGE[] && e.buf.caret[1] != 0 &&
+   e.scroll.offset > 0px && !isempty(layout) && next_frame(e).hold === nothing) || return (0, 0px)
+  y = max(0px, e.scroll.offset - page_top(e))
+  it = if layout isa FileLayout
+    layout[file_row(layout, y, true)]
+  elseif layout isa PageLayout
+    layout[page_row(layout, y, true)]
+  elseif layout isa Vector{Item}
+    ak, _ = find_visible_range(layout, y, y)
+    1 <= ak <= length(layout) ? @inbounds(layout[ak]) : return (0, 0px)
+  else
+    return (0, 0px)
+  end
+  (it.first, it.top)
+end
+
+"Keep `anchor_first` at the same vertical screen position after a resize re-layout."
+restore_scroll_anchor!(e, anchor_first::Int, anchor_old_top::px) = begin
+  (anchor_first > 0 && !isempty(e.layout) && next_frame(e).hold === nothing) || return nothing
+  new_top = item(e, clamp(anchor_first, 1, length(e.buf.lines))).top
+  delta = new_top - anchor_old_top
+  delta == 0px || (e.scroll.offset = max(0px, e.scroll.offset + delta))
+  nothing
+end
+
+"Realize estimated item `k` in `prog`, splicing if a grouped block falls back to line-by-line flows. Returns `(index_shift, height_delta)`."
 realize_item!(ctx::LayoutCtx, prog::ProgressiveLayout, k::Int) = begin
   it = @inbounds prog.items[k]
   s, t = it.first, it.last
@@ -925,18 +1013,20 @@ realize_item!(ctx::LayoutCtx, prog::ProgressiveLayout, k::Int) = begin
     end
     break
   end
+  old_end_y = @inbounds(prog.items[end_k].top + prog.items[end_k].tall)
+  dh = y - old_end_y
   m = length(buf)
   if m == 1 && end_k == k
     @inbounds prog.items[k] = buf[1]
     @inbounds prog.real[k] = true
     prog.est_count -= 1
-    return 0
+    return (0, dh)
   end
   splice!(prog.items, k:end_k, buf)
   splice!(prog.real, k:end_k, trues(m))
   splice!(prog.ordinals, k:end_k, fill(0, m))
   prog.est_count -= 1
-  m - (end_k - k + 1)
+  (m - (end_k - k + 1), dh)
 end
 
 "True when item `k` is a potentially expensive multi-line/block/picture item."
@@ -946,7 +1036,8 @@ item_is_heavy(b::Buffer, ks::Vector{Line}, it::Item) =
 
 "Advance viewport-first, frame-budgeted progressive layout and return `e.layout`."
 advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cache,
-                     fresh::Bool, can_chunk::Bool, chunk_skey, key, rich_key, chunk_pv) = begin
+                     fresh::Bool, can_chunk::Bool, chunk_skey, key, rich_key, chunk_pv;
+                     seeded::Bool=false) = begin
   e, b, ks, runs = ctx.e, ctx.b, ctx.ks, ctx.runs
   # Restore wide code spans already discovered on earlier progressive frames
   if !isempty(prog.wide_spans)
@@ -980,22 +1071,30 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
     end
   end
 
-  # 1. On-screen viewport first: always finish visible text lines; yield between heavy blocks if over budget
+  # 1. On-screen viewport first: always finish visible text lines; yield between heavy blocks if over budget.
+  # When seeded from a previous layout (e.g. pane/window resize), finish every on-screen item so visible blocks never flash blank.
   _, win_h = window_size(e)
   screen_from = e.scroll.offset - PAGE_TOP
   screen_to = screen_from + win_h
   slo, shi = find_visible_range(prog.items, screen_from, screen_to)
   realized_vis = false
+  dy_vis = 0px
   k = slo
   while k <= shi && prog.est_count > 0
     if !@inbounds(prog.real[k])
-      if realized_vis && item_is_heavy(b, ks, @inbounds prog.items[k]) && time() - t0 >= budget
+      if !seeded && realized_vis && item_is_heavy(b, ks, @inbounds prog.items[k]) && time() - t0 >= budget
         break
       end
-      shift = realize_item!(ctx, prog, k)
+      shift, dh = realize_item!(ctx, prog, k)
       min_dirty = min(min_dirty, k)
+      dy_vis += dh
       shi += shift
       k += shift
+      if seeded && dy_vis < 0px
+        while shi < length(prog.items) && @inbounds(prog.items[shi + 1].top) + dy_vis <= screen_to
+          shi += 1
+        end
+      end
       realized_vis = true
     end
     k += 1
@@ -1007,7 +1106,7 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
     k = vlo
     while k <= vhi && prog.est_count > 0
       if !@inbounds(prog.real[k])
-        shift = realize_item!(ctx, prog, k)
+        shift, _ = realize_item!(ctx, prog, k)
         min_dirty = min(min_dirty, k)
         vhi += shift
         k += shift
@@ -1017,8 +1116,9 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
     end
   end
 
-  # 3. Off-screen background realization (skip on frame 1 so first paint returns immediately)
-  if !fresh && prog.est_count > 0 && time() - t0 < budget
+  # 3. Off-screen background realization (skip on frame 1 of a fresh open so first paint returns immediately,
+  #    but run within budget on a seeded resize so pages that fit finish in a single frame)
+  if (!fresh || seeded) && prog.est_count > 0 && time() - t0 < budget
     while prog.est_count > 0 && time() - t0 < budget
       c = prog.scan_cursor
       c > length(prog.items) && (c = 1)
@@ -1027,7 +1127,7 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
         nxt = findnext(!, prog.real, 1)
       end
       nxt === nothing && break
-      shift = realize_item!(ctx, prog, nxt)
+      shift, _ = realize_item!(ctx, prog, nxt)
       min_dirty = min(min_dirty, nxt)
       prog.scan_cursor = nxt + 1 + shift
     end
@@ -1129,6 +1229,13 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   b.plain == shows || (b.plain = shows; b.stood = nothing)
   stand!(b)
   ks = kinds(b)
+  prev_layout = e.layout
+  lst = get(e.states, LayoutState, nothing)
+  same_mode = lst isa LayoutState && lst.buf.value === b && lst.view == b.view &&
+              lst.version == b.version && lst.plain == b.plain && !isempty(prev_layout)
+  size_changed = same_mode && (lst.width != width || lst.room != room)
+  anchor_first, anchor_old_top = size_changed && b.view in (:markdown, :code, :text) ?
+    scroll_anchor(e, prev_layout) : (0, 0px)
   width == e.width || (e.width = width; empty!(e.flows))
   columns = page_columns!(e)   # the blocks that show side by side after a `columns` block, or nothing when the page has none
   # A file that's only shown is one viewer, or lines of text that are laid out once and kept
@@ -1136,7 +1243,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     no_wide_code!(e)
     clear_layout_incomplete!(e)
     unlist!(doc)
-    return e.layout = [file_item(e, b; measure=measure_file || hosted(e) !== nothing)]
+    e.layout = [file_item(e, b; measure=measure_file || hosted(e) !== nothing)]
+    remember_layout!(e, b, width, room)
+    return e.layout
   end
   # The text of a CSV file is lines of text too, which a key can change
   if readonly(b) || b.view == :text
@@ -1144,7 +1253,10 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     clear_layout_incomplete!(e)
     res = file_lines(e, b)
     (res === e.layout && reusable_text(e)) || unlist!(doc)
-    return e.layout = res
+    e.layout = res
+    restore_scroll_anchor!(e, anchor_first, anchor_old_top)
+    remember_layout!(e, b, width, room)
+    return e.layout
   end
   # A file of code is lines of text too, which a key can change
   if b.view == :code && columns === nothing && lowered(e) === nothing
@@ -1152,7 +1264,10 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     clear_layout_incomplete!(e)
     res = slide_items(e, file_lines(e, b))
     (res === e.layout && reusable_text(e)) || unlist!(doc)
-    return e.layout = res
+    e.layout = res
+    restore_scroll_anchor!(e, anchor_first, anchor_old_top)
+    remember_layout!(e, b, width, room)
+    return e.layout
   end
   # Keep dynamic pages on the full path. Scroll, hover and caret blink
   # don't change the geometry of ordinary text.
@@ -1171,6 +1286,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     prev_pl = pc.chunk_layout
     if prev_pl isa PageLayout && prev_pl === e.layout && prev_pl.all_static && prev_pl.full_key == key
       clear_layout_incomplete!(e)
+      remember_layout!(e, b, width, room)
       return e.layout
     end
   elseif key !== nothing && previous isa TextRegion && key == previous.key && previous.items.value === e.layout
@@ -1178,6 +1294,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     if cache isa PlainCache && (previous.ready || static_text(e.layout, cache, key[20]))
       pc.text_region = previous.ready ? previous : TextRegion(key, previous.items, true)
       clear_layout_incomplete!(e)
+      remember_layout!(e, b, width, room)
       return e.layout
     end
     key = nothing
@@ -1188,6 +1305,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     prev_rich = get(e.flows, (:rich_layout, b.path), nothing)
     if prev_rich isa Tuple && prev_rich[1] === e.layout && prev_rich[2] == rich_key
       clear_layout_incomplete!(e)
+      remember_layout!(e, b, width, room)
       return e.layout
     end
   end
@@ -1267,12 +1385,16 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
                               pc.chunk_layout.style_key == chunk_skey && !isempty(pc.chunk_layout.chunks)
         if !has_reusable_chunks && (n >= 80 || has_heavy_content(b, ks, runs))
           est_items, est_real, est_ords = estimate_items(e, b, ks, runs, room)
+          seeded = same_mode && (prev_layout isa Vector{Item} || prev_layout isa PageLayout)
+          seeded && seed_layout_heights!(est_items, prev_layout)
           prog = ProgressiveLayout(pkey, b.caret, b.anchor, picked(b), est_items, est_real, est_ords,
                                    length(est_items), 1, CodeSpan[], current_dyn_stamp(e), PICTURES_EPOCH[], CALC_GEN[])
           pc.prog_layout = prog
           ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
                           vis_from, vis_to, 0, -1, nothing, Dict{String,Int}(), 0, 0)
-          return advance_progressive!(ctx, prog, pc, cache, true, can_chunk, chunk_skey, key, rich_key, chunk_pv)
+          res = advance_progressive!(ctx, prog, pc, cache, true, can_chunk, chunk_skey, key, rich_key, chunk_pv; seeded)
+          remember_layout!(e, b, width, room)
+          return res
         end
       else
         if prog.pic_epoch != PICTURES_EPOCH[]
@@ -1288,7 +1410,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
         end
         ctx = LayoutCtx(e, b, ks, n, room, kept, runs, nothing, nothing, false, false, true,
                         vis_from, vis_to, 0, -1, nothing, Dict{String,Int}(), 0, 0)
-        return advance_progressive!(ctx, prog::ProgressiveLayout, pc, cache, false, can_chunk, chunk_skey, key, rich_key, chunk_pv)
+        res = advance_progressive!(ctx, prog::ProgressiveLayout, pc, cache, false, can_chunk, chunk_skey, key, rich_key, chunk_pv)
+        remember_layout!(e, b, width, room)
+        return res
       end
     end
   else
@@ -1449,7 +1573,10 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     pl = build_page_layout(out_chunks, b, ks, opens, chunk_skey, key)
     pc.chunk_layout = pl
-    return e.layout = pl
+    e.layout = pl
+    restore_scroll_anchor!(e, anchor_first, anchor_old_top)
+    remember_layout!(e, b, width, room)
+    return e.layout
   end
   pc.chunk_layout = nothing
   if key !== nothing && cache !== nothing && sent === nothing && length(items) == length(b.lines)
@@ -1462,6 +1589,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     delete!(e.flows, (:rich_layout, b.path))
   end
   e.layout = out_layout
+  restore_scroll_anchor!(e, anchor_first, anchor_old_top)
+  remember_layout!(e, b, width, room)
+  e.layout
 end
 
 # --- parts that are wider than the text ------------------------------------------------

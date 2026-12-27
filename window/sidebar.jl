@@ -361,6 +361,7 @@ panel_theme() = Theme(size=Tree.LABEL_SIZE, surface=colours.panel, text=colours.
 
 @def mutable struct PanelEdge <: SemanticUI
   grab::px = 0px   # how far right of the sidebar's edge the mouse was when the drag started
+  moved::Bool = false
 end
 
 inputs(::PanelEdge) = ()
@@ -368,11 +369,14 @@ describe(::PanelEdge) = Box(width(EDGE_W), height(grow=grow), name="Edge")
 
 cursor(::PanelEdge) = :resize_x
 
-onkey(p::PanelEdge, ev::KeyPress{Keys.mouse_left}) = (p.grab = ev.window.mouse[1] - panel_w(editor(p)); handled)
+onkey(p::PanelEdge, ev::KeyPress{Keys.mouse_left}) = (p.moved = false; p.grab = ev.window.mouse[1] - panel_w(editor(p)); handled)
+
+onkey(p::PanelEdge, ::KeyRelease{Keys.mouse_left}) = (p.moved && (p.moved = false; save_settings!(editor(p))); handled)
 
 onmouse(p::PanelEdge, ev::MouseMove) = begin
   held(p, Keys.mouse_left) || return
-  side!(editor(p), ev.position[1] - p.grab)
+  p.moved = true
+  side!(editor(p), ev.position[1] - p.grab; save=false)
   handled
 end
 

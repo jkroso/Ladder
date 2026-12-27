@@ -122,6 +122,7 @@ end
 @def mutable struct CardEdge <: SemanticUI
   grab::px = 0px           # how far right of the card's left edge the mouse was when the drag started
   pressed::Float64 = 0.0   # when the mouse was last pressed on it, to know two clicks
+  moved::Bool = false      # whether the drag changed the card's width, to save settings once on release
 end
 
 "A button of the agent's pane: `action` is what it does, and `what` is what it does it to, like something that the agent asks for"
@@ -296,7 +297,7 @@ Make the page's card `wide` across, or as near to that as the window of `e`
 allows, and keep the width in the settings. The agent's pane gets the rest
 of the window. `nothing` gives the card a page's shape again.
 """
-page_card!(e, wide) = begin
+page_card!(e, wide; save::Bool=true) = begin
   state_of(e, CardDragged).dragged = wide !== nothing
   if wide !== nothing
     room = window_size(e)[1] - menu_room(e) - AGENT_MIN - outline_room(e) - 2PAGE_CARD_GAP
@@ -304,7 +305,7 @@ page_card!(e, wide) = begin
   end
   wide == PAGE_CARD_CHOSEN[] && return e
   PAGE_CARD_CHOSEN[] = wide
-  save_settings!(e)
+  save && save_settings!(e)
   foreach(o -> redraw_in!(o, SOON), editors)   # each window in agent mode has the new width
   e
 end
@@ -474,16 +475,20 @@ onkey(c::CardEdge, ev::KeyPress{Keys.mouse_left}) = begin
   e = editor(c)
   twice = time() - c.pressed < 0.4
   c.pressed = twice ? 0.0 : time()
+  c.moved = false
   twice && return (page_card!(e, nothing); handled)
   c.grab = ev.window.mouse[1] - page_card_span(e)[1]
   handled
 end
 
+onkey(c::CardEdge, ::KeyRelease{Keys.mouse_left}) = (c.moved && (c.moved = false; save_settings!(editor(c))); handled)
+
 onmouse(c::CardEdge, ev::MouseMove) = begin
   held(c, Keys.mouse_left) || return
   e = editor(c)
   left, wide = page_card_span(e)
-  page_card!(e, left + wide - (ev.position[1] - c.grab))   # the card's right edge stays where it is
+  c.moved = true
+  page_card!(e, left + wide - (ev.position[1] - c.grab); save=false)   # the card's right edge stays where it is
   handled
 end
 

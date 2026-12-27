@@ -1883,3 +1883,111 @@ K.block_names_version(::Type{HighBitDynBlock}, e, n::Int) = HIGH_BIT_DYN_VER
     rm(dir; recursive=true, force=true)
   end
 end
+
+@testset "Progressive layout: pane resize keeps heights, viewport, and scroll stable" begin
+  dir = mktempdir()
+  warm = joinpath(dir, "warm.md")
+  doc = joinpath(dir, "shapes.md")
+  write(warm, "# Warmup\n\nShort.\n")
+  io = IOBuffer()
+  println(io, "# Shapes\n")
+  for s in 1:8
+    println(io, "## Section $s: Part $s\n")
+    println(io, "```chart")
+    println(io, "kind: bars")
+    println(io, "")
+    println(io, "Part | Force")
+    println(io, "B1 | $(10 * s)")
+    println(io, "B2 | $(15 * s)")
+    println(io, "```\n")
+    println(io, "Step 1: bend B1 to 90°, sheet as drawn, B1 side to the back gauge. The gauge finger touches the cut edge of the long flange, at X = 23.8 mm.\n")
+    println(io, "| Step | Bend | Angle | Against the gauge finger | Back gauge |")
+    println(io, "|------|------|-------|--------------------------|------------|")
+    println(io, "| 1 | B1 | 90° | cut edge of the long flange | 23.8 mm |")
+    println(io, "| 2 | B2 | 90° | cut edge of the opposite long flange | 23.8 mm |\n")
+  end
+  write(doc, String(take!(io)))
+
+  was_async = K.PAGE_ASYNC[]
+  was_budget = K.LAYOUT_BUDGET[]
+  was_settings = K.SETTINGS_FILE[]
+  was_cmd = K.SESSION_COMMAND[]
+  was_card = K.PAGE_CARD_CHOSEN[]
+  try
+    K.SETTINGS_FILE[] = joinpath(dir, "settings")
+    K.SESSION_COMMAND[] = Cmd(["/usr/bin/true"])
+    K.PAGE_ASYNC[] = true
+    e = K.build_editor(warm)
+    w = Window(e, size=(1500px, 900px))
+    try
+      Base.invokelatest(frame, w)
+      K.open!(e, doc)
+      K.agent_mode!(e)
+      Base.invokelatest(frame, w)
+      @test K.agent_shows(e)
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=10.0)
+
+      sec5_line = findfirst(l -> startswith(l, "## Section 5:"), e.buf.lines)
+      sec5_item = K.item(e, sec5_line)
+      e.scroll.offset = sec5_item.top
+      Base.invokelatest(frame, w)
+      screen_y0 = K.item(e, sec5_line).top - e.scroll.offset
+      total_h0 = e.layout[end].top + e.layout[end].tall
+
+      start_w = K.num(K.page_card_wide(e))
+      for step in 1:6
+        K.page_card!(e, px(start_w - step * 16))
+        Base.invokelatest(frame, w)
+        total_h = e.layout[end].top + e.layout[end].tall
+        # Total height must never collapse to placeholder estimates
+        @test K.num(total_h) >= K.num(total_h0) * 0.9
+        # Visible items must all be realized immediately (no blank placeholder flash)
+        vis_lo = e.scroll.offset - K.PAGE_TOP
+        vis_hi = vis_lo + 900px
+        vis = [it for it in e.layout if it.top + it.tall >= vis_lo && it.top <= vis_hi]
+        @test !isempty(vis) && all(it -> !is_estimated(it), vis)
+        # Anchored heading must stay at the same screen Y across every resize frame
+        screen_y = K.item(e, sec5_line).top - e.scroll.offset
+        @test abs(K.num(screen_y - screen_y0)) < 1.0
+      end
+
+      # Multi-frame seeded resize on a 2,000-line doc under a tight budget stays anchored and realizes visible items immediately
+      long_doc = make_rich_2000_md(joinpath(dir, "resize_2000.md"))
+      K.open!(e, long_doc)
+      K.agent_mode!(e)
+      K.LAYOUT_BUDGET[] = 0.012
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=15.0)
+      mid_line = length(e.buf.lines) ÷ 2
+      e.scroll.offset = K.item(e, mid_line).top
+      Base.invokelatest(frame, w)
+      mid_y0 = K.item(e, mid_line).top - e.scroll.offset
+      mid_total0 = e.layout[end].top + e.layout[end].tall
+
+      K.LAYOUT_BUDGET[] = 0.002
+      cur_w = K.num(K.page_card_wide(e))
+      for step in 1:4
+        K.page_card!(e, px(cur_w - step * 20))
+        Base.invokelatest(frame, w)
+        total_h = e.layout[end].top + e.layout[end].tall
+        @test K.num(total_h) >= K.num(mid_total0) * 0.9
+        vis_lo = e.scroll.offset - K.PAGE_TOP
+        vis_hi = vis_lo + 900px
+        vis = [it for it in e.layout if it.top + it.tall >= vis_lo && it.top <= vis_hi]
+        @test !isempty(vis) && all(it -> !is_estimated(it), vis)
+        @test abs(K.num((K.item(e, mid_line).top - e.scroll.offset) - mid_y0)) < 1.0
+      end
+      K.LAYOUT_BUDGET[] = 0.012
+      @test K.wait_page_load!(e, () -> Base.invokelatest(frame, w); timeout=15.0)
+      @test abs(K.num((K.item(e, mid_line).top - e.scroll.offset) - mid_y0)) < 1.0
+    finally
+      close(w)
+    end
+  finally
+    K.PAGE_CARD_CHOSEN[] = was_card
+    K.PAGE_ASYNC[] = was_async
+    K.LAYOUT_BUDGET[] = was_budget
+    K.SETTINGS_FILE[] = was_settings
+    K.SESSION_COMMAND[] = was_cmd
+    rm(dir; recursive=true, force=true)
+  end
+end

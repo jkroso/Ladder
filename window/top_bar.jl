@@ -167,11 +167,11 @@ end
 panel_w(e)::px = min(e.side, widest_panel(e))
 
 "Make the sidebar `w` pixels wide, or as near to that as it can be, and keep the width in the settings"
-side!(e, w) = begin
+side!(e, w; save::Bool=true) = begin
   w = px(round(num(clamp(w, PANEL_MIN, widest_panel(e)))))
   w == e.side && return e
   e.side = w
-  save_settings!(e)
+  save && save_settings!(e)
   e
 end
 
