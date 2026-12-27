@@ -40,7 +40,7 @@
 @use "../window/fill_view" fill_what fill_wide zoomed_node held_room square_button
 
 export bare, USUAL, share!, CURRENT_LIVE, reads!, invalidate_live!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
-       problems, present, present_inline, present_outcome, note, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
+       problems, present, present_inline, present_outcome, note, shown_fault, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
        entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
        MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock, ValueTable, value_table, value_parts, tabular
 
@@ -343,14 +343,21 @@ evaluate_async(e, code::String, key) = begin
   CODE_RUNS[] += 1
   if res.ok
     raw_val = res.value isa FSPath && !isabspath(string(res.value)) ? FSPath(normpath(joinpath(dir, string(res.value)))) : res.value
-    node = Base.ScopedValues.with(DESCRIBING => nothing) do
-      Base.invokelatest(present, raw_val)
+    node = try
+      Base.ScopedValues.with(DESCRIBING => nothing) do
+        Base.invokelatest(present, raw_val)
+      end
+    catch err
+      words = shown_fault(err, catch_backtrace())
+      length(problems) >= 500 && popfirst!(problems)
+      push!(problems, words)
+      return (Shown(value=note(words, colours.accent), of=nothing), true)
     end
     val = node !== nothing ? node : note(repr("text/plain", res.value), colours.ink)
     shown = Shown(value=val, of=res.value)
     shown.value isa SemanticUI && own!(shown, shown.value)
     old = pop!(e.nodes, (:replaced, key), nothing)
-    old isa Shown && carry!(shown.value, old.value)
+    old isa Shown && try Base.invokelatest(carry!, shown.value, old.value) catch end
     return (shown, true)
   else
     words = sprint(showerror, res.err)
@@ -466,21 +473,53 @@ cursor(::Shown) = :arrow
 # A drag that starts in a live block is the block's. The page's text doesn't select as the mouse moves.
 onmouse(s::Shown, ::MouseMove) = held(s, Keys.mouse_left) ? handled : nothing
 
+"The first line of a page's or file's own code in `bt`, as `Line N of file.jl`, or nothing"
+fault_line(bt) = begin
+  for sf in stacktrace(bt)
+    sf.line > 0 || continue
+    def = sf.linfo isa Core.MethodInstance ? sf.linfo.def : sf.linfo
+    mod = def isa Method ? def.module : nothing
+    mod !== nothing && isdefined(mod, :Usual) && return "Line $(sf.line) of $(basename(String(sf.file)))"
+  end
+  nothing
+end
+
+"What went wrong while showing a node made by user code, with its line when known"
+shown_fault(err, bt) = begin
+  said = replace(trouble(err), r" in `Main\.[^`]*`" => "")
+  err isa LoadError && return "Line $(err.line) of $(basename(err.file)): $said"
+  where = fault_line(bt)
+  where === nothing ? said : "$where: $said"
+end
+
+shown_error(s::Shown) =
+  s.inline ? Row(width(grow=grow), Alignment.Center, Box(Text(first(s.fault, LONGEST_FAILURE), size=13px, family=codefont(), subfamily=codestyle(), color=colours.accent))) :
+             Column(width(grow=grow), Alignment.Start, note(s.fault, colours.accent))
+
 # The components in the block get the page's colours
 describe(s::Shown) = begin
   e = editor(s)
   t = component_theme(e.zoom)
   was, s.was = s.was, t
   with_theme(t) do
-    # A diagram, a model and a video have a button that makes them fill the window. One that fills it leaves its room here empty.
-    what = s.inline ? nothing : fill_what(s.value)
-    what !== nothing && what[1] == :node && zoomed_node(e, s.value) && return Column(width(grow=grow), Alignment.Start, held_room(e))
-    inner = s.value isa SemanticUI ? (adopt_part!(s, s.value); Base.invokelatest(convert, GeometricUI, s.value)) :
-      redescribe!(detach!(s.value), t, was, s)
-    what === nothing || (inner = fillable(s, what, inner, wide=fill_wide(s.value)))
-    # A diagram that's narrower than the page is in the middle of it
-    s.inline ? Row(width(grow=grow), Alignment.Center, inner) :
-      Column(width(grow=grow), what !== nothing && what[1] == :diagram ? Alignment.Center : Alignment.Start, inner)
+    !isempty(s.fault) && (s.fault_world == Base.get_world_counter() ? (return shown_error(s)) : (s.fault = ""))
+    try
+      # A diagram, a model and a video have a button that makes them fill the window. One that fills it leaves its room here empty.
+      what = s.inline ? nothing : fill_what(s.value)
+      what !== nothing && what[1] == :node && zoomed_node(e, s.value) && return Column(width(grow=grow), Alignment.Start, held_room(e))
+      inner = s.value isa SemanticUI ? (adopt_part!(s, s.value); Base.invokelatest(convert, GeometricUI, s.value)) :
+        redescribe!(detach!(s.value), t, was, s)
+      what === nothing || (inner = fillable(s, what, inner, wide=fill_wide(s.value)))
+      # A diagram that's narrower than the page is in the middle of it
+      s.inline ? Row(width(grow=grow), Alignment.Center, inner) :
+        Column(width(grow=grow), what !== nothing && what[1] == :diagram ? Alignment.Center : Alignment.Start, inner)
+    catch err
+      s.fault = shown_fault(err, catch_backtrace())
+      s.fault_world = Base.get_world_counter()
+      length(problems) >= 500 && popfirst!(problems)
+      push!(problems, s.fault)
+      shown_error(s)
+    end
   end
 end
 

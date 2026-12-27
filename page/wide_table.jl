@@ -45,7 +45,7 @@
 @use "./slides_view" slideshow
 @use "../blocks/filter_view" filter_need
 @use "../blocks/board_view" BoardView board_need
-@use "../blocks/result_block" ResultBlock
+@use "../blocks/result_block" ResultBlock reloading_shown
 @use "../blocks/live_view" ValueTable
 @use "../blocks/value_grid" table_need
 @use "./page_layout" table_room sheet_page widest
@@ -68,7 +68,7 @@ has its button under the one that does that: see `wide_button`.
 wide_live(node) = node isa Union{FilterView,BoardView,ChartView}
 
 "The table that the `result` block `v` shows, like a DataFrame that its code came to, or nothing"
-shown_table(v::ResultBlock) = v.ready && isempty(v.fault) && v.node isa Shown && v.node.value isa ValueTable ? v.node.value : nothing
+shown_table(v::ResultBlock) = v.ready && isempty(v.fault) && !reloading_shown(v) && v.node isa Shown && isempty(v.node.fault) && v.node.value isa ValueTable ? v.node.value : nothing
 
 # A `result` block that shows a table has the button beside its corner, as a filter has. One that names a file
 # has a button that goes to the file, and its button is under that one.

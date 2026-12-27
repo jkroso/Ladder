@@ -80,7 +80,7 @@
 
 export RESULT, ResultBlock, RESULT_WAIT, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
        made_name, used_names, ends_lasting, result_module, result_run, followers, forget_followers!, glb_bytes, finish!, result!,
-       result_fills, result_content, result_html, sheet_rows, RESULT_LEVELS, code_part
+       reloading_shown, result_fills, result_content, result_html, sheet_rows, RESULT_LEVELS, code_part
 
 const RESULT = "result"
 push!(BLOCK_ICONS, "code-square")
@@ -365,7 +365,12 @@ finish!(v::ResultBlock) = begin
     return v
   end
   # A relative path, like fs"plan.pdf", is beside the page or the file, as it is for a live block
-  node = in_folder(() -> Base.invokelatest(present, value), isempty(v.file) ? run_place(editor(v))[2] : dirname(v.file))
+  node = try
+    in_folder(() -> Base.invokelatest(present, value), isempty(v.file) ? run_place(editor(v))[2] : dirname(v.file))
+  catch err
+    v.fault = shown_fault(err, catch_backtrace())
+    return v
+  end
   if node === nothing
     v.node = nothing
     v.text = value isa AbstractString ? String(value) : try Base.invokelatest(value_text, value) catch err; trouble(err) end
@@ -373,7 +378,9 @@ finish!(v::ResultBlock) = begin
     shown = Shown(value=node, of=value)
     node isa SemanticUI && own!(shown, node)
     # A node that carries on from the one before, like a chooser that slides to its choice, gets what that one had
-    v.node isa Shown && typeof(v.node.value) === typeof(node) && Base.invokelatest(carry!, node, v.node.value)
+    if v.node isa Shown && typeof(v.node.value) === typeof(node)
+      try Base.invokelatest(carry!, node, v.node.value) catch end
+    end
     v.node = own!(v, shown)
   end
   v
@@ -463,9 +470,13 @@ result!(v::ResultBlock, e) = begin
   v
 end
 
+"True while `v` is running all of its code again, which can redefine the types and methods of the node that it showed last"
+reloading_shown(v::ResultBlock) = v.task !== nothing && v.whole && v.node isa Shown
+
 "What fills the window when you click the button beside the `result` block `v`: its model, or the diagram or the video that its code made, or nothing"
-result_fills(v::ResultBlock) = !(v.ready && isempty(v.fault)) ? nothing :
-                               v.node isa Union{STLViewer,WorldView} ? (:node, v.node) : v.node isa Shown ? fill_what(v.node.value) : nothing
+result_fills(v::ResultBlock) = !(v.ready && isempty(v.fault)) || reloading_shown(v) ? nothing :
+                               v.node isa Union{STLViewer,WorldView} ? (:node, v.node) :
+                               v.node isa Shown && isempty(v.node.fault) ? fill_what(v.node.value) : nothing
 
 "What the `result` block `v` shows: a model by itself, or what the code came to or what went wrong, in the block's frame"
 result_content(v::ResultBlock, e) = begin
@@ -473,10 +484,14 @@ result_content(v::ResultBlock, e) = begin
     zoomed_node(e, v.node) || (v.node.height = view_high(v, e))
     return bare_view(in_page(e, v.node))
   end
+  reloading = reloading_shown(v)
   # So does a part with a frame of its own, like the player of a video that the code made
-  v.ready && isempty(v.fault) && v.node isa Shown && Base.invokelatest(bare, v.node.value) && return bare_view(v.node)
+  if v.ready && isempty(v.fault) && !reloading && v.node isa Shown && isempty(v.node.fault) &&
+     (try Base.invokelatest(bare, v.node.value) catch; false end)
+    return bare_view(v.node)
+  end
   content = !isempty(v.fault) ? note(v.fault, colours.accent) :
-            !v.ready ? Box(padding(4px, 6px), label(haskey(v.parts, :waits) ? "Waiting for $(v.parts[:waits])…" : "Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
+            (!v.ready || reloading) ? Box(padding(4px, 6px), label(haskey(v.parts, :waits) ? "Waiting for $(v.parts[:waits])…" : "Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
             v.node !== nothing ? v.node : note(v.text, colours.ink)
   isempty(v.named) && return Column(block_look()..., padding(6px), name="Result", content)
   ts = v.saved > 0 ? v.saved : mtime(v.file)
@@ -537,8 +552,8 @@ result_html(e, v::ResultBlock) = begin
       t = shown.values
       return data_table("Table", "", t.rows; numbers=t.numbers,
                         after=t.more ? "\n<p><em>The table has more rows than these.</em></p>" : "")
-    elseif v.node !== nothing
-      made = ui_html(e, v.node)
+    elseif v.node !== nothing && !(v.node isa Shown && !isempty(v.node.fault))
+      made = try ui_html(e, v.node) catch; nothing end
       made === nothing || return made
     else
       return "<pre>" * escaped(v.text) * "</pre>"

@@ -542,6 +542,8 @@ a click on a checkbox shows.
   was::Theme = light     # the theme that the text in a GeometricUI value has now
   inline::Bool = false   # made by inline code, so it's in a line of text and only as wide as what it shows
   of::Any = nothing      # the value that the code gave, when it's known: a right-click on the node has its `menu_items`
+  fault::String = ""     # what went wrong while showing `value`, or ""
+  fault_world::UInt = UInt(0)   # the world counter when `fault` happened, so a new definition lets it try again
 end
 
 # --- a small editor ----------------------------------------------------------------------

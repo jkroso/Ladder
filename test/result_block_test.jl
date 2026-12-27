@@ -551,4 +551,72 @@ end
   end
 end
 
+@testset "a component whose describe fails shows the error instead of crashing, and recovers when fixed" begin
+  broken_ui = joinpath(dir, "broken_ui.jl")
+  write(broken_ui, """
+  @use "github.com/jkroso/Prospects.jl" @def
+  @use "github.com/jkroso/UI.jl" SemanticUI Box Text describe
+  @def mutable struct BadView <: SemanticUI
+    n::Int = 1
+  end
+  describe(v::BadView) = Box(Text(missing_results_fn(v)))
+  BadView()
+  """)
+  ui_page = joinpath(dir, "broken_ui.md")
+  write(ui_page, """
+  # Broken UI
+
+  ```result
+  broken_ui.jl
+  ```
+
+  ```ui
+  @use "github.com/jkroso/Prospects.jl" @def
+  @use "github.com/jkroso/UI.jl" SemanticUI Box Text describe
+  @def mutable struct LiveBad <: SemanticUI
+    n::Int = 1
+  end
+  describe(v::LiveBad) = Box(Text(no_such_live_helper(v)))
+  LiveBad()
+  ```
+  """)
+  before_problems = length(K.problems)
+  e_bad = K.build_editor(ui_page)
+  w_bad = Window(e_bad, size=(900px, 800px))
+  foreach(_ -> frame(w_bad), 1:3)
+  v = e_bad.nodes[(:block, K.RESULT, ui_page, 1)]
+  @test v.ready && isempty(v.fault) && v.node isa K.Shown
+  @test occursin("missing_results_fn", v.node.fault) && occursin("Line 6 of broken_ui.jl", v.node.fault)
+  @test rect(v) !== nothing
+  live_shown = only(x for (k, x) in e_bad.nodes if k isa Tuple && k[1] == :live && k[2] == ui_page && x isa K.Shown)
+  @test occursin("no_such_live_helper", live_shown.fault)
+  # Fixing and saving the file replaces the broken component and renders cleanly
+  sleep(1.1)
+  write(broken_ui, """
+  @use "github.com/jkroso/Prospects.jl" @def
+  @use "github.com/jkroso/UI.jl" SemanticUI Box Text describe
+  @def mutable struct BadView <: SemanticUI
+    n::Int = 1
+  end
+  describe(v::BadView) = Box(Text("fixed \$(v.n)"))
+  BadView(n=42)
+  """)
+  foreach(_ -> frame(w_bad), 1:3)
+  @test v.ready && isempty(v.fault) && v.node isa K.Shown && isempty(v.node.fault)
+  @test rect(v) !== nothing
+  # While a whole reload is running, a stale Shown isn't described again against half-redefined code
+  gate = Channel{Nothing}(1)
+  v.whole = true
+  v.task = Threads.@spawn take!(gate)
+  v.node.value = nothing   # would throw in describe(Shown) if reloading didn't hide v.node
+  @test K.reloading_shown(v)
+  @test K.result_fills(v) === nothing
+  frame(w_bad)
+  @test isempty(v.node.fault)
+  put!(gate, nothing)
+  wait(v.task)
+  v.task = nothing
+  resize!(K.problems, before_problems)
+end
+
 exit()

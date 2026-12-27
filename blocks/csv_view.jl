@@ -1474,7 +1474,7 @@ live(e, code::String; sync::Bool=false) = begin
       shown = Shown(value=evaluate(e, code), of=last_value(e))
       shown.value isa SemanticUI && own!(shown, shown.value)
       old = pop!(e.nodes, (:replaced, key), nothing)
-      old isa Shown && carry!(shown.value, old.value)
+      old isa Shown && try Base.invokelatest(carry!, shown.value, old.value) catch end
       node = e.nodes[key] = shown
     end
   end
