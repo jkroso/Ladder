@@ -55,7 +55,7 @@ export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_r
        MODEL_GAP, pane_mode, mode_words, has_modes, mode_wide, buttons_wide, MODE_GAP, pane_mode!, next_mode!,
        MODE_MENU, MODE_MENU_W, ModeMenu, ModeMenuRow, choose_mode!, one_line, solid_on_glass, send_button, send_opens!, send_face, section_now, section_in_view, OUTLINE_STEP,
        OUTLINE_ROW, OUTLINE_LINE_X, OUTLINE_GAP, READ_AT, WORDS_A_MINUTE, OUTLINE_GLIDE, OutlineLine, outline_line,
-       PageGlide, read_lead, read_through, dot_at, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
+       PageGlide, read_lead, read_through, dot_at, caret_seen, line_read, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
        line_depth, outline_points, point_along, scroll_place, glide_target, set_scroll!, glide_page!, page_glide_tick!,
        outline_follows!, outline_shows,
        widen_for_agent!, narrow_from_agent!, agent_mode!, mode_shown!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
@@ -3025,18 +3025,39 @@ reading_now(at, tops, ends) = begin
 end
 
 """
-Where the outline's dot is, in px down the page of `e`, when you read at `at`:
-at the caret, or at the part that the caret picks, while the window shows any
-of it. A click on a row of the outline puts the caret on its heading, so the
-dot goes there as the page glides. Elsewhere, and on a page that HTML makes,
-it's at `at`.
+How far down the page of `e` the caret is, or the part that the caret picks,
+in px, while the window shows any of it, or while the page glides to it after
+a click on a row of the outline. Nothing while it's out of the window, and on
+a page with no caret, like one that HTML makes.
 """
-dot_at(e, at) = begin
+caret_seen(e) = begin
   b = e.buf
-  (html_shown(e) || b.view == :file || caretless(b) || isempty(e.layout)) && return at
+  (html_shown(e) || b.view == :file || caretless(b) || isempty(e.layout)) && return nothing
   top, bottom = map(y -> num(PAGE_TOP + y), caret_span(e))
   from, tall = num(e.scroll.offset), num(e.scroll.viewport)
-  state_of(e, PageGlide).line != 0 || (bottom > from && top < from + tall) ? top : at
+  state_of(e, PageGlide).line != 0 || (bottom > from && top < from + tall) ? top : nothing
+end
+
+"""
+Where the outline's dot is, in px down the page of `e`, when you read at `at`:
+at the caret while the window shows it (see `caret_seen`), and otherwise at
+`at`. A click on a row of the outline puts the caret on its heading, so the
+dot goes there as the page glides.
+"""
+dot_at(e, at) = something(caret_seen(e), at)
+
+"""
+The line of the text of `e` that you're reading, `READ_AT` under the top of
+the window, for the path in the top bar. Nothing while the window shows the
+caret, since the path shows the caret's place then, as the outline's dot does,
+and nothing while the page isn't laid out yet.
+"""
+line_read(e) = begin
+  a = e.layout
+  (isempty(a) || e.scroll.viewport <= 0px || caret_seen(e) !== nothing) && return nothing
+  y = px(num(e.scroll.offset) + read_lead(num(e.scroll.viewport)) + 0.5) - PAGE_TOP
+  k = a isa FileLayout ? file_row(a, y) : a isa PageLayout ? page_row(a, y) : last_up_to(it -> it.top, a, y)
+  clamp(a[clamp(k, 1, length(a))].first, 1, length(e.buf.lines))
 end
 
 "The line of the heading that you're reading in the window of `e`: the last of `entries` whose heading you've come to, or 0. A page that an HTML file makes has no lines, and gives the heading's place in `entries`."

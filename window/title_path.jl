@@ -22,7 +22,7 @@
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
 @use "../agent/window" exports...
-@use "../agent/pane" pane_button
+@use "../agent/pane" pane_button line_read
 @use "../code/code_thing" exports...
 @use "../page/copied_blocks" exports...
 @use "./top_bar" exports...
@@ -332,24 +332,32 @@ folder_arrow(e) = e.buf.view == :file && !isremote(e.buf.path) && title_path_fs(
 "How wide the path's parts after the file's name are: each heading and the component, with the › before each, and the › after the last heading, or the › after a folder's name"
 trail_parts_wide(e, parts) = searchable(e) ? parts_wide(parts) + (isempty(parts) || parts[end].level < 7 ? TT_ARROW : 0px) : folder_arrow(e) ? TT_ARROW : 0px
 
+const EMPTY_ENTRIES = Entry[]
+
+"True while a folder's list or the search is open under a › of the path in the top bar"
+path_list_open(e) = (w = window_of(e); w !== nothing && any(p -> p.key == TS_KEY || p.content isa FolderList, popups(w)))
+
 """
 The headings over the caret, from the biggest, then the component that the
 caret is on, if it's on one, as the sidebar names them, then the run of text
-that the caret is in, like inline code or a link (see `caret_run`). The path in
-the top bar shows them after the file's name. A page with no caret has none:
-one that's only read, one that Ladder only shows, and one that isn't Markdown.
+that the caret is in, like inline code or a link (see `caret_run`). When the
+caret is scrolled out of the window, they're the ones over the line that you're
+reading, as the outline marks it (see `line_read`), with no run. The path in
+the top bar shows them after the file's name. While a list or the search under
+a › is open they stay as they are, since a change would close it. A page with
+no caret has none: one that's only read, one that Ladder only shows, and one
+that isn't Markdown.
 """
-const EMPTY_ENTRIES = Entry[]
-
 focus_parts(e) = begin
   b = e.buf
   (b.view == :markdown && !caretless(b)) || return EMPTY_ENTRIES
   s = state_of(e, TitlePathState)
   fc = s.focus_cache
-  if fc !== nothing && fc[1] === b && fc[2] == b.version && fc[3] == b.caret && fc[4] == b.plain
-    return fc[5]::Vector{Entry}
-  end
-  line = b.caret[1]
+  same = fc !== nothing && fc[1] === b && fc[2] == b.version && fc[3] == b.caret && fc[4] == b.plain
+  same && path_list_open(e) && return fc[5]::Vector{Entry}
+  read = line_read(e)   # nothing while the window shows the caret
+  same && fc[6] === read && return fc[5]::Vector{Entry}
+  line = something(read, b.caret[1])
   ks = kinds(b)
   # The bar asks in every frame, and a code block in a language of its own makes `outline` look for a file, so it's kept until the text changes
   kept = s.outline
@@ -396,9 +404,9 @@ focus_parts(e) = begin
     end
   end
   on === nothing || push!(heads, on)
-  run = caret_run(b)
+  run = read === nothing ? caret_run(b) : nothing
   res = run === nothing ? heads : push!(heads, run)
-  s.focus_cache = (b, b.version, b.caret, b.plain, res)
+  s.focus_cache = (b, b.version, b.caret, b.plain, res, read)
   res
 end
 
@@ -1193,7 +1201,7 @@ end
   outline::Union{Nothing,Tuple} = nothing        # the text that shows, its version and its outline, kept until the text changes: see `focus_parts`
   outline_meta::Any = nothing                    # (kinds_vec, line_count) for incremental outline skip on prose edits
   fs_cache::Union{Nothing,Tuple{String,Float64,Bool,Bool,Bool}} = nothing   # short-TTL stat cache for path checks
-  focus_cache::Union{Nothing,Tuple} = nothing    # cached `focus_parts(e)` for `(buf, version, caret, plain)`
+  focus_cache::Union{Nothing,Tuple} = nothing    # cached `focus_parts(e)` for `(buf, version, caret, plain)`, then the line it's for when the caret is out of the window
   hover::Union{Nothing,Float64} = nothing        # when the mouse came over the file's name, or nothing while the path has no reason to show
   trail::Union{Nothing,TitleTrail} = nothing     # the path, or nothing until it first shows
   search::Union{Nothing,TitleSearch} = nothing   # the search that last opened under a › of the path, or nothing

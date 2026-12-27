@@ -407,6 +407,41 @@ end
   @test [x.title for x in K.focus_parts(e)] == ["Runs"]
 end
 
+@testset "when the caret is scrolled out of the window, the path follows the line that you're reading" begin
+  words(n) = join(("Line $i of some words.\n" for i in 1:n), "\n")
+  long = made(joinpath(dir, "long.md"), "# Top\n\n$(words(40))\n## First\n\n$(words(40))\n### Deep\n\n$(words(40))\n## Last\n\n$(words(40))")
+  K.open!(e, long); frames()
+  b = e.buf
+  b.reading = false; b.caret = b.anchor = (3, 0); frames(6)
+  parts() = [x.title for x in K.focus_parts(e)]
+  line(h) = findfirst(==(h), b.lines)
+  # The heading `h` at the place where you read, `more` px further down
+  scroll!(h, more=0) = (e.scroll.offset = K.px(K.top_of_line(e, line(h)) - K.num(K.READ_AT) + more); frames(4))
+  drawn() = K.state_of(e, K.TitlePathState).lead   # the bar keeps as much room before the name as the headings take after it
+  @test parts() == ["Top"]
+  one = drawn()
+  scroll!("## First")
+  @test parts() == ["Top", "First"]
+  @test drawn() > one   # the bar was drawn again, with no move of the mouse or the caret
+  scroll!("## First", -40)
+  @test parts() == ["Top"]
+  scroll!("### Deep", 100)
+  @test parts() == ["Top", "First", "Deep"]
+  scroll!("## Last", 100)
+  @test parts() == ["Top", "Last"]
+  @test b.caret == (3, 0)
+  # The search under a › stays open, and the path stays as it is, while the page scrolls under it
+  open!(0)
+  @test showing(K.TS_KEY)
+  scroll!("### Deep", 100)
+  @test showing(K.TS_KEY) && parts() == ["Top", "Last"]
+  key(Keys.escape); frames()
+  @test parts() == ["Top", "First", "Deep"]
+  # Once the caret is in the window again, the path shows its place
+  e.scroll.offset = 0px; frames(4)
+  @test parts() == ["Top"]
+end
+
 @testset "while a picture or a block fills the window, a click on the path's heading goes back to it in the page" begin
   figs = made(joinpath(jobs, "figures.md"), """
   # Figures
