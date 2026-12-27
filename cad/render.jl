@@ -370,7 +370,8 @@ render!(j::Job) = begin
   j.stage = :render
   j.rendering = time()
   # The render is a task of its own, so the window goes on drawing while the card works
-  j.task = Threads.@spawn picture!(j)
+  out = j.out
+  j.task = Threads.@spawn picture!(j, out)
   j
 end
 
@@ -378,11 +379,12 @@ end
 const EACH = 8
 
 """
-Render the picture of `j` and write it to `j.out`. It gives the card a few
+Render the picture of `j` and write it to `out`. It gives the card a few
 rays at a time, and stops when `j` is done before its picture is, as it is
-when the block that asked for it closes.
+when the block that asked for it closes or its camera moves. `out` is
+`j.out` as the render starts: a job that stops has none.
 """
-picture!(j::Job) = lock(CARD) do
+picture!(j::Job, out::String) = lock(CARD) do
   j.done && return
   mats = design_materials(j.path)
   shot = Tracer.Shot(hold!(j.model; lights=j.lights, materials=mats); view=j.view, zoom=j.zoom, size=j.size, studio=j.studio)
@@ -395,9 +397,9 @@ picture!(j::Job) = lock(CARD) do
     end
     j.done && return
     px = Tracer.pixels(shot)
-    part = j.out * ".part.png"
+    part = out * ".part.png"
     Tracer.save(part, px, j.size)
-    mv(part, j.out, force=true)
+    mv(part, out, force=true)
   finally
     Tracer.close!(shot)
     release!(j.model; lights=j.lights, materials=mats)

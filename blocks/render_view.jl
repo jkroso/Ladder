@@ -343,17 +343,29 @@ page_changes(v::RenderView, e) = begin
   isempty(sums) ? Dict{String,String}() : Models.changes(design_params(v), sums)
 end
 
+"True when the camera of `v` has moved since the picture of the job `j` was asked for"
+left_behind(v::RenderView, j) =
+  camera_moves(v) || j.view != Renders.canonical_view(v.view) || j.zoom != Renders.canonical_zoom(v.zoom)
+
 """
 Keep the picture of `v` as its block and its design are now. Ladder renders
 one picture at a time, and the picture that shows stays until the next has
 come. A picture that can't be made leaves the last one, and the block says
-why.
+why. A picture that's on its way when the camera moves is of where the camera
+was, so it stops and never shows. The bodies that SolidCraft is still writing
+for it are the same from anywhere, so it goes on until it has them.
 """
 keep_up!(v::RenderView, e) = begin
   j = v.job
   if j !== nothing
     Renders.tick!(j)
-    j.done && (v.job = nothing; made!(v, j, e))
+    if j.stage != :design && isempty(j.problem) && left_behind(v, j)
+      Renders.close!(j)
+      v.job = v.asked = nothing
+    elseif j.done
+      v.job = nothing
+      made!(v, j, e)
+    end
   end
   if v.job === nothing && !camera_moves(v)
     want = wanted(v, e)

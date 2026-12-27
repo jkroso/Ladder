@@ -437,6 +437,63 @@ else
     @test isempty(Engines.RUNNING)
   end
 
+  @testset "a picture that's on its way when the camera moves again never shows" begin
+    design = joinpath(dir, "bracket.sc")
+    cp(joinpath(K.pages_dir[], "bracket.sc"), design, force=true)
+    write(page, "# Renders\n\n```render\nbracket.sc\n```\n")
+    e = K.build_editor(page)
+    w = Window(e, size=(1000px, 900px))
+    w.focus = e
+    D = drive(w, frames=3, latest=true)
+    D.frames()
+    v = block(e, 1)
+    settle!(D, [v])
+    @test isempty(v.made.problem)
+    r = rect(v.parts[:shot])
+    x, y = K.num(r.left + r.width / 2), K.num(r.top + r.height / 2)
+    # The line `view:` for the place that the picture which shows now was made from
+    seen() = RV.view_line(v.followed !== nothing ? v.followed.view : v.made.view)
+    here() = RV.view_line(v.turning !== nothing ? v.turning : v.view)
+    follows() = until(() -> v.followed !== nothing && v.followed.view == v.turning, D)
+    # A drag that ends, so that Ladder starts the whole picture from there
+    turn!(dx) = begin
+      D.press(r); D.at((x + dx, y))
+      @test follows()
+      D.release(); D.frames(2)
+      @test v.job !== nothing && v.job.stage == :render
+      v.job
+    end
+
+    # The mouse lets go of a second drag while the picture of the first is on its way
+    first = turn!(40)
+    turn!(90)
+    wrong = String[]
+    @test until(D) do
+      seen() == here() || push!(wrong, seen())
+      v.job === nothing
+    end
+    @test isempty(wrong)
+    @test first.done && v.made !== first && RV.view_line(v.made.view) == here() && v.followed === nothing
+
+    # The camera stands still in the middle of a drag for as long as a whole picture takes
+    turn!(-60)
+    D.press(r); D.at((x - 100, y))
+    @test follows()
+    from = time()
+    until(D) do
+      seen() == here() || push!(wrong, seen())
+      v.live !== nothing && v.live.done && time() - from > 6
+    end
+    @test isempty(wrong) && v.job === nothing
+    D.release()
+    settle!(D, [v])
+    @test isempty(v.made.problem) && RV.view_line(v.made.view) == here()
+    # A job that was stopped leaves no half-made picture behind
+    @test !any(f -> occursin(".part.", f), readdir(Renders.folder())) && !isfile(".part.png")
+    K.block_close!(v)
+    @test isempty(Renders.HELD)
+  end
+
   @testset "some bodies of a design with many show together" begin
     design = joinpath(dir, "satellite.sc")
     cp(joinpath(K.pages_dir[], "satellite.sc"), design, force=true)
