@@ -17,7 +17,7 @@
 @use "../app/facts" => Facts
 @use "../app/crash" leave
 
-export TOASTS, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGHT, TOAST_WARN_DARK, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
+export TOASTS, TOAST_SHADE, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGHT, TOAST_WARN_DARK, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
        toast_kind, news_card, error_card, toasts_in, shows_in, clear_toasts!, said_result, unsay_result!, toasts_moved!,
        open_editor, toast_colours, toast_lines, toasts_tick!
 
@@ -217,6 +217,14 @@ unsay_result!(e) = untoast!(:said, in_window=e)
 const TOAST_PEEK = 2
 const TOAST_STEP = 8px
 const TOAST_INSET = 12px
+"How far apart the toasts of a spread-out list are, and the room around the list for their shadows"
+const TOAST_GAP = 8px
+"""
+The shadow of each toast in a spread-out list. It reaches at most 7px, less
+than `TOAST_GAP`, so it doesn't fall on the toast above or below, and the edge
+of the list doesn't cut it off.
+"""
+const TOAST_SHADE = shadow(0, 1, 4, RGBA(0, 0, 0, 0.22))
 
 "The toasts of a window: a single card, a collapsed deck when several are active, or an expanded scrollable list"
 @def mutable struct Toasts <: SemanticUI
@@ -321,7 +329,7 @@ onkey(c::ToastCard, ::KeyPress{Keys.mouse_left}) = in_deck(c) ? (c.of.expanded =
 stack_pill(icon::AbstractString, text::AbstractString, hovered::Bool) = begin
   c = toast_colours(:news)
   Row(height(26px), padding(10px, 0px), child_gap=5px, radius(13px), Alignment.Center,
-      border(1px, :solid, c.line), background(hovered ? c.hover : c.bg), lifted,
+      border(1px, :solid, c.line), background(hovered ? c.hover : c.bg), TOAST_SHADE,
     Icon(icon, size=11px, color=c.dim),
     Text(text, size=12px, family=SANS, subfamily="Medium", color=c.ink, wrap=WrapMode.none))
 end
@@ -339,7 +347,7 @@ peek_card(it, front_w, step_idx::Int, depth::Int) = begin
   inset = TOAST_INSET * step_idx
   top_pad = TOAST_STEP * (depth - step_idx)
   Box(width(front_w), padding(top_pad, inset, 0px, inset),
-    Box(width(grow=grow), height(32px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted))
+    Box(width(grow=grow), height(32px), radius(12px), border(1px, :solid, c.line), background(c.bg), TOAST_SHADE))
 end
 
 describe(t::Toasts) = begin
@@ -348,16 +356,14 @@ describe(t::Toasts) = begin
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.closes)
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.cards)
   n = length(shown)
-  # The toasts of another tab start in a deck, though the last tab's were spread out
-  t.page == page_of(e) || (t.page = page_of(e); t.expanded = false)
-  n <= 1 && (t.expanded = false)
 
   make_card(it; extra::Int=0) = begin
     x = get!(() -> own!(t, ToastClose(key=it.key)), t.closes, it.key)
     # The count of the toasts under the front one spreads them out
     badge = extra > 0 ? toast_action!(t, :more, _ -> stack_badge(extra, it.kind)) : nothing
     c = get!(() -> own!(t, ToastCard(of=t, key=it.key)), t.cards, it.key)
-    c.look = it.kind == :news ? news_card(it, x; badge=badge) : error_card(it, x; badge=badge)
+    shade = n > 1 && t.expanded ? TOAST_SHADE : lifted
+    c.look = it.kind == :news ? news_card(it, x; badge=badge, shade=shade) : error_card(it, x; badge=badge, shade=shade)
     c
   end
 
@@ -386,23 +392,25 @@ describe(t::Toasts) = begin
   cards = [make_card(it) for it in reverse(shown)]
   collapse_btn = toast_action!(t, :collapse, hov -> stack_pill("chevron-down", "Stack", hov))
   clear_btn = toast_action!(t, :clear, hov -> stack_pill("x-lg", "Clear all ($(n))", hov))
-  header = Row(width(grow=grow), justify=Alignment.End, child_gap=6px, Alignment.Center, collapse_btn, clear_btn)
+  header = Row(width(grow=grow), padding(TOAST_GAP, 0px), justify=Alignment.End, child_gap=6px, Alignment.Center, collapse_btn, clear_btn)
   _, high = window_size(e)
   max_h = max(px(200), high - 120px)
-  Column(width(grow=grow), Alignment.End, child_gap=8px, name="Toasts",
+  # The Scroll cuts off what's past its edges, so it has room for the shadows inside it: see `toasts_tick!`.
+  # Its scrollbar is in the room at the right.
+  Column(width(grow=grow), Alignment.End, name="Toasts",
     header,
-    Scroll(width(grow=grow), height(max=max_h), key=:toasts_scroll,
-      Column(width(grow=grow), Alignment.End, child_gap=8px, cards...)))
+    Scroll(width(grow=grow), height(max=max_h + 2TOAST_GAP), key=:toasts_scroll, scrollbar_inset=1px,
+      Column(width(grow=grow), padding(TOAST_GAP), Alignment.End, child_gap=TOAST_GAP, cards...)))
 end
 
 """
 The card of the toast `it` of something that went wrong, or may have, in the
 colours of its kind: red for an error, amber for a warning. It has its × `x`, and
-the `badge` that counts the toasts under it in a deck, if it has one. Its
-title wraps, so a long one makes the card taller and not wider. What went
-wrong is under it, in the font of code.
+the `badge` that counts the toasts under it in a deck, if it has one. `shade` is
+its shadow. Its title wraps, so a long one makes the card taller and not
+wider. What went wrong is under it, in the font of code.
 """
-error_card(it, x; badge=nothing) = begin
+error_card(it, x; badge=nothing, shade=lifted) = begin
   c = toast_colours(it.kind)
   face = Face(codefont(), codestyle(), 12px, c.ink, false)
   room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
@@ -410,7 +418,7 @@ error_card(it, x; badge=nothing) = begin
                                                        wrap=wraps ? WrapMode.words : WrapMode.none))
            for (line, wraps) in toast_lines(it.words, room)]
   badge = badge === nothing ? () : (badge,)
-  Box(width(TOAST_W), padding(14px, 12px, 12px, 12px), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
+  Box(width(TOAST_W), padding(14px, 12px, 12px, 12px), radius(12px), border(1px, :solid, c.line), background(c.bg), shade,
     Column(width(grow=grow), Alignment.Start, child_gap=6px,
       # A Box of its own keeps the title from taking half of the row
       Row(width(grow=grow), Alignment.Start, child_gap=8px,
@@ -425,13 +433,13 @@ The card of the toast of news `it`, with its × `x` and its `badge`, as
 title has its words in the title's place, in the title's colour, so a
 sentence goes over as many lines as it needs.
 """
-news_card(it, x; badge=nothing) = begin
+news_card(it, x; badge=nothing, shade=lifted) = begin
   c = toast_colours(:news)
   says(words, colour) = Box(width(grow=grow), Alignment.Start, Text(words, size=13px, family=SANS, color=colour, wrap=WrapMode.words))
   top = by_close(isempty(it.title) ? Text(it.words, size=14px, family=SANS, color=c.ink, wrap=WrapMode.words) :
                                      omni_label(it.title, 14, c.ink, weight="SemiBold", wrap=WrapMode.words))
   badge = badge === nothing ? () : (badge,)
-  Box(width(NEWS_W), padding(NEWS_PAD...), radius(12px), border(1px, :solid, c.line), background(c.bg), lifted,
+  Box(width(NEWS_W), padding(NEWS_PAD...), radius(12px), border(1px, :solid, c.line), background(c.bg), shade,
     Column(width(grow=grow), Alignment.Start, child_gap=4px,
       Row(width(grow=grow), Alignment.Start, child_gap=8px, top, badge..., x),
       (isempty(it.title) || isempty(it.words) ? () : (says(it.words, c.dim),))...))
@@ -474,8 +482,13 @@ toasts_tick!(e) = begin
   bottom = high - TOAST_EDGE
   e.popup == :commands && (bottom = min(bottom, px(palette_plan(e, palette(e)).band.y) - TOAST_EDGE))
   t = node!(Toasts, e, :toasts)
+  # The toasts of another tab start in a deck, though the last tab's were spread out
+  t.page == page_of(e) || (t.page = page_of(e); t.expanded = false)
+  length(shown) > 1 || (t.expanded = false)
+  # A spread-out list has room on each side for the shadows of its toasts, which stay where they were
+  room = t.expanded ? TOAST_GAP : 0px
   # Under the toasts the mouse is theirs, and anywhere else it's the window's: a click elsewhere leaves them
-  popup!(win, t, anchor=(wide - TOAST_EDGE - TOAST_W, bottom, TOAST_W, 0px), placement=:top, width=TOAST_W, key=:toasts, modal=false)
+  popup!(win, t, anchor=(wide - TOAST_EDGE - TOAST_W - room, bottom + room, TOAST_W + 2room, 0px), placement=:top, width=TOAST_W + 2room, key=:toasts, modal=false)
   nothing
 end
 
