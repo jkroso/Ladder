@@ -9,7 +9,7 @@
 @use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled hide_menu! ishovered cursor toggle_inspector! tabstop
-@use "../markdown" Kind MATH wide_above
+@use "../markdown" Kind MATH wide_above indented_code opens_indented closes_indented
 @use "../blocks/sheet" parts
 @use "../blocks/spreadsheet" letters
 @use "../pasteboard" => Pasteboard
@@ -214,6 +214,8 @@ returns true when it did it, and false when the caret is somewhere else.
 
 - In a heading, a list item or a quote, it makes the line a paragraph. An item
   of a list inside a list goes out a step first.
+- In code that's indented, it joins the line to the one before it. At the
+  start of the block it makes text of the block: see `erase_indent!`.
 - After a part that shows as one thing, like a diagram or a picture, it takes
   away a line with nothing on it. A line with text stays. Either way the caret
   goes onto the part, and ⌫ again takes the part away.
@@ -223,6 +225,7 @@ erase_start!(e) = begin
   (rich(b) && !selecting(b)) || return false
   i, col = b.caret
   line = kinds(b)[i]
+  indented_code(line) && col <= line.prefix && return erase_indent!(e, i)
   hidden = unseen(b, i)
   if !isempty(hidden) && first(hidden)[1] < 0 && col <= first(hidden)[2]
     n = line.kind in (Kind.bullet, Kind.ordered, Kind.todo) && line.level >= 2 ? 2 : richspans(b, i)[1]
@@ -238,6 +241,31 @@ erase_start!(e) = begin
     b.caret = b.anchor = settle(b, line_end(b, i - 1), -1, from=(0, 0))
   else
     return (move!(e, line_end(b, i - 1), false, by=-1); true)
+  end
+  touch!(e)
+  true
+end
+
+"""
+What ⌫ does at the start of line `i` of a block of code that's indented. It
+joins the line to the line of code before it. From the block's first line, it
+takes the indent off each line, so the block is text again. An empty line at
+the end of the block comes out of the block. True, as it always does one of them.
+"""
+erase_indent!(e, i::Int) = begin
+  b = e.buf
+  ks = kinds(b)
+  line, bare = ks[i], j -> isempty(strip(b.lines[j]))
+  if opens_indented(line) || (closes_indented(line) && bare(i))
+    s, t = opens_indented(line) ? codeblock(b, i) : (i, i)
+    edit!(b, (s, 0), line_end(b, t), join((rest(b.lines[j], ks[j].prefix) for j in s:t), "\n"))
+    b.caret = b.anchor = (i, 0)
+  elseif bare(i - 1)
+    # The empty line before it goes, since it can start with fewer spaces than code needs
+    edit!(b, (i - 1, 0), (i, 0), "")
+    b.caret = b.anchor = (i - 1, line.prefix)
+  else
+    edit!(b, line_end(b, i - 1), (i, line.prefix), "")
   end
   touch!(e)
   true

@@ -71,8 +71,11 @@ end
 @testset "incremental analysis agrees with a fresh buffer" begin
   rng = MersenneTwister(92)
   pool = ["", "ü", "# H", "> [!tip]", "> quote", "```julia", "````", "~~~", "~~~lua",
-          "```", "%%", "%% a", "b %%", "\$\$", "\"\"\"", "a = \"x\"", "---", "+++", "a: 2"]
-  for view in (:markdown, :code)
+          "```", "%%", "%% a", "b %%", "\$\$", "\"\"\"", "a = \"x\"", "---", "+++", "a: 2",
+          # Code that's indented, and the lists, notes and HTML that decide which lines are
+          "", "", "    x", "    y", "\tz", "      - w", "  ", "     ", "- a", "  - b", "  c", "[^1]: n", "text"]
+  raw = ["<pre>", "</pre>", "<!--", "-->"]
+  for (view, pool) in ((:markdown, pool), (:markdown, [pool; raw]), (:code, pool))
     b = K.Buffer(path=view == :code ? "test.jl" : "test.md", view=view, lines=rand(rng, pool, 40))
     for step in 1:300
       previous, version = copy(b.lines), b.version

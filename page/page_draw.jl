@@ -5,7 +5,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe reuse! window_of with_theme cursor Icon icon_cache SVGPath skia_font with_clip draw paint_key paint_key_pure refresh_enter refresh_exit
-@use "../markdown" Kind Line callout
+@use "../markdown" Kind Line callout opens_indented
 @use "../markdown" COMMENT
 @use "github.com/jkroso/UI.jl/Interface/Web/selection_shape" fill_joined
 @use "../code/highlight" tokens
@@ -322,7 +322,7 @@ build_blocks(d, items, prev_parts=nothing, same_ver::Bool=true) = begin
     # A heading, a rule, a table and a live block each stand alone, and a ``` line that opens a block starts a new one.
     # Source/text files split visible CodeBlocks into fixed line-aligned buckets so typing or scrolling only rebuilds affected lines.
     alone = U === Heading || U === Rule || U === LiveBlock || U === SheetBlock || it.content isa Grid ||
-            (U === CodeBlock && ks[it.first].kind == Kind.fence && ks[it.first].level == 0) ||
+            (U === CodeBlock && ((ks[it.first].kind == Kind.fence && ks[it.first].level == 0) || opens_indented(ks[it.first]))) ||
             (cur_bucket != bucket)
     if (U !== T || alone) && !isempty(group)
       T === nothing ? append!(out, group) : push!(out, reuse_block(d, T, group, prev_parts, same_ver))

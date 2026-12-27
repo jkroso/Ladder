@@ -508,7 +508,8 @@ kinds(b::Buffer) = begin
     change = trusted && b.kinds_local ? change_since(b, b.kinds_at, length(b.kinds)) : nothing
     b.kinds_change = nothing
     if change === nothing || change.lookback
-      b.kinds = classify(b.lines)
+      # The words of an email were typed as text, so a line that's far in is no code
+      b.kinds = classify(b.lines; indents=!mail)
       # Always apply the full policy to foreign and sandboxed documents.
       mail ? shown_only!(b.kinds) : restricted && sandbox_only!(b.kinds)
     else

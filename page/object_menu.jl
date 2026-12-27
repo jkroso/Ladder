@@ -22,7 +22,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Player" toggle!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/STLViewer" reset!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/WorldView" => Worlds
-@use "../markdown" Kind Line WIDE_MARK wide_above only_id isdone opens_callout wikitarget front_matter fence_lang MATH
+@use "../markdown" Kind Line WIDE_MARK wide_above only_id isdone opens_callout wikitarget front_matter fence_lang MATH indented_code
 @use "../base" exports...
 @use "../additions" exports...
 @use "../blocks/result_block" exports...
@@ -186,7 +186,7 @@ bare_text(text::AbstractString, k::Line) = begin
     return (replace(replace(text, r"^\s*>\s?" => ""), r"^\[!\w+\][+-]?\s*" => ""), "")
   end
   inset = k.kind in LISTED ? match(r"^\s*", text).match : ""
-  (k.kind in (Kind.heading, LISTED...) ? rest(text, k.prefix) : String(text), String(inset))
+  (k.kind in (Kind.heading, LISTED...) || indented_code(k) ? rest(text, k.prefix) : String(text), String(inset))
 end
 
 """
@@ -396,6 +396,11 @@ end
 code_items(e, x::PageThing) = begin
   b = e.buf
   out = Any[]
+  if indented_code(kinds(b)[x.first])
+    # No line opens this block, so it has no language to run, and no place to say that it's wide
+    code() = join((rest(b.lines[i], kinds(b)[i].prefix) for i in x.first:x.last), "\n")
+    return push!(out, MenuItem("Copy Code", () -> copy_text!(e, code())))
+  end
   if runs_here(e, x.first)
     push!(out, MenuItem("Run the Block", () -> (b.caret = b.anchor = (x.first, 0); run_here!(e)); icon="run_all", keys=keys_for(e, :run)))
   end

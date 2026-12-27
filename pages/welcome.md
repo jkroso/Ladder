@@ -190,6 +190,11 @@ end
 
 The line that opens a code block names its language, and the code is coloured to match. Try changing `julia` to `python`.
 
+Lines that start with four spaces, or with a tab, are code too when the line above them is empty. The page hides those spaces. This code has no colours, since no line names its language:
+
+    git clone https://github.com/jkroso/Ladder
+    cd Ladder
+
 Julia code runs where it is. Put the caret in a line of the block under this and press ⌘Return. The page runs the line, and shows what it comes to in a box after the line. ⇧Return runs the line and goes to the next one. A box with an arrow has more to show: click it. A box goes when you change its code, and Escape takes every box away.
 
 ```julia

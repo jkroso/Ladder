@@ -1,7 +1,7 @@
 # A selection that grows: ⌘A selects a little more each time, and Esc steps back
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "../markdown" Kind
+@use "../markdown" Kind indented_code
 @use "../base" exports...
 
 export GrownSelection, grown_spans, select_more!, select_less!
@@ -94,13 +94,15 @@ grown_spans(b::Buffer, i::Int, col::Int=0, s::Int=1, t::Int=length(b.lines)) = b
     a, z = codeblock(b, i)
     top = a
     closed = z > a && ks[z].kind == Kind.fence
-    inside = a < i && (i < z || !closed)
+    # Code that's indented has no lines that open and close it, so each line of the block is code
+    spaced = indented_code(ks[i])
+    inside = spaced || (a < i && (i < z || !closed))
     cell = inside ? cellat(b, (i, col)) : nothing
     cell === nothing ? inside && add!(i, i) : add!((i, cell.lo), (i, cell.limit))
     # The code of the block, without the two lines that open and close it
-    inside && add!(a + 1, closed ? z - 1 : z)
+    spaced ? add!((a, b.plain ? 0 : ks[a].prefix), line_end(b, z)) : inside && add!(a + 1, closed ? z - 1 : z)
     # In rich text those two lines don't show, so the whole block is a step only when it shows as one thing, like a diagram
-    (b.plain || whole !== nothing) && add!(a, z)
+    !spaced && (b.plain || whole !== nothing) && add!(a, z)
   elseif whole !== nothing
     # A part that shows as one thing, like a picture or a line across the page
     add!(whole...)

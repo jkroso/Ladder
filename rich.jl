@@ -10,7 +10,7 @@
 @use "./files/pictures" natural
 @use "./html" NOTE
 @use "./markdown" Kind Line Span Cell spans escapable tablecells isdivider MATTER TOML_MATTER MATH only_id PICTURE_ADDRESS
-@use "./markdown" COMMENT WIDE_MARK widened
+@use "./markdown" COMMENT WIDE_MARK widened indented_code opens_indented closes_indented
 @use "./blocks/sheet" sheetcells parts shown
 @use "./blocks/spreadsheet" spreadcells
 @use "./blocks/math" => Maths
@@ -137,9 +137,12 @@ True when all of line `i` shows its markup. It has to have the caret. As plain
 text that's enough, unless it's a line of text, which shows the markup of one
 run at a time: see `raw_part`. As rich text, the line also has to be one that
 shows as something other than its text, which is only so while it's typed: a
-``` line, a line across the page, a picture, a table's line of dashes.
+``` line, a line across the page, a picture, a table's line of dashes. Code
+that's indented shows its indent as plain text, on each line of the block that
+the caret is in, as a block between two ``` lines shows those.
 """
 israw(b::Buffer, i::Int) =
+  indented_code(kinds(b)[i]) ? !rich(b) && incode(b, i) :
   alone(b, i) && (!rich(b) ? !by_runs(b, i) : (picked(b) === nothing && block_selection(b) === nothing && (kinds(b)[i].kind in (Kind.fence, Kind.rule, Kind.table) || pictured(b, i) || maths_line(b, i) || transcludes(b, i) || only_id(b.lines[i]) ||
                                                                           html_block(b, i) !== nothing)))
 
@@ -243,6 +246,8 @@ richspans(b::Buffer, i::Int, text::AbstractString=b.lines[i]) = begin
     return (start, spans(col_slice(text, start, length(text)), start))
   end
   out = Span[]
+  # The spaces that make a line code are hidden, and nothing in the code is markup
+  indented_code(line) && return (min(line.prefix, length(text)), out)
   line.kind == Kind.table && table(b, i) !== nothing || return (0, out)
   for c in tablecells(text)
     append!(out, spans(col_slice(text, c.lo, c.hi), c.lo))
@@ -507,6 +512,13 @@ cutmask(b::Buffer, i::Int, x::Int, y::Int; lead=false) = begin
   text, line = b.lines[i], kinds(b)[i]
   n = length(text)
   gone = falses(n)
+  if indented_code(line)
+    # What makes the line code stays with the code that's left of it
+    from = min(line.prefix, n)
+    lead && (gone[1:min(from, y)] .= true)
+    gone[max(x, from)+1:y] .= true
+    return gone
+  end
   if !(line.kind in TEXT_KINDS || (line.kind == Kind.table && table(b, i) !== nothing))
     gone[x+1:y] .= true
     return gone
@@ -762,6 +774,9 @@ laid(e, text, line::Line, raw::Bool, i::Int, wide=e.width; open=nothing, tail=0p
   occursin("![", text) && any(p -> p.node !== nothing && p.node.w > room, ps) && (ps = spare(pieces(e, text, line, raw, i; open, most=room)))
   above = k == Kind.heading ? lh * 0.3 : 0px
   below = k == Kind.heading ? lh * 0.12 : 0px
+  # Code that's indented has the room at its top and bottom that the hidden ``` lines leave in any other block
+  opens_indented(line) && (above = lh * 0.6 / 1.65)
+  closes_indented(line) && (below = lh * 0.6 / 1.65)
   f = wrap(ps, wide; lh, size=base.size, left, hang, above, below, kind=k, raw, tail)
   # A blog's site has its first heading in the middle of the page
   k == Kind.heading && line.level == 1 && e.look == :site ? align(f, wide, :center) : f

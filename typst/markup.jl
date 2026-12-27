@@ -214,6 +214,9 @@ markup(M::Module, lines::AbstractVector{<:AbstractString}; kinds=M.classify(line
       j = min(closing(K, kinds, i), n)
       within[i:j] .= true
       i = j + 1
+    elseif M.indented_code(kinds[i])
+      within[i] = true
+      i += 1
     else
       i += 1
     end
@@ -264,6 +267,10 @@ markup(M::Module, lines::AbstractVector{<:AbstractString}; kinds=M.classify(line
       else
         put(i, "#raw(block: true, " * (isempty(lang) ? "" : "lang: " * quoted(lang) * ", ") * quoted(body) * ")")
       end
+      i = j + 1
+    elseif M.opens_indented(line)
+      code, j = M.indented_block(lines, kinds, i)
+      put(i, "#raw(block: true, " * quoted(rstrip(code)) * ")")
       i = j + 1
     elseif kind == K.heading
       i == title_line || put(i, "="^max(1, line.level - up) * " " * inline(r, replace(chop(text, head=line.prefix, tail=0), r"\s*\^[\p{L}\p{N}_-]+\s*$" => "")))

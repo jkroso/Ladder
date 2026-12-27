@@ -4,7 +4,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font light describe window_of ui skia_font
-@use "../markdown" Kind spans words opens_callout wide_above
+@use "../markdown" Kind spans words opens_callout wide_above indented_code
 @use "../code/highlight" tokens
 @use "../blocks/sheet" SHEET parts sheetcells
 @use "../blocks/spreadsheet" SPREADSHEET moved
@@ -30,9 +30,41 @@ export CLOSING, ENDING, OPENERS, OPENING, PAIRS, PAIR_REACH, SLIDE_TIME, backste
        parts_of, pass, quotes, screen_edge, shift_lines!, sidebar_room!, sliding, surround!,
        text_size, typed_code, word_step, zoom!, BracketsState, after, opens, toggle_panel!,
        with_others, code_span, code_step, tab_indented, opens_tag, opened_tag, block_closer, EMPTY_TAGS,
-       TAG_LANGS
+       TAG_LANGS, code_lead, pasted_code, copied_text
 
 # --- editing -----------------------------------------------------------------------------
+
+"The spaces, or the tab, that start each line of the block of code that's indented, and that line `i` is in"
+code_lead(b::Buffer, i::Int) = (s = codeblock(b, i)[1]; head(b.lines[s], kinds(b)[s].prefix))
+
+"""
+`new` as it's typed at `p`. An empty line in a block of code that's indented
+can start with fewer spaces than the code does. As rich text you can't see
+that, so what's typed there gets the spaces that it needs to be code too.
+"""
+kept_in_code(b::Buffer, (i, col)::Pos, new::AbstractString) = begin
+  (rich(b) && !isempty(new) && first(new) != '\n' && indented_code(kinds(b)[i]) && isempty(strip(b.lines[i]))) || return new
+  lead = code_lead(b, i)
+  col < length(lead) && length(b.lines[i]) < length(lead) ? rest(lead, col) * new : new
+end
+
+"`text` as it's pasted at the start of the selection. In a block of code that's indented, each line of it starts as far in as the code does."
+pasted_code(b::Buffer, text::AbstractString) = begin
+  i, col = selection(b)[1]
+  (occursin('\n', text) && b.view == :markdown && indented_code(kinds(b)[i]) && col >= kinds(b)[i].prefix) || return text
+  lead = code_lead(b, i)
+  replace(text, r"\n(?=[^\n])" => "\n" * lead)
+end
+
+"""
+The text from `lo` to `hi` as it's copied. Code from inside a block that's
+indented comes without that indent, as you can't see it in rich text.
+"""
+copied_text(b::Buffer, lo::Pos, hi::Pos) = begin
+  text = excerpt(b, lo, hi)
+  (rich(b) && lo[1] < hi[1] && indented_code(kinds(b)[lo[1]]) && lo[2] >= kinds(b)[lo[1]].prefix && hi[1] <= codeblock(b, lo[1])[2]) || return text
+  replace(text, "\n" * code_lead(b, lo[1]) => "\n")
+end
 
 "Put `new` where the selection is, or at the caret"
 type!(e, new; typing=false) = begin
@@ -57,6 +89,7 @@ type!(e, new; typing=false) = begin
   # A \ that's typed on a page shows, as rich text: see `as_typed`. The words of a field, like those that go to
   # an agent, go as they're typed.
   typing && lo == hi && length(new) == 1 && (owner_of(e) === nothing || hosted(e) !== nothing) && (new = as_typed(b, lo, first(new)))
+  new = kept_in_code(b, lo, new)
   if rich(b) && lo != hi
     # As rich text, the markup of text that's only partly selected stays, after what's typed
     from, to, kept = richcut(b, lo, hi, typed=!isempty(new))
@@ -424,7 +457,8 @@ typed_code(b::Buffer, i::Int) = (k = kinds(b)[i]; k.kind == Kind.code && k.lang 
 quotes(text::AbstractString) = count(r"(?<!\\)\"", text)
 
 "The first and the last line of the code that line `i` is in: the whole file, in a file of code or of text, or the lines inside a code block"
-code_span(b::Buffer, i::Int) = b.view in (:code, :text) ? (1, length(b.lines)) : codeblock(b, i) .+ (1, -1)
+code_span(b::Buffer, i::Int) =
+  b.view in (:code, :text) ? (1, length(b.lines)) : indented_code(kinds(b)[i]) ? codeblock(b, i) : codeblock(b, i) .+ (1, -1)
 
 "True when line `i` up to `before` is inside a string of several lines: an odd number of \"\"\" come before it in its code"
 in_long_string(b::Buffer, i::Int, before::AbstractString) = begin
@@ -725,7 +759,8 @@ end
 """
 Move each line that the caret or the selection is on in by `step`, or with
 `out` back out by as much of `step` as it starts with. Only the lines whose
-kind `takes` move, and a line with nothing in it stays as it is.
+kind `takes` move, and a line with nothing in it stays as it is. The indent that
+makes a line code stays, so no line moves out of its block.
 """
 shift_lines!(e, out::Bool, step::AbstractString, takes) = begin
   b = e.buf
@@ -740,22 +775,23 @@ shift_lines!(e, out::Bool, step::AbstractString, takes) = begin
   for i in lo[1]:hi[1]
     line = b.lines[i]
     if !isempty(line) && takes(ks[i].kind)
+      from = indented_code(ks[i]) ? ks[i].prefix : 0
       if out
         n = 0
-        for c in line
+        for c in rest(line, from)
           (c == tab_ch && n < step_n) || break
           n += 1
         end
         if n > 0
           changed = true
-          replaced[i - lo[1] + 1] = rest(line, n)
-          caret[1] == i && (caret = (i, max(0, caret[2] - n)))
-          anchor[1] == i && (anchor = (i, max(0, anchor[2] - n)))
+          replaced[i - lo[1] + 1] = head(line, from) * rest(line, from + n)
+          caret[1] == i && (caret = (i, max(from, caret[2] - n)))
+          anchor[1] == i && (anchor = (i, max(from, anchor[2] - n)))
           continue
         end
       elseif step_n > 0
         changed = true
-        replaced[i - lo[1] + 1] = step * line
+        replaced[i - lo[1] + 1] = head(line, from) * step * rest(line, from)
         caret[1] == i && (caret = (i, caret[2] + step_n))
         anchor[1] == i && (anchor = (i, anchor[2] + step_n))
         continue
@@ -881,7 +917,7 @@ copy_selection!(e) = begin
   with_others(() -> selecting(b) && push!(spans, selection(b)), b)
   isempty(spans) && run !== nothing && push!(spans, ((run[1], 0), line_end(b, run[2])))
   isempty(spans) && return false
-  text = join((excerpt(b, s...) for s in sort(spans)), "\n")
+  text = join((copied_text(b, s...) for s in sort(spans)), "\n")
   whole = run === nothing ? block_selection(b) : run
   whole !== nothing && wide_above(b.lines, whole[1]) && (text = WIDE_MARK * "\n" * text)
   span = length(spans) == 1 ? only(spans) : nothing
@@ -923,7 +959,7 @@ paste!(e) = begin
     # A picture that's copied from a web page comes with its address as text, and the picture is what's wanted
     found = isempty(strip(text)) || occursin(r"^\s*\w+://\S+\s*$", text) ? Pasteboard.media() : nothing
     path = found === nothing ? nothing : keep_pasted(e, found...)
-    path === nothing && return each_selection!(() -> type!(e, replace(text, "\r\n" => "\n", '\r' => '\n', '\t' => "  ")), e)
+    path === nothing && return each_selection!(() -> type!(e, pasted_code(b, replace(text, "\r\n" => "\n", '\r' => '\n', '\t' => "  "))), e)
     paths = [path]
   end
   paths = [passing(e, p) ? something(keep_copy(e, p), p) : p for p in paths]

@@ -18,7 +18,7 @@
 @use "../html" escape
 @use "../html_runtime" data_table
 @use "../html_icons" icon_svg
-@use "../markdown" Kind words
+@use "../markdown" Kind words HTML_RAW_TAGS HTML_CLOSES
 @use "../blocks/sheet" parts shown
 @use "../blocks/spreadsheet" moved
 @use "../blocks/chart" => Charts
@@ -263,12 +263,9 @@ const HTML_BLOCK_TAGS = Set(split("""address article aside base basefont blockqu
   dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe
   legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th
   thead title tr track ul"""))
-"The tags whose HTML goes on to the line that closes them, over empty lines too"
-const HTML_RAW_TAGS = ("pre", "script", "style", "textarea")
 const HTML_OPENS = r"^ {0,3}<(/?)([A-Za-z][A-Za-z0-9-]*)(?=[ \t>]|/>|$)"   # a tag at the start of a line, and its name
 const HTML_ATTRIBUTE = "\\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\\s*=\\s*(?:[^\\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?"
 const HTML_LONE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:" * HTML_ATTRIBUTE * ")*\\s*/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*\$")   # a line with one tag and nothing else
-const HTML_CLOSES = r"</(?:pre|script|style|textarea)>"i
 # The lines of HTML of each page, with the kinds of line that they were found from
 const HTML_RUNS = WeakKeyDict{Any,Tuple{Any,Vector{Tuple{Int,Int}}}}()
 

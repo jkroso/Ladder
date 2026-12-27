@@ -12,7 +12,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode Theme light describe inputs detach! skia_font installed_faces weight_of weight_name isitalic Icon
 @use "github.com/jkroso/UI.jl" handled cursor rect popup! popups show_tooltip! hide_tooltip! click_starts! click_ends! Bubble
 @use "./html" NOTE PICTURE LINK_END not_pictures
-@use "./markdown" Kind Line Span spans words isdone MATTER TOML_MATTER opens_callout
+@use "./markdown" Kind Line Span spans words isdone MATTER TOML_MATTER opens_callout indented_code
 @use "./markdown" COMMENT
 @use "./code/highlight" tokens
 @use "./blocks/sheet" shown
@@ -356,13 +356,16 @@ pieces(e, text::String, line::Line, raw::Bool, i::Int=0; open=nothing, most=e.wi
   elseif k == Kind.code
     # Each part of a line of code has its own colour, and comments slant. A `check` block's lines are Julia.
     # A line inside a docstring of several lines is all the colour of a string.
+    # The spaces that make a line code show only while the line shows as it's written.
+    from = raw ? 0 : min(line.prefix, length(text))
+    code = from == 0 ? text : rest(text, from)
     state = opening === nothing ? (i > 0 ? string_open(e.buf, i, text) : '\0') : opening
-    for t in tokens(text, shared_lang(line.lang), state)
+    for t in tokens(code, shared_lang(line.lang), state)
       colour = t.kind == :plain ? base.color : getfield(colours, t.kind)
       f = Face(base, color=colour, style=t.kind == :comment ? codeslant() : base.style)
-      occursin('\t', t.text) || (push!(out, piece(t.text, t.col, f)); continue)
+      occursin('\t', t.text) || (push!(out, piece(t.text, t.col + from, f)); continue)
       # A tab is as wide as a step of indentation. It's one character, which the caret steps over at once.
-      at = t.col
+      at = t.col + from
       for (k, part) in enumerate(eachsplit(t.text, '\t'))
         k > 1 && (push!(out, piece(" "^e.indent, at, f, atomic=true, n=1)); at += 1)
         isempty(part) || (push!(out, piece(String(part), at, f)); at += length(part))
@@ -924,10 +927,15 @@ symbols!(out, text, col::Int, face, link="") = begin
   out
 end
 
-"The first and last line of the code block that line `i` is in, with the lines that open and close it"
+"The first and last line of the code block that line `i` is in, with the lines that open and close it. Code that's indented has no such lines."
 codeblock(b::Buffer, i::Int) = begin
   ks = kinds(b)
   s = t = i
+  if indented_code(ks[i])
+    while s > 1 && indented_code(ks[s-1]); s -= 1 end
+    while t < length(ks) && indented_code(ks[t+1]); t += 1 end
+    return (s, t)
+  end
   while s > 1 && !(ks[s].kind == Kind.fence && ks[s].level == 0); s -= 1 end
   while t < length(ks) && !(ks[t].kind == Kind.fence && ks[t].level == 1 && t > s); t += 1 end
   (s, t)

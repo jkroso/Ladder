@@ -17,6 +17,12 @@
 # page's text. A table and a picture have no such line, so a line %%wide%%
 # just above one says the same: see `widened`.
 #
+# Lines that start with four spaces, or a tab, are a block of code too, as
+# CommonMark has it. No line opens or closes such a block, and it has no
+# language. It can't come straight under a line of text, which goes on in it. In
+# an item of a list, code starts four spaces further in than the item's text,
+# and a line that's less far in is more of the item. See `indented_code`.
+#
 # A callout is a quote whose first line names a kind of note, as GitHub writes
 # one: `> [!NOTE]`, with the lines of the note under it, each after a `>`. The
 # kinds are note, tip, important, warning and caution, in any case. Words after
@@ -43,7 +49,7 @@
 "What one line of a document is"
 struct Line
   kind::Kind
-  level::Int   # a heading's level, how many spaces indent the line, or 1 on the line that closes a code block or opens a callout
+  level::Int   # a heading's level, how many spaces indent the line, or 1 on the line that closes a code block or opens a callout. For code that's indented, see `INDENTED`.
   prefix::Int  # how many characters of indent and markup start the line
   lang::String # the language of the code block that a line of code is in, or the kind of callout that a line of a quote is in
 end
@@ -205,15 +211,132 @@ closes_comment(text::AbstractString) = endswith(rstrip(text), "%%")
 "The language of the lines of a document's front matter: `MATTER` for YAML or `TOML_MATTER` for TOML"
 matter_lang(lines) = rstrip(lines[1]) == "+++" ? TOML_MATTER : MATTER
 
-"What each line of a document is"
-classify(lines) = classify_range(lines, 0, 0, nothing)
+# --- code that's indented ------------------------------------------------------------------
+
+# The level of a line of code that's indented is `INDENTED`, with `FIRST` added on the first line of its block and
+# `LAST` on the last. The level of a line of code between two ``` lines is 0.
+const INDENTED, FIRST, LAST = 1, 2, 4
+
+"True when `line` is a line of code because it's indented, and not because it's between two ``` lines. Its `prefix` is that indent."
+indented_code(line::Line) = line.kind == Kind.code && line.level > 0
+
+"True when `line` is the first line of a block of code that's indented"
+opens_indented(line::Line) = indented_code(line) && line.level & FIRST != 0
+
+"True when `line` is the last line of a block of code that's indented"
+closes_indented(line::Line) = indented_code(line) && line.level & LAST != 0
+
+"""
+The code in the block that starts on line `i`, where `opens_indented` is true,
+without the indent that makes it code, and the last line of the block.
+"""
+indented_block(lines, kinds, i::Int) = begin
+  t = something(findnext(closes_indented, kinds, i), length(lines))
+  (join((chop(lines[j], head=kinds[j].prefix, tail=0) for j in i:t), "\n"), t)
+end
+
+"How many columns of space `text` starts with. A tab goes on to the next multiple of four."
+inset(text::AbstractString) = begin
+  col = 0
+  for c in text
+    c == ' ' ? (col += 1) : c == '\t' ? (col += 4 - col % 4) : break
+  end
+  col
+end
+
+"How many characters of `text` make up the first `width` columns, when they're all space, or 0 when they aren't"
+code_indent(text::AbstractString, width::Int=4) = begin
+  col = n = 0
+  for c in text
+    col >= width && break
+    c == ' ' ? (col += 1) : c == '\t' ? (col += 4 - col % 4) : return 0
+    n += 1
+  end
+  col >= width ? n : 0
+end
+
+const LISTED = (Kind.bullet, Kind.ordered, Kind.todo)
+const FOOTNOTE = r"^\[\^[^\]\s]+\]:"             # what starts a line that holds a footnote's text
+const ITEM = r"^(\s*)([-*+]|\d+[.)])([ \t]+)"   # what starts an item of a list
+
+isblank(text::AbstractString) = all(isspace, text)
+
+"True when a line of text under `line` goes on in the same paragraph, so it can't start a block of code"
+goes_on(line::Line) = line.kind in (Kind.paragraph, Kind.bullet, Kind.ordered, Kind.todo, Kind.blockquote, Kind.table)
+
+"True when `text`, a line of the kind `line` under the line `above`, is more of the paragraph over it, however far in it is"
+is_more(text, line::Line, above) = line.kind == Kind.paragraph && above !== nothing && goes_on(above) && !occursin(FOOTNOTE, text)
+
+"The column where the text of the list item `text` starts. After five spaces or more, the text is code, and it starts one space after the mark."
+item_inset(text::AbstractString) = begin
+  m = match(ITEM, text)
+  mark = inset(m[1]) + length(m[2])
+  start = inset(" "^mark * m[3])
+  start - mark > 4 ? mark + 1 : start
+end
+
+"""
+Change `items` for a line `text` of the kind `line`, under the line `above`.
+They're the columns where the text starts in each item of a list that a line
+here can be in, the outermost first. A footnote's text counts as an item.
+"""
+through!(items::Vector{Int}, text, line::Line, above) = begin
+  (isblank(text) || (line.kind == Kind.code && !indented_code(line)) || is_more(text, line, above)) && return items
+  col = inset(text)
+  while !isempty(items) && last(items) > col
+    pop!(items)
+  end
+  line.kind in LISTED ? push!(items, item_inset(text)) :
+  line.kind == Kind.paragraph && occursin(FOOTNOTE, text) ? push!(items, 4) : items
+end
+
+"True when no list over line `i` goes on in it or under it. `at(i)` is the kind of line `i`."
+leaves_lists(lines, i::Int, at) = begin
+  text = lines[i]
+  (isempty(text) || isspace(text[1])) && return false
+  line = at(i)
+  !(line.kind == Kind.code || is_more(text, line, i == 1 ? nothing : at(i - 1)))
+end
+
+"""
+True when what's over line `i` has no say in which lines from there on are code
+that's indented: a line that's at the left edge, and no more of the line over
+it, comes before the first line that's far enough in to be code.
+"""
+settled(lines, i::Int) = begin
+  for j in i:length(lines)
+    text = lines[j]
+    code_indent(text) > 0 && return false
+    (isempty(text) || isspace(text[1])) && continue
+    (Line(text).kind != Kind.paragraph || occursin(FOOTNOTE, text) || (j > i && isblank(lines[j-1]))) && return true
+  end
+  true
+end
+
+"The tags whose HTML goes on to the line that closes them, over empty lines too"
+const HTML_RAW_TAGS = ("pre", "script", "style", "textarea")
+const HTML_CLOSES = Regex("</(?:" * join(HTML_RAW_TAGS, '|') * ")>", "i")
+const RAW_OPENS = Regex("^ {0,3}<(?:!--|(?:" * join(HTML_RAW_TAGS, '|') * ")(?=[ \\t>]|\$))", "i")
+
+"True when `text` starts HTML that goes on over empty lines: a tag like <pre>, or a comment. No line in it is code that's indented."
+opens_raw(text::AbstractString) = occursin('<', text) && occursin(RAW_OPENS, text)
+
+"The line that closes the HTML that line `i` opens, or 0 when none does"
+raw_end(lines, i::Int) = begin
+  shut = occursin(r"^ *<!--", lines[i]) ? "-->" : HTML_CLOSES
+  something(findnext(text -> occursin(shut, text), lines, i), 0)
+end
+
+"What each line of a document is. With `indents` false, a line that's indented is a line of text, and never code."
+classify(lines; indents::Bool=true) = classify_range(lines, 0, 0, nothing; indents)
 
 # At a boundary outside a block or quote the next line can be read from
 # scratch. A closing fence has no effect on the next line.
 continues(l::Line) = l.kind in (Kind.code, Kind.blockquote) || (l.kind == Kind.fence && l.level == 0)
 
 # Adding or deleting a closing delimiter can reinterpret an earlier opener.
-looks_back(text) = occursin("%%", text) || (occursin('$', text) && occursin(DOLLARS, text))
+looks_back(text) = occursin("%%", text) || (occursin('$', text) && occursin(DOLLARS, text)) ||
+                   opens_raw(text) || occursin("-->", text) || (occursin("</", text) && occursin(HTML_CLOSES, text))
 
 """Reclassify the changed lines and any block they affect. Return the new
 kinds and the lengths of the prefix and suffix safe for syntax consumers."""
@@ -223,11 +346,19 @@ reclassify(lines, old, head, tail) = begin
   if n == 0 || (rstrip(lines[1]) in ("---", "+++") && !(0 < front_matter(lines) <= head))
     return classify(lines), 0, 0
   end
+  # A line far below HTML like <pre> can be in it, so such a page is read from its start
+  if any(opens_raw, lines)
+    ks = classify(lines)
+    return n == m && ks == old ? (old, head, tail) : (ks, 0, 0)
+  end
   # An ordinary edit inside a long fenced block cannot change its language.
-  if n == m && head + tail == n - 1 && old[head+1].kind == Kind.code &&
+  if n == m && head + tail == n - 1 && old[head+1].kind == Kind.code && !indented_code(old[head+1]) &&
      !occursin(FENCE, lines[head+1])
     return old, head, tail
   end
+  # The empty lines under code that's indented are lines of it when more of it comes after them
+  above = something(findprev(l -> l.kind != Kind.blank, old, head), 0)
+  above > 0 && indented_code(old[above]) && (head = above)
   while head > 0 && continues(old[head])
     head -= 1
   end
@@ -244,7 +375,7 @@ reclassify(lines, old, head, tail) = begin
   out, head, tail
 end
 
-classify_range(lines, head, tail, old) = begin
+classify_range(lines, head, tail, old; indents::Bool=true) = begin
   n = length(lines)
   out = sizehint!(Line[], n - head - tail)
   lang::Union{Nothing,String} = nothing
@@ -256,18 +387,58 @@ classify_range(lines, head, tail, old) = begin
   noted, quoted = "", -1   # the kind of callout that the quote being read is, and the last line of a quote that was read
   matter = head == 0 ? front_matter(lines) : 0
   mlang = matter > 0 ? matter_lang(lines) : ""
+  items, through = Int[], -1   # the items of lists that a line can be in, as `through!` keeps them, and the last line that they're read to
+  width = 4                    # how many columns in the block of code that's indented, whose lines are being read, starts
+  filled = 0                   # the first line under an empty one that isn't empty
+  raw = 0                      # the line that closes the HTML whose lines are being read, like <pre>, or 0
+  at(j) = j <= head ? old[j] : out[j-head]
   @inbounds for i in head+1:n
     # Reuse the suffix only when both scans have left their enclosing
     # blocks. The previous row in the old document may have shifted.
     if old !== nothing && i > n - tail && lang === nothing && hush == dollars == 0 && quoted != i-1
       j = i - n + length(old) - 1
-      (j == 0 || !continues(old[j])) && break
+      (j == 0 || !continues(old[j])) && settled(lines, i) && break
     end
     text = lines[i]
     # Front matter is a block of its own, like a code block: its first and last lines open and close it
     if i <= matter
       push!(out, Line(i == 1 || i == matter ? Kind.fence : Kind.code, i == matter ? 1 : 0, 0, mlang))
       continue
+    end
+    # Code that's indented. A mark that opens a comment, a formula or a code block means nothing in it.
+    if indents && lang === nothing && hush == dollars == 0 && i > raw && (isempty(text) || text[1] == ' ' || text[1] == '\t')
+      above = i == 1 ? nothing : at(i - 1)
+      incode = above !== nothing && indented_code(above)
+      prefix = -1   # how much of the line is its indent, when it's code
+      if isblank(text)
+        # An empty line is a line of the block when it's as far in, or when more of the block comes after it
+        if incode
+          prefix = code_indent(text, width)
+          filled > i || (filled = something(findnext(!isblank, lines, i + 1), n + 1))
+          prefix == 0 && (prefix = filled <= n && code_indent(lines[filled], width) > 0 ? length(text) : -1)
+        end
+      elseif code_indent(text) > 0 && (incode || above === nothing || !goes_on(above))
+        if through < 0
+          # No list that's open above such a line is open here, so there's no need to look over it
+          through = something(findprev(j -> leaves_lists(lines, j, at), 1:i-1, i - 1), 1) - 1
+        end
+        while through < i - 1
+          through += 1
+          through!(items, lines[through], at(through), through == 1 ? nothing : at(through - 1))
+        end
+        col = inset(text)
+        item = something(findlast(<=(col), items), 0)
+        from = (item == 0 ? 0 : items[item]) + 4
+        # An item of a list, and a ``` line, that's far in under an item of a list is still what it looks like
+        if (incode || item == 0 || !(Line(text).kind in (LISTED..., Kind.fence))) && (found = code_indent(text, from)) > 0
+          prefix, width = found, from
+        end
+      end
+      if prefix >= 0
+        incode && (out[end] = Line(Kind.code, out[end].level & ~LAST, out[end].prefix, ""))
+        push!(out, Line(Kind.code, INDENTED | LAST | (incode ? 0 : FIRST), prefix, ""))
+        continue
+      end
     end
     # A comment on lines of its own is read as a code block in the language %%, so its lines are no part of the text
     if hush != 0
@@ -326,6 +497,7 @@ classify_range(lines, head, tail, old) = begin
     # The line that opens a code block names its language
     if line.kind != Kind.fence
       push!(out, line)
+      line.kind == Kind.paragraph && i > raw && opens_raw(text) && (raw = raw_end(lines, i))
       continue
     end
     run, after = fence_parts(text)

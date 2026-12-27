@@ -16,7 +16,7 @@
 # of the width of each column. ==Words== are marked, as a highlighter marks
 # them, and a comment, like %%note%%, is left out.
 
-@use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget widened PICTURE_ADDRESS
+@use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget widened PICTURE_ADDRESS opens_indented indented_block
 @use "./blocks/math" mathml
 @use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js with_widened
 @use Base64: base64encode
@@ -314,6 +314,11 @@ html(lines::AbstractVector{<:AbstractString}; title="", block=(lang, first, last
           println(out, widen(i, made))
         end
       end
+      i = t + 1
+      continue
+    elseif opens_indented(line)
+      code, t = indented_block(lines, kinds, i)
+      println(out, "<pre><code>", escape(rstrip(code)), "</code></pre>")
       i = t + 1
       continue
     elseif k == Kind.heading
