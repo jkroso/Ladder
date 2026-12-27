@@ -1050,6 +1050,7 @@ has finished its turn since the last frame, and for each step that an agent
 has asked you to allow since then. `front` is true while the window is in
 front. An agent whose tab shows there tells you nothing, as you see it. A
 step that it asked while you saw it tells you nothing when you leave the tab.
+A turn of a `quiet` session tells you only when a fault stopped the agent.
 """
 agents_done_tick!(e, front=(w = window_of(e); w !== nothing && window_front(w))) = begin
   e = top_editor(e)
@@ -1068,7 +1069,7 @@ agents_done_tick!(e, front=(w = window_of(e); w !== nothing && window_front(w)))
     state = agent_state(s)
     if state == :working || (s in kept.sessions && !isempty(waiting))
       push!(working, s)
-    elseif s in kept.sessions && !s.held && !seen   # `held`: you stopped it
+    elseif s in kept.sessions && !s.held && !seen && !(s.quiet && state != :none)   # `held`: you stopped it
       told_of!(kept, at)
       agent_done!(s, state, place_path(at))
     end

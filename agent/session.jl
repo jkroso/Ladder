@@ -170,6 +170,7 @@ program has stopped. `busy` is true while the agent works on what you said.
   queue::Vector{String} = String[]   # what the program was given while a turn was under way, for the turns after it
   waiting::Vector{WordsWaiting} = WordsWaiting[]   # what you said while the agent worked, the next first, which you can still change: see `WordsWaiting`
   held::Bool = false           # you stopped the agent, so the words that wait stay till you give it words again
+  quiet::Bool = false          # no notification says that the turn under way has finished, as when an extension asked for it and shows the answer itself. Your next words set it back.
   file::String = ""            # the file that keeps the session, or "" for the session of agent mode: see "a session's file"
   sent::String = ""            # the last thing that Ladder gave the program from you
   model::String = ""           # the model that you chose, by the name that the agent's command is given, or "" for the agent's own choice
@@ -414,7 +415,7 @@ say!(s::AgentSession, words, about="", told=""; pictures=String[], changed=0, ba
   end
   content = join(filter(!isempty, [String(told), String(words), isempty(pictures) ? "" : pictures_note(s, pictures)]), "\n\n")
   s.sent = content
-  s.held = false
+  s.held = s.quiet = false
   unsuggest!(s)
   if speaks_acp(s)
     acp_prompt!(s, acp_message(content, pictures))

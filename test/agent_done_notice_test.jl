@@ -154,6 +154,38 @@ end
   tab(alpha).agent = nothing
 end
 
+@testset "a quiet turn tells you only when it asks to do something, or a fault stops it" begin
+  s = working_in(alpha)
+  s.quiet = true
+  ends!(s, "The post is about bends.")
+  frames(w, 2)
+  @test isempty(posted)
+  # Its last words can end with a question, which isn't for you
+  s.busy = true
+  frames(w, 1)
+  ends!(s, "What do the replies ask?")
+  frames(w, 2)
+  @test isempty(posted)
+  s.busy = true
+  wants = K.AgentWants(id="w5", tool="Bash", words="run the tests")
+  push!(s.items, wants)
+  frames(w, 1)
+  @test length(posted) == 1 && posted[1][7] == :agent_asks
+  wants.answer = :allowed
+  frames(w, 1)
+  push!(s.items, K.SessionNote(words="Claude stopped: the network went down", bad=true))
+  s.busy = false
+  frames(w, 1)
+  @test length(posted) == 2 && posted[2][3] == "Claude stopped"
+  # What you say next isn't quiet
+  s.turns, s.busy = true, true   # so that the words wait in the queue, and no program starts
+  K.say!(s, "And the holes")
+  @test !s.quiet
+  s.busy = false
+  tab(alpha).agent = nothing
+  empty!(posted)
+end
+
 @testset "a click on the notification shows the agent's tab" begin
   @test e.buf.path == beta
   K.Notices.click!(:agent, alpha)
