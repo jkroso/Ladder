@@ -113,7 +113,7 @@ sheet_view(v, e, note) = begin
   # A new row that's being written shows after the others, and so does an empty row under headings with no rows
   shown = n + (blank_row(v, s) ? 1 : 0)
   into, seen = grid_window(v, e, s)
-  lo = clamp(floor(Int, (into - TABLE_TOP) / ROW_H) - 4, 0, shown)
+  lo = clamp(floor(Int, (into - table_top(s)) / ROW_H) - 4, 0, shown)
   hi = min(shown, lo + ceil(Int, (seen + TOPBAR_H) / ROW_H) + 8)
   show_rows!(held, @view found[lo+1:min(hi, n)])
   plain = cell_face()
@@ -141,14 +141,14 @@ sheet_view(v, e, note) = begin
   body = ROW_H * shown + (isempty(none) ? 0px : 2ROW_H)
   feet = foot_shows(s) ? FOOT_H : 0px
   rows = Column(fixed(room), Alignment.Start, background(colours.float),
-                spacer(TABLE_TOP + ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (shown - hi)), none..., spacer(feet))
+                spacer(table_top(s) + ROW_H * lo), [row(k) for k in lo+1:hi]..., spacer(ROW_H * (shown - hi)), none..., spacer(feet))
   numbers = Column(fixed(s.gutter), Alignment.Start, background(colours.float), line[:right],
-                   spacer(TABLE_TOP + ROW_H * lo), [number(k) for k in lo+1:hi]..., spacer(body - ROW_H * hi + feet))
+                   spacer(table_top(s) + ROW_H * lo), [number(k) for k in lo+1:hi]..., spacer(body - ROW_H * hi + feet))
   # The toolbar and the headings are over the rows, and move down with the window until the rows end. The row of
   # totals is under the rows, and stays at the foot of the window while there are rows under it.
   stick = clamp(into, 0px, ROW_H * max(shown - 1, 0))
   s.stick = stick
-  s.foot = feet == 0px ? TABLE_TOP + body + 1000ROW_H : max(min(TABLE_TOP + body, into + seen - FOOT_H), stick + TABLE_TOP)
+  s.foot = feet == 0px ? table_top(s) + body + 1000ROW_H : max(min(table_top(s) + body, into + seen - FOOT_H), stick + table_top(s))
   shows = [c for c in eachindex(s.widths) if s.widths[c] > 0px]
   heads = Row(fixed(room), height(HEAD_H), Alignment.Start, background(colours.float), line[:bottom],
     [sheet_part!(() -> SheetHead(of=v, column=c), v, (:head, c)) for c in shows]...)
@@ -170,7 +170,7 @@ sheet_view(v, e, note) = begin
   corner = Stack(fixed(s.gutter), height(HEAD_H), Alignment.Start,
                  Box(fixed(s.gutter), height(HEAD_H), background(colours.float), line[:bottom], line[:right]),
                  (more_columns(s, -1) ? (shift(-1),) : ())...)
-  tops = Column(fixed(inside), Alignment.Start, sheet_part!(() -> SheetTools(of=v), v, :tools),
+  tops = Column(fixed(inside), Alignment.Start, (s.toolbar ? (sheet_part!(() -> SheetTools(of=v), v, :tools),) : ())...,
                 Row(Alignment.Start, corner, Stack(fixed(wide), height(HEAD_H), Alignment.Start,
                     across(Stack(fixed(room), height(HEAD_H), Alignment.Start, heads, [edge(c) for c in shows]..., over_heads...)),
                     (more_columns(s, 1) ? (shift(1),) : ())...)))
@@ -216,7 +216,7 @@ cell_layer(v, s::FileSheet, found) = begin
   f = s.input::CellField
   f.wide, f.heading = s.widths[c], r == 1
   f.icon = r == 1 ? get(KIND_ICONS, s.kinds[c], "") : ""
-  Box(Alignment.Start, offset_x=sum(s.widths[1:c-1], init=0px), offset_y=r == 1 ? 0px : TABLE_TOP + ROW_H * (k - 1), f)
+  Box(Alignment.Start, offset_x=sum(s.widths[1:c-1], init=0px), offset_y=r == 1 ? 0px : table_top(s) + ROW_H * (k - 1), f)
 end
 
 # --- the cells that are selected ------------------------------------------------------------
@@ -262,7 +262,7 @@ pick_layer(s::FileSheet, found, lo, hi) = begin
   k1, k2 = minmax(ka, kb)
   c1, c2 = minmax(ca, cb)
   left(c) = sum(s.widths[1:c-1], init=0px)
-  top(k) = TABLE_TOP + ROW_H * (k - 1)
+  top(k) = table_top(s) + ROW_H * (k - 1)
   layers = Any[]
   t1, t2 = max(k1, lo - 1), min(k2, hi + 2)
   if (k1, c1) != (k2, c2) && t1 <= t2

@@ -74,7 +74,7 @@ end
 value_sheet!(v::ValueTable) = begin
   v.table isa FileSheet && return v.table::FileSheet
   s = typed!(sheet_of(v.values, :value, nothing), v.types)
-  s.most = TABLE_ROWS
+  s.most, s.toolbar = TABLE_ROWS, v.toolbar
   v.table = s
 end
 
@@ -184,7 +184,7 @@ describe(v::ValueTable) = begin
   v.size = body(e).size * 0.76
   isempty(v.values.numbers) && return Box(width(grow=grow), height(v.size * 2.1), Alignment.Center, label("The table has no columns.", v.size, color=colours.dim))
   s = value_sheet!(v)
-  s.most = v.whole ? typemax(Int) : TABLE_ROWS
+  s.most, s.toolbar = v.whole ? typemax(Int) : TABLE_ROWS, v.toolbar
   # Cells stay selected while the table has the keys
   s.pick === nothing || page_grid(e) === v || (s.pick = nothing)
   frame = sheet_view(v, e, _ -> nothing)

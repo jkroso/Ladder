@@ -70,7 +70,7 @@ export FILE_ROWS, FILE_BYTES, HEAD_H, CELL_PAD, SHEET_LINE, SHEET_ROUND, SHEET_A
        spread!, ranged, worth, typed_worth, values_of, in_order, sheet_rows!, shown_rows, sought, sought_key, sheet_top, shown_cell,
        row_total, rows_note, show_rows!, cell_end, row_lit, peek_link!, leave_row!, fixed_cell, row_menu, hover_cell!,
        sheet_part!, current_sheet!, sheet_of, database_sheet!, database_things, DB_CHOSEN, chosen_table, new_row, blank_row, SheetFrame,
-       TOOL_H, TABLE_TOP, FOOT_H, respread!, shown_columns, seeking, on_new_row, on_gutter, SearchField, hide_column!,
+       TOOL_H, TABLE_TOP, table_top, FOOT_H, respread!, shown_columns, seeking, on_new_row, on_gutter, SearchField, hide_column!,
        SheetHead, SheetMenu, SheetOrder, SheetValue, SheetAction, KIND_ICONS, ORDER_WORDS,
        close_sheet_menu!, table_edits, table_look, table_level!, sheet_edits, sheet_whole,
        empty_row, edit_cell!, end_edit!, stop_edit!, put_cell!, table_edit!, add_line!, delete_row!,
@@ -92,7 +92,7 @@ const SHEET_MENU_W = 240px
 const SHEET_KEY = :sheet_column
 const DASH_W = 10px             # the room for the dash between the two fields of a column's menu
 const TOOL_H = 40px             # how tall the toolbar over the headings is: see csv_grid.jl
-const TABLE_TOP = TOOL_H + HEAD_H   # how far down the table its first row is
+const TABLE_TOP = TOOL_H + HEAD_H   # how far down a table with a toolbar its first row is: see `table_top`
 const FOOT_H = 28px             # how tall the row of totals is
 
 "The table of a CSV file that the page shows, and what's chosen for it"
@@ -142,7 +142,11 @@ mutable struct FileSheet
   finder::Any                      # the search field of the toolbar
   place::Any                       # how far the top of the table is under the top of its page, for a table in a part of a page once it's drawn, or nothing: see `sheet_top`
   most::Int                        # the most rows that show. A table in a part of a page shows its first rows until you ask for the rest.
+  toolbar::Bool                    # whether the toolbar is over the headings: see `ValueTable`
 end
+
+"How far down the table `s` its first row is: under its toolbar, when it has one, and its headings"
+table_top(s::FileSheet) = s.toolbar ? TABLE_TOP : HEAD_H
 
 # The look of a table of rows: a CSV file's table, and the table of a filter or
 # a load block. It's a ledger, as the page's sheets are: the sheets' font, the
@@ -215,9 +219,9 @@ sheet_of(t::Csvs.Table, at, old; places=UnitRange{Int}[], mark=',') = begin
                 Csvs.kinds(sample), Csvs.dayfirsts(sample), Dict{Int,Tuple{String,String}}(), nothing, places, mark, nothing, nothing,
                 rightward(rows), old isa FileSheet ? old.above : 0px, Dict{Int,String}(), nothing, nothing, nothing,
                 "", Set{Int}(), Dict{Int,px}(), nothing, Dict{Int,Symbol}(), nothing, nothing, nothing, 0px, 0px, 0px, nothing,
-                nothing, typemax(Int))
+                nothing, typemax(Int), true)
   if old isa FileSheet
-    s.place, s.most = old.place, old.most
+    s.place, s.most, s.toolbar = old.place, old.most, old.toolbar
     # The fields of the menus and of a cell are kept, and so is the cell that's being changed, with what's typed in a new row
     s.field, s.upto, s.input, s.editing, s.draft, s.marked = old.field, old.upto, old.input, old.editing, old.draft, old.marked
     # So are the search, the cells that are selected, and where the parts of the table were, for a click before the next frame
@@ -716,8 +720,8 @@ describe(m::SheetMenu) = begin
                                                       s.field, Box(fixed(DASH_W), Alignment.Center, label("–", 13px, color=c.dim)), s.upto)) : ()
   listed = values === nothing ? () : (section("SHOW"), [value(text, count) for (text, count) in values]...)
   contains = !ranged(s, col) && values === nothing ? (s.field.wide = room; (section("FILTER FOR"), Box(width(grow=grow), padding(4px, 2px), s.field))) : ()
-  # Any table can hide a column, while another shows
-  hide = count(>(0px), s.widths) > 1 ? (sheet_part!(() -> SheetAction(of=v, what=:hide), v, (:action, :hide)),) : ()
+  # Any table can hide a column, while another shows, when it has the toolbar whose Columns button shows it again
+  hide = s.toolbar && count(>(0px), s.widths) > 1 ? (sheet_part!(() -> SheetAction(of=v, what=:hide), v, (:action, :hide)),) : ()
   # A file that the page changes can have its columns changed here
   changes = sheet_edits(v) && sheet_whole(v) ?
     [sheet_part!(() -> SheetAction(of=v, what=a), v, (:action, a)) for a in COLUMN_ACTIONS if a != :delete || length(s.widths) > 1] : ()
@@ -1037,10 +1041,10 @@ show_cell!(v, r, c) = begin
   r == 1 && return v
   found = shown_rows(s)
   k = something(findfirst(==(r), found), length(found) + 1)
-  top = sheet_top(s) + TABLE_TOP + ROW_H * (k - 1)   # from the top of the page
+  top = sheet_top(s) + table_top(s) + ROW_H * (k - 1)   # from the top of the page
   _, h = window_size(e)
   # The row shows under the toolbar and the headings, which stay at the top of the window, and over the row of totals at its foot
-  e.scroll.offset = max(0px, min(max(e.scroll.offset, TOPBAR_H + top + ROW_H + FOOT_H - h), top - TABLE_TOP))
+  e.scroll.offset = max(0px, min(max(e.scroll.offset, TOPBAR_H + top + ROW_H + FOOT_H - h), top - table_top(s)))
   v
 end
 
@@ -1066,8 +1070,8 @@ row_at(v, y) = begin
   f = get(s.parts, :frame, nothing)
   f === nothing && return nothing
   dy = y - f.rect[2] - SHEET_LINE
-  (dy < s.stick + TABLE_TOP || dy >= s.foot) && return nothing
-  k = floor(Int, (dy - TABLE_TOP) / ROW_H) + 1
+  (dy < s.stick + table_top(s) || dy >= s.foot) && return nothing
+  k = floor(Int, (dy - table_top(s)) / ROW_H) + 1
   found = shown_rows(s)
   n = length(found)
   1 <= k <= n ? found[k] : k == n + 1 && blank_row(v, s) ? length(s.table.rows) + 1 : nothing

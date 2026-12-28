@@ -379,6 +379,7 @@ show them as Julia has them. blocks/value_grid.jl draws it.
   types::Vector{Any} = Any[]                       # the type of each column's values
   table::Any = nothing                             # the FileSheet that shows it, and what's chosen for it, once it shows
   whole::Bool = false                              # every row shows, and not only the first ones
+  toolbar::Bool = true                             # its search field and its Columns button show over the headings
   size::px = 13px                                  # of the text of the line under the table
   parts::Dict{Any,Any} = Dict{Any,Any}()           # that line, kept between frames
 end

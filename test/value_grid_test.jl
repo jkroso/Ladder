@@ -196,3 +196,31 @@ end
 end
 
 exit()
+
+@testset "a table with no toolbar starts with its headings" begin
+  v, s = parts(), sheet()
+  e.scroll.offset = 0px
+  frames(3)
+  tall = rect(v).height
+  s.pick = nothing
+  v.toolbar = false
+  frames(3)
+  s = sheet()
+  @test K.table_top(s) == K.HEAD_H && rect(v).height == tall - K.TOOL_H
+  @test K.num(rect(s.parts[(:head, 1)]).top) ≈ K.num(s.parts[:frame].rect[2] + K.SHEET_LINE)
+  # A click still selects the cell under it, and a heading's menu can't hide a column that nothing would show again
+  f = s.parts[:frame]
+  click((K.num(f.rect[1] + K.SHEET_LINE + s.gutter) + 8, K.num(f.rect[2] + K.SHEET_LINE + K.HEAD_H + 1.5K.ROW_H)))
+  @test s.pick == ((3, 1), (3, 1))
+  key(Keys.escape)
+  click(s.parts[(:head, 1)])
+  @test s.asking == 1 && isempty(filter(p -> p isa K.SheetAction && rect(p) !== nothing, collect(values(s.parts))))
+  key(Keys.escape)
+  shot("value-grid-no-toolbar")
+  # Every other table has the toolbar
+  next = K.present([(part = "LED",)])
+  @test next.toolbar && K.value_sheet!(next).toolbar
+  v.toolbar = true
+  frames(3)
+  @test rect(v).height == tall
+end
