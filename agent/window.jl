@@ -599,19 +599,24 @@ const SURFACE_OPACITY = 236   # the number that AppKit has for how solid what Op
 """
 Make the window `w` of `e` see-through where it draws a colour that isn't
 solid, with what's behind it blurred, or with `on` false make it solid
-again. The window draws with OpenGL, so both the window and what OpenGL
-draws are told. A window that isn't on the screen stays solid.
+again. Both the window and its Metal layer (or OpenGL context) are told.
+A window that isn't on the screen stays solid.
 """
 see_through!(e, w, on::Bool) = begin
   state_of(e, AgentMode).see_through = false
   (Sys.isapple() && w !== nothing && !isempty(w.glfw)) || return nothing
   try
     win = nswindow(w)
-    context = ccall((:glfwGetNSGLContext, GLFW.libglfw), Ptr{Cvoid}, (GLFW.Window,), w.glfw[1])
-    context == C_NULL && return nothing
+    metal = is_metal_window(w)
+    context = metal ? C_NULL : ccall((:glfwGetNSGLContext, GLFW.libglfw), Ptr{Cvoid}, (GLFW.Window,), w.glfw[1])
+    (!metal && context == C_NULL) && return nothing
     with_pool() do
-      solid = Ref{Cint}(on ? 0 : 1)
-      ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cint}, Cint), context, sel("setValues:forParameter:"), solid, SURFACE_OPACITY)
+      if metal
+        set_opaque!(w, !on)
+      else
+        solid = Ref{Cint}(on ? 0 : 1)
+        ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cint}, Cint), context, sel("setValues:forParameter:"), solid, SURFACE_OPACITY)
+      end
       send(win, "setOpaque:", !on)
       on || msg(win, "setBackgroundColor:", msg(cls("NSColor"), "windowBackgroundColor"))
       blur_behind!(win, on ? GLASS_BLUR : 0)
