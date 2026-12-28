@@ -15,6 +15,10 @@
 #
 # A design that takes its numbers from sums under it, as a picture at the top of
 # a page with the numbers in the text, is a step after the last of those sums.
+# A step that uses what the design gives, like a sheet of what its parts cost,
+# comes after the design then: see `run_order`. It still has the names that the
+# steps over it on the page gave, and none that a step under it gives, though
+# some of those ran before it: see `over_line` and `as_over!`.
 #
 # A change runs again only the steps from the first one that changed. What a
 # step showed stays until its new value comes, and it's grey while it waits for
@@ -41,7 +45,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" SemanticUI redraw_in!
 @use "../markdown" Kind
-@use "../blocks/sheet" SHEET Given Result NONE parts ident tally name_values needed assign! has_page_use page_use_bindings
+@use "../blocks/sheet" SHEET Given Result NONE parts ident tally name_values needed assign! has_page_use page_use_bindings compile_names uses
 @use "../blocks/calc_async" async_calc
 @use "../shared" STARTUP_WAKE SUMS_AGAIN
 @use "../files/webpage_view" script_value
@@ -70,6 +74,13 @@ end
 
 "What a step runs from: when this changes, the step runs again"
 what(s::Step) = (s.kind, s.code, s.n, s.lang, s.lines)
+
+"What a step gave, and the line of the page where the step starts. What the page's `julia` code gave has the line 0."
+struct Gave
+  line::Int
+  given::Vector{Tuple{String,Any}}   # what the sheets under it have from it
+  pairs::Vector{Pair{Symbol,Any}}    # the names and the values that it gave the page's module
+end
 
 "A piece of the run that the worker thread has"
 mutable struct Batch
@@ -200,7 +211,8 @@ end
 """
 The steps of the page of `e`, in the order that they run: the order of its
 lines, but a block that takes names from the page, like a design that takes
-its parameters, comes after the last step that gives one of them.
+its parameters, comes after the last step that gives one of them, and so do
+the steps that use what the block gives. See `run_order`.
 """
 page_steps(e) = begin
   steps = line_steps(e)
@@ -217,18 +229,124 @@ page_steps(e) = begin
   hit isa Tuple && hit[1] === steps && hit[2] == ver && hit[3] == moves && return hit[4]::Vector{Step}
   # A block that gives the page no names and takes none, like a chart, is no step: no step waits for it
   taking = Set{Int}(first.(moves))
-  out = Step[s for (i, s) in enumerate(steps) if s.kind != :block || i in taking || !isempty(step_gives(e, s))]
-  for (i, takes) in moves
-    s = steps[i]
-    here = findfirst(x -> x === s, out)
-    last = findlast(x -> any(g -> String(g) in takes, step_gives(e, x)), out)
-    (here === nothing || last === nothing || last < here) && continue
-    deleteat!(out, here)
-    insert!(out, last, s)
+  kept = [i for (i, s) in enumerate(steps) if s.kind != :block || i in taking || !isempty(step_gives(e, s))]
+  out = steps[kept]
+  if !isempty(moves)
+    takes = Dict{Int,Set{String}}(findfirst(==(i), kept) => names for (i, names) in moves)
+    gives = [step_gives(e, s) for s in out]
+    # A key typed in the page's words changes no step, so the order stays
+    key = (what.(out), gives, takes)
+    order_slot = (:run_order, e.buf.path)
+    had = get(e.flows, order_slot, nothing)
+    order = had isa Tuple && had[1] == key ? had[2]::Vector{Int} : run_order(out, gives, takes)
+    e.flows[order_slot] = (key, order)
+    out = out[order]
   end
   e.flows[slot] = (steps, ver, moves, out)
   out
 end
+
+"""
+The places of `steps`, which are in the order of the page's lines, in the
+order that they run. `gives` has the names that each step gives, and `takes`
+the names that a block takes from the page, by its place.
+
+A block that takes a name from a step under it waits for the last such step. A
+step that uses what a waiting step gives waits for that one too. So a sheet
+that uses the mass of a design comes after the design, though one of the
+design's parameters is at the end of the page.
+
+A step that the block needs can't wait for the block: neither one that gives
+it a name, nor one that such a step uses. It stays in its place, and a row of
+it that uses what the block gives goes wrong.
+"""
+run_order(steps::Vector{Step}, gives, takes) = begin
+  n = length(steps)
+  # The steps under each block that give it a name
+  under = Dict{Int,Vector{Int}}()
+  for (i, names) in takes
+    js = [j for j in i+1:n if any(g -> String(g) in names, gives[j])]
+    isempty(js) || (under[i] = js)
+  end
+  isempty(under) && return collect(1:n)
+  over = needs_over(steps, gives, takes)
+  # Every step that each of those blocks needs, however far off
+  before = Dict{Int,Set{Int}}()
+  for (b, js) in under
+    all, look = Set{Int}(), copy(js)
+    while !isempty(look)
+      j = pop!(look)
+      j in all && continue
+      push!(all, j)
+      append!(look, over[j])
+      append!(look, get(under, j, ()))
+    end
+    before[b] = all
+  end
+  out, waiting, ran = Int[], Int[], falses(n)
+  waits = [get(under, i, Int[]) for i in 1:n]
+  blocks = [haskey(under, i) ? Set(i) : Set{Int}() for i in 1:n]   # the blocks that each step waits for, in the end
+  for i in 1:n
+    for j in over[i]
+      (ran[j] || any(b -> i in before[b], blocks[j])) && continue
+      waits[i] = [waits[i]; j]
+      union!(blocks[i], blocks[j])
+    end
+    push!(waiting, i)
+    while (k = findfirst(w -> all(j -> ran[j], waits[w]), waiting)) !== nothing
+      ran[waiting[k]] = true
+      push!(out, popat!(waiting, k))
+    end
+  end
+  append!(out, waiting)
+end
+
+"""
+For each of `steps`, the places of the steps over it that give it a name that
+it uses. When two of them give one name, it's the lower one. Of the blocks, only
+one that takes names, and one whose code gives its names itself, like `result`,
+use what the run gives. A beam reads the page's values on its own, so it never
+waits here, whatever words its lines have.
+"""
+needs_over(steps::Vector{Step}, gives, takes) = begin
+  givers = Dict{String,Vector{Int}}()
+  names = Set{String}()
+  give(name, i) = for k in name_keys(name)
+    at = get!(() -> Int[], givers, k)
+    (isempty(at) || last(at) != i) && push!(at, i)
+    push!(names, name, replace(name, '_' => ' '))
+  end
+  for (i, s) in enumerate(steps)
+    foreach(g -> give(String(g), i), gives[i])
+    s.kind == :sheet && foreach(l -> give(String(strip(first(parts(l)))), i), s.lines)
+  end
+  compiled = compile_names(names)
+  map(enumerate(steps)) do (i, s)
+    out = Set{Int}()
+    note(name) = for k in name_keys(name)
+      at = get(givers, k, Int[])
+      j = findlast(<(i), at)
+      j === nothing || push!(out, at[j])
+    end
+    if s.kind == :sheet
+      # A row that uses a name of a row over it in the sheet needs no other step for it
+      own = Set{String}()
+      for (name, expr) in parts.(s.lines)
+        foreach(((_, _, used),) -> ident(used) in own || note(used), uses(expr, compiled))
+        push!(own, ident(name))
+      end
+    elseif haskey(takes, i)
+      foreach(note, takes[i])
+    elseif s.kind == :sum || in_latest(block_gives_itself, BLOCKS[s.lang])
+      text = s.kind == :block ? join(s.lines, "\n") : s.name === nothing ? s.code : given_text(s.code)
+      foreach(((_, _, used),) -> note(used), uses(text, compiled))
+    end
+    collect(out)
+  end
+end
+
+"The forms of `name` that `needs_over` finds it by: as `ident` gives it, and with the letters that `ident` leaves out, like σ"
+name_keys(name::AbstractString) = filter!(!isempty, unique!([ident(name), String(strip(lowercase(replace(name, r"[^\p{L}\p{N}]+" => "_")), '_'))]))
 
 """
 True when the step `s` uses one of the names `names`, or gives one. It reads
@@ -342,13 +460,20 @@ read_values(e, run::PageRun, names) = begin
   for i in run.done+1:length(run.steps)
     any(in(want), step_gives(e, run.steps[i])) && return nothing
   end
-  for k in 1:min(run.done, length(run.gave)), (n, v) in run.gave[k]
+  for k in by_line(run, run.done), (n, v) in run.gave[k]
     n in want || continue
     x = script_value(v)
     out[String(n)] = print_of(x === nothing ? v : x)
   end
   out
 end
+
+"""
+The places of the first `upto` steps of the run that have come back, in the
+order of the page's lines. When two steps give one name, the lower one on the
+page counts, and it can have run first: see `run_order`.
+"""
+by_line(run::PageRun, upto::Int) = sort(1:min(upto, length(run.gave), length(run.steps)), by=k -> run.steps[k].first)
 
 "The place of each sum and sheet of the run"
 index!(run::PageRun) = begin
@@ -457,18 +582,15 @@ again!(e, run::PageRun, steps::Vector{Step}, from::Int) = begin
   for s in view(steps, 1:min(from - 1, length(steps)))
     union!(over, step_gives(e, s))
   end
+  # What each of those has from the steps over the change
+  had = Dict{Symbol,Any}(p for k in by_line(run, from - 1) for p in run.gave[k])
   # A name that the page's `julia` code gives stays: that code runs only with ⌘Return
   kept = code_given(e)
   for n in later
     n in kept && continue
     if n in over
       # It gets the value of the last step over the change that gave it
-      for i in min(from - 1, length(run.gave)):-1:1
-        k = findlast(p -> p.first == n, run.gave[i])
-        k === nothing && continue
-        push!(run.reassign, run.gave[i][k])
-        break
-      end
+      haskey(had, n) && push!(run.reassign, n => had[n])
     else
       push!(run.forget, n)
     end
@@ -511,7 +633,7 @@ end
 "The values that the steps over the place `i` gave the module, by their names, as a design takes them"
 values_over(run::PageRun, i::Int) = begin
   out = Dict{String,Any}()
-  for k in 1:min(i - 1, length(run.gave)), (n, v) in run.gave[k]
+  for k in by_line(run, i - 1), (n, v) in run.gave[k]
     x = script_value(v)
     x === nothing || (out[String(n)] = x)
   end
@@ -528,14 +650,14 @@ send_steps!(e, run::PageRun) = begin
   steps = run.steps
   items = Any[]
   isempty(run.forget) && isempty(run.reassign) ||
-    (push!(items, (kind=:forget, place=0, names=collect(run.forget), pairs=copy(run.reassign))); empty!(run.forget); empty!(run.reassign))
+    (push!(items, (kind=:forget, place=0, line=0, names=collect(run.forget), pairs=copy(run.reassign))); empty!(run.forget); empty!(run.reassign))
   # A block that's done gives its names, before the steps that wait for them
   for i in copy(run.waiting)
     s = steps[i]
     T = BLOCKS[s.lang]
     block_waits_now(e, s.lang, T, s.n) && continue
     filter!(!=(i), run.waiting)
-    push!(items, (kind=:names, place=i, pairs=Tuple{String,Any}[given_names(e, s.lang, T, s.lines, s.n)...]))
+    push!(items, (kind=:names, place=i, line=s.first, pairs=Tuple{String,Any}[given_names(e, s.lang, T, s.lines, s.n)...]))
     run.versions[i] = given_version(e, s.lang, T, s.n)
   end
   waits_for = Set{Symbol}()
@@ -560,7 +682,7 @@ send_steps!(e, run::PageRun) = begin
         union!(waits_for, step_gives(e, s))
         continue
       end
-      push!(items, (kind=:names, place=i, pairs=Tuple{String,Any}[given_names(e, s.lang, T, s.lines, s.n)...]))
+      push!(items, (kind=:names, place=i, line=s.first, pairs=Tuple{String,Any}[given_names(e, s.lang, T, s.lines, s.n)...]))
       run.versions[i] = given_version(e, s.lang, T, s.n)
       # The steps under it need what it gives, which comes back with this batch
       break
@@ -568,9 +690,9 @@ send_steps!(e, run::PageRun) = begin
       # A sum that made a node, like a switch, keeps it, so that the switch stays as it was, unless it's made from the page's names
       was = get(e.nodes, (:inline, path, s.code, s.n), nothing)
       keep = was isa Shown && !follows(s.code, all_names(e, run))
-      push!(items, (kind=keep ? :keep : :sum, place=i, code=s.code, n=s.n, name=s.name))
+      push!(items, (kind=keep ? :keep : :sum, place=i, line=s.first, code=s.code, n=s.n, name=s.name))
     else
-      push!(items, (kind=:sheet, place=i, n=s.n, rows=Tuple{String,String}[(String(a), String(b)) for (a, b) in parts.(s.lines)]))
+      push!(items, (kind=:sheet, place=i, line=s.first, n=s.n, rows=Tuple{String,String}[(String(a), String(b)) for (a, b) in parts.(s.lines)]))
     end
     push_sent!(run, i, s)
     run.at += 1
@@ -585,7 +707,8 @@ send_steps!(e, run::PageRun) = begin
   run_path = isempty(path) ? joinpath(e.folder, "untitled.md") : path
   # The sheets have what the page's `julia` code made, before what the steps over them gave: see `code_given`.
   # A name that the run gave is the run's, and no batch runs now, so `run.ours` is the main thread's to read.
-  given = Tuple{String,Any}[code_given(e, m, run.ours)..., (g for k in 1:min(length(run.given), run.done) for g in run.given[k])...]
+  given = Gave[Gave(0, code_given(e, m, run.ours), Pair{Symbol,Any}[])]
+  append!(given, (Gave(steps[k].first, run.given[k], run.gave[k]) for k in 1:min(length(run.given), run.done)))
   came = Channel{Any}(Inf)
   cut = Threads.Atomic{Int}(typemax(Int))
   first_run = run.done == 0
@@ -627,7 +750,7 @@ finished!(e, run::PageRun) = begin
   run.busy = false
   run.greyed = false
   all_gave = Pair{Symbol,Any}[]
-  for k in 1:min(run.done, length(run.gave))
+  for k in by_line(run, run.done)
     append!(all_gave, run.gave[k])
   end
   publish_page_vars!(e, all_gave)
@@ -794,23 +917,57 @@ wake_window!() = (f = STARTUP_WAKE[]; f == C_NULL || ccall(f, Cvoid, ()); nothin
 """
 Run the steps `items` of the page at `path` in its module `m`, in the folder
 `dir`, one after another, and put what each comes to in `came`. `given` is what
-the steps over them gave the sheets. It stops at a step from the place `cut`.
+the steps before them gave. It stops at a step from the place `cut`.
 `cache` and `ours` are the run's own, which only this thread touches.
 """
-run_steps!(items, m::Module, path::String, dir::String, given::Vector{Tuple{String,Any}}, cut, came, cache, ours::Set{Symbol}) = begin
+run_steps!(items, m::Module, path::String, dir::String, given::Vector{Gave}, cut, came, cache, ours::Set{Symbol}) = begin
   for item in items
     item.place == 0 || item.place < cut[] || break
+    # The names that steps under this one gave before it ran: see `run_order`. Its code can't use their values.
+    low = item.place == 0 ? Set{Symbol}() : Set{Symbol}(n for g in given if g.line > item.line for (n, _) in g.pairs)
+    used = item.kind == :sum && !isempty(low) ? Symbol[n for n in low if !isempty(uses(item.code, (String(n),)))] : Symbol[]
+    as_over!(m, used, given, item.line)
     r = try
-      Base.invokelatest(run_item, item, m, path, dir, given, cache, ours)
+      Base.invokelatest(run_item, item, m, path, dir, over_line(given, item.line), cache, ours)
     catch err
       @error "A step of the page's run went wrong" exception=(err, catch_backtrace())
       nothing
     end
+    r === nothing || item.place == 0 || push!(given, Gave(item.line, r.given, r.gave))
+    # The steps after it have the lowest value of each name again
+    isempty(low) || as_over!(m, r === nothing ? used : union(used, (n for (n, _) in r.gave if n in low)), given, typemax(Int))
     r === nothing && continue
-    append!(given, r.given)
     put!(came, r)
     wake_window!()
   end
+end
+
+"What the steps over the line `line` of the page gave the sheets, in the order of the page"
+over_line(given::Vector{Gave}, line::Int) =
+  Tuple{String,Any}[x for g in sort(filter(g -> g.line <= line, given), by=g -> g.line) for x in g.given]
+
+"""
+Give each of `names` in the module `m` the value that it has at the line `line`
+of the page: that of the lowest step over the line that gave it. A name that
+no step over the line gave goes from the module.
+"""
+as_over!(m::Module, names, given::Vector{Gave}, line::Int) = begin
+  pairs = Pair{Symbol,Any}[]
+  for n in names
+    at, value = -1, nothing
+    for g in given
+      at <= g.line <= line || continue
+      k = findlast(p -> p.first == n, g.pairs)
+      if k !== nothing
+        at, value = g.line, Some(g.pairs[k].second)
+      elseif g.line == 0 && (k = findlast(x -> x[1] == String(n), g.given)) !== nothing
+        at, value = 0, Some(g.given[k][2].value)
+      end
+    end
+    value === nothing ? forget!(m, n) : push!(pairs, n => something(value))
+  end
+  isempty(pairs) || assign!(m, pairs)
+  nothing
 end
 
 "What a sum's code gives its name, as text: `2GW` for `farm = 2GW`"

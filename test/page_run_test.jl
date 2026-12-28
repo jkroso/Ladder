@@ -170,6 +170,77 @@ end
   TAKES[] = String[]
 end
 
+@testset "what uses a block that waits for a sum under it waits for the block too" begin
+  READY[] = true
+  TAKES[] = ["below"]
+  path = page("held.md", """
+  # Held
+
+  Here !`area = 5`.
+
+  ```slowgive
+  ```
+
+  ```sheet
+  V = slow + area
+  W = other + 1
+  ```
+
+  Then !`double = v * 2`, !`near = slow + area`, !`early = slow + other`, !`twin = slow + 1` and !`plain = area + 1`.
+
+  Under !`area = 100`, !`other = 1`, !`twin = 3` and !`below = 7mm`.
+
+  Last !`after = area + twin`.
+  """)
+  e = K.build_editor(path)
+  w = Window(e, size=(1000px, 900px))
+  (; frames) = drive(w)
+  rows() = [(r.text, r.failed) for r in e.nodes[(:sheet_run, path, 1)][2]]
+  @test settle(e, frames)
+  @test [s.first for s in K.page_steps(e)] == [3, 13, 15, 15, 15, 15, 5, 8, 13, 13, 13, 13, 17]
+  # Each has the names over it, and not those that a step under it gave before it ran
+  @test rows()[1] == ("47", false)
+  @test rows()[2][2]
+  @test shows(e, "double = v * 2") == "94"
+  @test shows(e, "near = slow + area") == "47"
+  @test went_wrong(e, "early = slow + other")
+  @test shows(e, "twin = slow + 1") == "43"
+  @test shows(e, "plain = area + 1") == "6"
+  # And the steps under them have the lowest value of each name
+  @test shows(e, "after = area + twin") == "103"
+  # A change over them all, and one under them
+  reline!(e, 3, "Here !`area = 6`.")
+  @test settle(e, frames)
+  @test rows()[1] == ("48", false)
+  @test shows(e, "double = v * 2") == "96"
+  @test shows(e, "after = area + twin") == "103"
+  reline!(e, 15, "Under !`area = 100`, !`other = 1`, !`twin = 3` and !`below = 8mm`.")
+  @test settle(e, frames)
+  @test isapprox(TOOK[]["below"], 0.008)
+  @test shows(e, "near = slow + area") == "48"
+  @test shows(e, "after = area + twin") == "103"
+  TAKES[] = String[]
+end
+
+@testset "the order of the steps, when blocks take names from under them" begin
+  R = parentmodule(K.page_steps)
+  sum(line, code, name=nothing) = R.Step(:sum, line, line, code, 1, "", String[], name)
+  block(line) = R.Step(:block, line, line + 1, "", 1, "slowgive", String[], nothing)
+  order(steps, gives, takes) = R.run_order(steps, gives, Dict{Int,Set{String}}(k => Set(v) for (k, v) in takes))
+  # Nothing under the block gives it a name
+  @test order([sum(1, "a = 1", :a), block(2), sum(3, "x + 1")], [[:a], [:x], Symbol[]], [2 => ["a"]]) == [1, 2, 3]
+  # What uses the block, and what uses that, wait with it. A Greek name counts too.
+  @test order([block(1), sum(3, "σ = x + 1", :σ), sum(4, "σ * 2"), sum(5, "7"), sum(6, "a = 1", :a), sum(7, "8")],
+              [[:x], [:σ], Symbol[], Symbol[], [:a], Symbol[]], [1 => ["a"]]) == [4, 5, 1, 2, 3, 6]
+  # A sum that the block needs stays, though it uses the block
+  @test order([block(1), sum(3, "b = x + 1", :b), sum(4, "a = b", :a), sum(5, "x")], [[:x], [:b], [:a], Symbol[]], [1 => ["a"]]) == [2, 3, 1, 4]
+  # A `result` block's code waits for the block, and a block that only has the name in its lines doesn't
+  other(line, lang) = R.Step(:block, line, line + 2, "", 1, lang, ["x + 1"], nothing)
+  @test order([block(1), other(3, "slowgive"), other(6, "result"), sum(9, "a = 1", :a)], [[:x], [:y], [:z], [:a]], [1 => ["a"]]) == [2, 4, 1, 3]
+  # Two blocks that each need the other: each step still runs once
+  @test sort(order([block(1), block(3), sum(5, "a = y", :a), sum(6, "b = x", :b)], [[:x], [:y], [:a], [:b]], [1 => ["a"], 2 => ["b"]])) == 1:4
+end
+
 @testset "code that ⌘Return ran makes the steps under it run again" begin
   path = page("below.md", """
   # Below
@@ -215,20 +286,21 @@ end
 
   ```sheet
   V = slow + 1
+  W = 7
   ```
 
-  Then !`below = 7mm`.
+  Then !`below = w * 1mm`.
   """)
   e = K.build_editor(path)
   w = Window(e, size=(1000px, 500px))
   (; frames) = drive(w)
   @test settle(e, frames)
-  "What the window shows for the sheet's row"
+  "What the window shows for the sheet's first row"
   row() = (frames(1); K.block_layout(K.SheetBlock, e, "sheet", 6, 1)[2].results[1])
-  # The block takes `below`, so it runs after that sum, and the sheet over it has no `slow`
+  # The block takes `below`, which uses a row of the sheet, so the sheet can't wait for the block and has no `slow`
   @test row().failed
   # With no `below`, the block runs in its place, over the sheet
-  reline!(e, 10, "Then !`other = 7mm`.")
+  reline!(e, 11, "Then !`other = 7mm`.")
   @test settle(e, frames)
   @test !row().failed
   @test row().text == "43"
