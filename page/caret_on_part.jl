@@ -203,10 +203,10 @@ const THIN_PART = 72.0  # px, how tall a part is at most to have the marks even 
 const PICK_ROUND = 8.0        # px, the radius of the corners of the shadow round a part with no box of its own
 const PICK_BLUR = 16.0        # px, how far that shadow fades out
 const PICK_FALL = 4.0         # px, how far down it falls
-const PICK_SHADE = 0.32       # how dark it is at the part's edge on a light page
-const PICK_DARK_SHADE = 0.7   # and on a dark page
-const PICK_LINE = 0.3         # how much of the ink's colour goes over the line round that part on a light page
-const PICK_DARK_LINE = 0.2    # and on a dark page, where the ink is light and the shadow is darker than the line
+const PICK_SHADE = 0.24       # how dark it is at the part's edge on a light page
+const PICK_DARK_SHADE = 0.55  # and on a dark page
+const PICK_LINE = 0.2         # how much of the ink's colour goes over the line round that part on a light page
+const PICK_DARK_LINE = 0.14   # and on a dark page, where the ink is light and the shadow is darker than the line
 
 "The part of a component that takes the keys when the component has the keyboard, or nothing for a node that has none"
 keyboard_part(node) = nothing
