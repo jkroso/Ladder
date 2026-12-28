@@ -198,10 +198,10 @@ end
   # A page from the web has an empty star in the top bar. A click on it makes the page a favourite, named by its heading.
   K.show_path!(e, at("example.com/docs/index.md")); frames()
   star() = only(K.favourite_bar(e))
-  @test star().icon == "star" && K.works_here(e, Val(:add_to_favourites)) && !K.works_here(e, Val(:remove_from_favourites))
+  @test star().icon == "star" && K.works_here(e, Val(:add_site_to_favourites)) && !K.works_here(e, Val(:remove_site_from_favourites))
   K.BUTTONS[:favourite].run(e); frames()
   @test K.Sites.list(favourites) == [K.Sites.Site("Docs", "https://example.com/docs/")]
-  @test star().icon == "star-fill" && !K.works_here(e, Val(:add_to_favourites)) && K.works_here(e, Val(:remove_from_favourites))
+  @test star().icon == "star-fill" && !K.works_here(e, Val(:add_site_to_favourites)) && K.works_here(e, Val(:remove_site_from_favourites))
   # A page of your own has no star
   K.show_path!(e, favourites); frames()
   @test isempty(K.favourite_bar(e))
@@ -228,9 +228,9 @@ end
   v = e.nodes[(:desktop, browser)]
   K.desktop_remove!(v, ["Docs"]); frames()
   @test v.names == ["Guide"] && occursin("# Favourites", read(favourites, String))
-  # Remove from Favourites on the page itself takes it off too
+  # Remove Site From Favourites on the page itself takes it off too
   K.show_path!(e, guide); frames()
-  K.remove_from_favourites!(e); frames()
+  K.remove_site_from_favourites!(e); frames()
   @test isempty(K.Sites.list(favourites)) && only(K.favourite_bar(e)).icon == "star"
   # With no favourites, the desktop says how to add one
   K.open_folder!(e, browser); frames()

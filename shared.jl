@@ -223,13 +223,13 @@ function locked end
 "The arguments of the method `sig` that the palette asks for by their place, in their order"
 function asks end
 
-"Add to Favourites"
+"Make a folder a favourite, for Add To Favourites"
 function add_to_favourites! end
 
 "True when what `page_view` gives for `o` covers the page's whole space in the window"
 function page_covers end
 
-"Remove from Favourites"
+"Take a folder off the favourites, for Remove From Favourites"
 function remove_from_favourites! end
 
 "What the palette's list offers for a chip of the type `T` in the window of `e`, from the nearest"

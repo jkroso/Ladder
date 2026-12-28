@@ -6,7 +6,7 @@
 # `julia -O0 --project=. test/command_palette_test.jl`. They use windows that
 # aren't on the screen.
 
-@use Test: @test, @testset, @test_broken
+@use Test: @test, @testset
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey Typed ontype MouseMove onmouse onscroll
 @use GeometryBasics: Vec2
@@ -185,10 +185,8 @@ end
   shot(w, "omni-open.png")
   # It lists every command that makes sense here, in the order of their names
   @test names(e) == sort(names(e)) && names(e)[1:3] == ["Add Caret Above", "Add Caret Below", "Add Comment"] && !("Ask Agent" in names(e)) && !("Ask About" in names(e)) && !("Point" in names(e))
-  # Known to fail since 9fed0cb: Add To Favourites, which makes the page's folder a favourite, isn't listed on a page. That
-  # commit gave a page from the web a command of the same name, and its `works_here` in desktop_page.jl, which says yes
-  # only for a page from the web, hides the folder's command too. The two commands need a name each to fix it.
-  @test_broken "Add To Favourites" in names(e)
+  # Add To Favourites makes the page's folder a favourite. The commands of a page from the web have names of their own.
+  @test "Add To Favourites" in names(e) && !("Add Site To Favourites" in names(e))
   @test "Save" in names(e) && "Theme" in names(e) && "Insert" in names(e) && "Go To" in names(e)
   @test !("Left" in names(e)) && !("Commands" in names(e)) && !("Erase Back" in names(e))
   # ⌘⇧P again closes it. It stays in the window while it slides down.
@@ -825,6 +823,47 @@ end
   @test !("Fetch New" in names(e)) && "Rename" in names(e)
   key(w, Keys.escape)
   close(w)
+end
+
+@testset "Add To Favourites is for the folder in focus, and Remove From Favourites takes its place once that's a favourite" begin
+  was_file, was_web = K.Folders.FILE[], K.BROWSER_FOLDER[]
+  K.Folders.FILE[] = joinpath(dir, "favourites")
+  K.BROWSER_FOLDER[] = joinpath(dir, "web")
+  ours(e) = [(row.name, row.on) for row in K.palette_rows(e, K.palette(e)) if endswith(row.name, " Favourites")]
+  mail = mkpath(joinpath(dir, "Mail"))
+  write(joinpath(mail, "a.md"), "# A\n")
+  # The page of a folder, and a page in it, each have the command, and its row names the folder
+  for path in (mail, joinpath(mail, "a.md"))
+    e = K.build_editor(path); w = Window(e, size=(900px, 700px)); frame(w); frame(w); K.focus(e)
+    open_palette(w)
+    @test ours(e) == [("Add To Favourites", "Mail")]
+    key(w, Keys.escape)
+    take(w, "add to fav")
+    @test e.popup == :none && K.Folders.favourites() == [mail]
+    open_palette(w)
+    @test ours(e) == [("Remove From Favourites", "Mail")]
+    key(w, Keys.escape)
+    take(w, "remove from fav")
+    @test e.popup == :none && isempty(K.Folders.favourites())
+    close(w)
+  end
+  # A page from the web has a command for its site in their place, once in the list, whether it's Markdown or HTML
+  site = mkpath(joinpath(dir, "web", "example.com"))
+  write(joinpath(site, "notes.md"), "# Notes\n")
+  write(joinpath(site, "page.html"), "<html><head><title>Hi</title></head><body><h1>Hi</h1></body></html>")
+  for name in ("notes.md", "page.html")
+    e = K.build_editor(joinpath(site, name)); w = Window(e, size=(900px, 700px)); frame(w); frame(w); K.focus(e)
+    open_palette(w)
+    @test ours(e) == [("Add Site To Favourites", "")]
+    key(w, Keys.escape)
+    take(w, "add site to fav")
+    @test K.is_favourite(e) && isempty(K.Folders.favourites())
+    open_palette(w)
+    @test ours(e) == [("Remove Site From Favourites", "")]
+    key(w, Keys.escape)
+    close(w)
+  end
+  K.Folders.FILE[], K.BROWSER_FOLDER[] = was_file, was_web
 end
 
 @testset "the kind of page says which commands have a use" begin

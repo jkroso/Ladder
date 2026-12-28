@@ -1500,9 +1500,27 @@ runs_at_once(::Val{:go_to_favourite}) = true
 "Open one of your favourite folders in the page"
 go_to_favourite!(e, favourite::Favourite) = (open_folder!(e, favourite.path); nothing)
 "Make the folder `d` a favourite, so Go To Favourite goes to it"
-add_to_favourites!(d::AbstractDirectory) = (Folders.favourite!(path_of(d)); nothing)
+add_to_favourites!(e, d::AbstractDirectory) = begin
+  path = path_of(d)
+  was = Folders.isfavourite(path)
+  Folders.favourite!(path)
+  say_result!(e, was ? "$(basename(path)) is a favourite already." : "$(basename(path)) is a favourite now. Go To Favourite opens it.")
+  nothing
+end
 "Take the folder `d` off the favourites"
-remove_from_favourites!(d::AbstractDirectory) = (Folders.unfavourite!(path_of(d)); nothing)
+remove_from_favourites!(e, d::AbstractDirectory) = begin
+  path = path_of(d)
+  Folders.unfavourite!(path)
+  say_result!(e, "$(basename(path)) isn't a favourite now.")
+  nothing
+end
 add_command!(go_to_favourite!, title="Go to one of the folders that you made a favourite")
 add_command!(add_to_favourites!; group="The file or the folder in focus", title="Make the folder a favourite, so Go To Favourite goes to it")
 add_command!(remove_from_favourites!; group="The file or the folder in focus", title="Take the folder off the favourites, so Go To Favourite doesn't list it")
+
+"The path of the nearest folder in `focus`, which is the one that a command for a folder takes, or \"\""
+folder_in(focus) = (k = findfirst(x -> x isa AbstractDirectory, focus); k === nothing ? "" : path_of(focus[k]))
+# The palette lists the one of the two that would change something, as the folder's menu does. A folder of a site
+# has neither, since a page from the web has commands of its own: see `add_site_to_favourites!`.
+works_here(e, ::Val{:add_to_favourites}, focus) = (path = folder_in(focus); !isempty(path) && !in_browser(path) && !Folders.isfavourite(path))
+works_here(e, ::Val{:remove_from_favourites}, focus) = (path = folder_in(focus); !isempty(path) && Folders.isfavourite(path))

@@ -531,6 +531,9 @@ of this when it has a use only on some pages, as Bold has on a page of
 Markdown. The palette leaves out a command that has none.
 """
 works_here(e, @nospecialize(::Val)) = true
+# The palette also gives the things in focus. A command has a method that takes them when its use depends on the one
+# that it would work on, as Add To Favourites is only for a folder that isn't a favourite yet.
+works_here(e, @nospecialize(v::Val), focus) = works_here(e, v)
 works_here(e, ::Union{Val{:bold},Val{:italic},Val{:export},Val{:slides},Val{:insert}}) = e.buf.view == :markdown
 # A SolidCraft design's drawing prints as well as a page
 works_here(e, ::Val{:print}) = e.buf.view == :markdown || shows_drawing(e)
@@ -802,7 +805,7 @@ in_palette(e, c::Command, focus=in_focus(e)) = begin
   (c.name == :commands || c.kind in (:move, :type)) && return false
   b = e.buf
   (!readonly(b) || c.kind in (:window, :page) || (c.kind == :look && b.view != :file)) || return false
-  works_here(e, Val(c.name)) || return false
+  works_here(e, Val(c.name), focus) || return false
   c.call === nothing || !isempty(callable_methods(c.call, focus))
 end
 

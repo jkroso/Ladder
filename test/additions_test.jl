@@ -41,11 +41,10 @@ end
   @test Set(c.name for (_, cs) in groups_now() for c in cs) == Set(keys(commands_now()))
 end
 
-@testset "a name that two groups have stands for the command that was added last" begin
-  @test :add_to_favourites in names_of(IN_FOCUS) && :add_to_favourites in names_of(ASKING)
-  # The folder's command was added after the one for a page from the web, as it was when main.jl added both
-  @test commands_now()[:add_to_favourites].title == "Make the folder a favourite, so Go To Favourite goes to it"
-  @test commands_now()[:remove_from_favourites].kind == :window
+@testset "each of Ladder's own commands has a name to itself" begin
+  # `works_here` and the key bindings know a command only by its name
+  @test allunique(c.name for (_, cs) in groups_now()[1:7] for c in cs)
+  @test :add_to_favourites in names_of(IN_FOCUS) && :add_site_to_favourites in names_of(ASKING)
 end
 
 @testset "the lists made again, as a hot reload makes them, are the same lists" begin
@@ -59,6 +58,14 @@ end
 
 "Do a thing that the test asks for"
 do_a_thing(e, count::Int) = count
+
+@testset "a name that two groups have stands for the command that was added last" begin
+  K.add_command!(do_a_thing, title="First", group=ASKING)
+  K.add_command!(do_a_thing, title="Last", group=IN_FOCUS)
+  @test :do_a_thing in names_of(ASKING) && :do_a_thing in names_of(IN_FOCUS)
+  @test commands_now()[:do_a_thing].title == "Last"
+  forget!(:do_a_thing)
+end
 
 @testset "a new command comes last in its group, and added twice it shows once" begin
   before = names_of(ASKING)

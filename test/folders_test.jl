@@ -179,9 +179,9 @@ end
   frames()
   @test e.folder == favs[2] && e.buf.path == favs[2] && e.nodes[(:folder_page, favs[2])] isa K.FolderPage
   # The commands of the folder in focus do the same as its menu
-  K.add_to_favourites!(K.object(e, favs[3]))
+  K.add_to_favourites!(e, K.object(e, favs[3]))
   @test H.favourites() == favs
-  K.remove_from_favourites!(K.object(e, favs[3]))
+  K.remove_from_favourites!(e, K.object(e, favs[3]))
   @test H.favourites() == favs[1:2]
   K.go_home!(e); frames()
 end

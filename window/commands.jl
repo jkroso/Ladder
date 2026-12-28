@@ -822,7 +822,7 @@ const ADDED_ORDER = [
     :navigate, :reload_page, :open_in_browser, :show_as_app,
     :agent_mode, :end_agent_session, :point, :show_change, :undo_change, :show_code, :keep_this_change,
     :stop_agent, :fix_check, :ask_for_checks, :show_steps,
-    :trust_site, :stop_trusting_site, :add_to_favourites, :remove_from_favourites,
+    :trust_site, :stop_trusting_site, :add_site_to_favourites, :remove_site_from_favourites,
     :right_panel, :push, :pull, :merge, :rebase, :commit, :commit_all, :commit_staged, :commit_ticked,
     :show_changes_in_place, :next_change, :previous_change,
     :go_to_favourite, :show_folder_as, :show_interests, :show_feeds, :open_news, :get_the_news, :autosave]]
@@ -939,9 +939,10 @@ const COMMAND_GROUPS = with_added([
     Command(:erase_line_end, "Delete to the end of the line", :type, "ctrl+k", (e, w, _) -> erase_line_end!(e))]])
 
 """
-Each command, by its name. Two groups can each have a command with one name,
-like Add To Favourites for a folder and for a page from the web. The name
-then stands for the one that was added last.
+Each command, by its name. Two groups can each have a command with one name.
+The name then stands for the one that was added last. Ladder's own commands
+each have a name to themselves, since `works_here` and the key bindings know a
+command only by its name.
 """
 const COMMANDS = Dict{Symbol,Command}(c.name => c for c in Command[reduce(vcat, last.(COMMAND_GROUPS)); last.(ADDED_COMMANDS)])
 

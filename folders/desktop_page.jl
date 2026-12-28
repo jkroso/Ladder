@@ -64,7 +64,8 @@ export DesktopDirectory, AbstractDesktop, DesktopView, DESKTOPS, FINDER_LOOK, WA
        DESKTOP_CLEANS, DESKTOP_MENU, desktop_sort, desktop_freeze!, desktop_sort!, desktop_clean!,
        desktop_new!, WALLPAPER_SETTINGS, desktop_menu!, icon_menu!, desktop_trash!, desktop_step!,
        BrowserDirectory, favourites_file, SitesView, SITE_PICTURES, site_picture, SITE_TILES, sites_changed!,
-       edit_favourites!, SITES_SORTS, SITES_MENU, favourite_name, is_favourite, favourite_bar
+       edit_favourites!, SITES_SORTS, SITES_MENU, favourite_name, is_favourite, favourite_bar,
+       add_site_to_favourites!, remove_site_from_favourites!
 
 "A folder that the page shows as a desktop: an icon for each folder and file in it, on the Mac's wallpaper"
 @def struct DesktopDirectory <: AbstractDirectory end
@@ -939,30 +940,30 @@ end
 is_favourite(e) = in_browser(e.buf.path) && Sites.isfavourite(favourites_file(), web_address(e.buf.path))
 
 """
-Add to Favourites: put the page from the web that shows on the desktop of the
-browser folder, with its title for its name. Ladder writes it at the end of
-Favourites.md.
+Put the page from the web that shows on the desktop of the browser folder, with
+its title for its name. Ladder writes it at the end of Favourites.md.
 """
-add_to_favourites!(e) = begin
+add_site_to_favourites!(e) = begin
   in_browser(e.buf.path) || return e
   address, name = web_address(e.buf.path), favourite_name(e)
   added = try Sites.add!(favourites_file(), name, address) catch; false end
   sites_changed!()
   say_result!(e, added ? "$name is a favourite now. It shows in the browser folder." : "This page is a favourite already.")
 end
-add_command!(add_to_favourites!, title="Put the page from the web that shows on the browser folder's desktop of favourite sites", kind=:look)
+add_command!(add_site_to_favourites!, title="Put the page from the web that shows on the browser folder's desktop of favourite sites")
 
-"Remove from Favourites: take the page from the web that shows off the desktop of the browser folder"
-remove_from_favourites!(e) = begin
+"Take the page from the web that shows off the desktop of the browser folder"
+remove_site_from_favourites!(e) = begin
   in_browser(e.buf.path) || return e
   gone = try Sites.remove!(favourites_file(), web_address(e.buf.path)) catch; false end
   sites_changed!()
   gone ? say_result!(e, "This page isn't a favourite now.") : e
 end
-add_command!(remove_from_favourites!, title="Take the page from the web that shows off the browser folder's desktop of favourite sites", kind=:look)
+add_command!(remove_site_from_favourites!, title="Take the page from the web that shows off the browser folder's desktop of favourite sites")
 
-works_here(e, ::Val{:add_to_favourites}) = in_browser(e.buf.path) && !is_favourite(e)
-works_here(e, ::Val{:remove_from_favourites}) = is_favourite(e)
+works_here(e, ::Val{:add_site_to_favourites}) = in_browser(e.buf.path) && !is_favourite(e)
+works_here(e, ::Val{:remove_site_from_favourites}) = is_favourite(e)
+
 """
 The star in the top bar of a page from the web. It's full while the page is a
 favourite, and a click takes it off. While it's empty, a click makes the page
@@ -976,7 +977,7 @@ favourite_bar(e) = begin
 end
 BAR_PARTS[:favourite] = favourite_bar
 BUTTONS[:favourite] = ButtonSpec(
-  run=e -> is_favourite(e) ? remove_from_favourites!(e) : add_to_favourites!(e),
+  run=e -> is_favourite(e) ? remove_site_from_favourites!(e) : add_site_to_favourites!(e),
   tip=e -> is_favourite(e) ? "A favourite site. Click to take it off the browser folder's desktop" :
                              "Click to put this page on the browser folder's desktop of favourite sites",
   off=e -> false,
