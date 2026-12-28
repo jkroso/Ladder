@@ -5,7 +5,7 @@ description: Show the user a page in Ladder, a Markdown app on their Mac that dr
 
 # Show a page in Ladder
 
-Ladder is a Markdown app on the user's Mac. It draws a Markdown file as a page: a `mermaid` code block is a diagram, a table is a table, `- [ ]` is a box that the user can tick. The user can type anywhere on the page. A button at the top right of Ladder sends you the lines that the user changed. It shows your logo: Claude's, Grok's, Codex's or Gemini's.
+Ladder is a Markdown app on the user's Mac. It draws a Markdown file as a page: a `mermaid` code block is a diagram, a table is a table, `- [ ]` is a box that the user can tick. The user can type anywhere on the page. A button at the top right of Ladder sends you the lines that the user changed. It shows your logo: Claude's, Grok's, Codex's or Antigravity's.
 
 So a page does two jobs. It shows the user more than the terminal can. And it is the form that the user answers on.
 
@@ -16,7 +16,7 @@ So a page does two jobs. It shows the user more than the terminal can. And it is
 3. Run `ladder wait <file>` in the background. Do not poll, and do not run it in the foreground, because the user can take any length of time. When the command stops, you get its output in a new turn.
    - In Claude Code, use the Bash tool with `run_in_background: true`.
    - In Grok, run `ladder wait <file> --as Grok` with `run_terminal_command` and `block_until_ms: 0`.
-   - Another agent adds its own name in the same way, like `--as Codex`, so that the button shows its logo.
+   - Another agent adds its own name in the same way, like `--as Codex` or `--as Antigravity`, so that the button shows its logo.
 4. Tell the user, in one or two sentences, what is on the page and what you need from them. Tell them to click your logo at the top right of Ladder, or press ⌘Return, when they are done. Then end your turn.
 5. When `ladder wait` stops, its output is what the user changed. Read it, and do what it asks.
 6. If you change the page, edit the file. Ladder shows your change in less than a second, so do not run `ladder show` again.
@@ -96,7 +96,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | To show | Write |
 |---------|-------|
 | Headings, **bold**, *italic*, `code`, links, quotes, lists, a rule | Markdown, as usual. The headings are also the page's list of contents. |
-| A note, a tip or a warning that stands out | A callout: a quote whose first line is `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]` or `> [!CAUTION]`. Its text is on the lines under that one, each after a `>`. |
+| A note, a tip or a warning that stands out | A callout: a quote whose first line is `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]` or `> [!CAUTION]`. Its text is on the lines under that one, each after a `>`. Words after the bracket, like `> [!WARNING] Wet paint`, are its title. |
 | A task | `- [ ] Text`. The user clicks the box. |
 | A task that comes back, like every week | A task that ends with `every day`, `every 2 weeks`, `every month`, `every Monday`, `every weekday`, `weekly` and the like, after its day or before it: `- [ ] Test the smoke alarms 2026-12-01 every 3 months`. When the user ticks it, Ladder adds the next one under it. A limit after those words ends it: `for 3 days`, `for 6 months`, `4 times` or `once`. |
 | A comment on some words, in the margin | `{==the words==}{>>the comment<<}`. The words get a highlighter's colour, and the comment shows as a card at the right of the text. |
@@ -117,12 +117,12 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | The rows of a CSV file | `![what it holds](prices.csv)` on a line of its own. The path starts at the page's folder. The user can't type in this table. See below. |
 | A flow, a sequence, states, classes, shares, a mind map, the tables of a database, tasks with dates, a timeline | A `mermaid` code block. See below. |
 | How the parts of a system connect: services, queues, databases, people | A `d2` code block. See below. |
-| Code | A code block with its language. Ladder colours it. |
+| Code | A code block with its language. Ladder colours it. Lines that start with four spaces or a tab, after an empty line, show as code too. So don't indent a paragraph that way. |
 | Sums that the user can change | A `sheet` or a `spreadsheet` code block. See below. |
 | Numbers in a sentence that the user drags, and sums that follow them | A sum in a line of text. See below. |
 | Maths | TeX between dollar signs: `$x^2$` in a line of text, and on lines of its own between a line of `$$` and another. A dollar sign before a number, like `$5`, stays a dollar sign. |
 | Pages that Typst sets from code, like a calculation note or a letter | A `typst` code block with Typst code. It shows what the code sets, and follows the code as it changes. In the page it's as wide as the text, as tall as what's on it, and in the page's colours, so leave out `#set page` unless the user wants sheets of paper. The code can use the names of the page's sums and sheets: `Unit price` is `unit-price` in the code. An amount with a unit comes as its words, like "6 m", and a number with no unit comes as a number. A `.typ` file opens as its pages. This needs typst on the Mac (`brew install typst`). |
-| The page itself as a publication on paper: an article, a report, a paper in two columns, or a letter | A `typeset` code block at the page's end, with lines like `template: report`, `author: Jo Bloggs` and `date: today`. It shows the page's text as Typst sets it, with its sheets, charts and diagrams as drawings. Other lines it takes: `title:`, `paper: a4`, `columns: 2`, `font:`, `size: 11`, `contents: yes`, `numbered: yes`, `bibliography: works.bib`, and `from:`, `to:` and `closing:` for a letter. A line `Table: …` or `Figure: …` right under a part is its caption. `^name` at the caption's end names the part, and `[[#^name]]` in the text reads as its number. This needs typst on the Mac. |
+| The page itself as a publication on paper: an article, a report, a paper in two columns, or a letter | A `typeset` code block at the page's end, with lines like `template: report`, `author: Jo Bloggs` and `date: today`. It shows the page's text as Typst sets it, with its sheets, charts and diagrams as drawings. Other lines it takes: `title:`, `subtitle:`, `abstract:`, `paper: a4` (or `a5`, `a3`, `us-letter`, `us-legal`), `columns: 2`, `font:`, `size: 11`, `contents: yes`, `numbered: yes`, `bibliography: works.bib` (`[@key]` in the text cites one of its works), and `from:`, `to:` and `closing:` for a letter. A line `Table: …` or `Figure: …` right under a part is its caption. `^name` at the caption's end names the part, and `[[#^name]]` in the text reads as its number. This needs typst on the Mac. |
 | A picture | `![what it shows](picture.png)` on a line of its own. The path starts at the page's folder. A web address works too. |
 | A picture in a line of text, a list item or a heading | `![what it shows](picture.png)` anywhere in the line. It shows at its own size, or as wide as the text, and the words go on beside it. `[![build](badge.svg)](https://…)` is a picture that's a link. |
 | Pictures side by side, like a before and an after | A table with a picture in a cell, written as anywhere else, like `![before](before.png)`. Each picture shows in its cell, at its own size or as wide as its column. A cell can have words before or after its picture. |
@@ -131,15 +131,18 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | A video or a sound | `![what it is](walk.mov)` on a line of its own, as for a picture. `walk.mov#t=61,86` plays only from second 61 to second 86. |
 | Several pictures or files as a grid | A `gallery` code block. See below. |
 | A web page as a card, with its title, its description and its picture | `![what it is](https://julialang.org)` on a line of its own. Ladder gets the page. An address that ends as a picture's does, like `.png`, shows the picture. A bare address stays text. |
-| Another file, shown as it is | A `view` code block with the file's name in it, like `plan.pdf` beside the page, or its path. It shows a picture, a PDF file, a 3D model, a SolidCraft design (`.sc`, only shown: the button that goes to the file opens its editor. Each parameter of the design takes the value of the page's sum or sheet row that has its name, in SI units, and the file keeps its own), a video, a CSV file, a Markdown page or the page of an HTML file. Beside the block, one button makes a page, a model, a video, a picture or a PDF file fill the window, and another goes to the file. A line like `aspect: 16:9` under the name sets the shape of a page, a model or a video. A file that an extension shows with levels of its own, like a G-code file, takes a line like `level: g-code`, the name on the level's tag, to show the file at that level. |
+| Another file, shown as it is | A `view` code block with the file's name in it, like `plan.pdf` beside the page, or its path. It shows a picture, a PDF file, a 3D model, a SolidCraft design (`.sc`, only shown: the button that goes to the file opens its editor. Each parameter of the design takes the value of the page's sum or sheet row that has its name, in SI units, and the file keeps its own), a video, a sound, a CSV file, a log (`.jsonl`), a file of code, a zip, a Markdown page, a folder, or the page of an HTML file. A folder with a `project.cut` file shows as a video that is cut from clips, and one with a `project.art` file as a picture made of layers. Beside the block, one button makes a page, a model, a video, a picture or a PDF file fill the window, and another goes to the file. A line like `aspect: 16:9` under the name sets the shape of a page, a model or a video. A file that an extension shows with levels of its own, like a G-code file, takes a line like `level: g-code`, the name on the level's tag, to show the file at that level. |
 | A 2D shop drawing of a SolidCraft design, as a workshop gets it | A `shopdrawing` code block with the name of the `.sc` file in it. It shows the first sheet of the design's drawing: its views, dimensions, border and title block. `sheet: 2` under the name shows another sheet, `view: Front, Above Front` shows only those views with their dimensions, and `drawing: Welds` chooses one of several drawings by name. A design with no drawing shows SolidCraft's standard views, with no dimensions. The design takes the page's sums and sheet rows by parameter name, as in a `view` block, and the dimensions follow. This needs SolidCraft.app on the Mac. |
-| A picture of a SolidCraft design, or some of its bodies, as a photograph of the real part | A `render` code block with the name of the `.sc` file in it. Ladder renders the design on the Mac's graphics card with studio lights, reflections and a shadow on the page, and keeps the picture. `bodies: Housing, Clip*` under the name shows only those bodies, together, where `*` stands for any letters and a name with a comma goes in double quotes. `view: -35°, 22°` says where the camera is: degrees round the part from its front, and up from level. `aspect: 16:9` gives another shape than 3:2. A drag on the picture turns the part and writes the line `view:`. The block's motion mode button lets the user turn the part many times before Ladder renders the whole picture. The design takes the page's sums by parameter name, as in a `view` block. The picture can't be edited. This needs SolidCraft.app. |
+| A picture of a SolidCraft design, or some of its bodies, as a photograph of the real part | A `render` code block with the name of the `.sc` file in it. Ladder renders the design on the Mac's graphics card with studio lights, reflections and a shadow on the page, and keeps the picture. `bodies: Housing, Clip*` under the name shows only those bodies, together, where `*` stands for any letters and a name with a comma goes in double quotes. `view: -35°, 22°` says where the camera is: degrees round the part from its front, and up from level. A third angle rolls the camera. `zoom: 250%` shows the middle of the picture bigger. `aspect: 16:9` gives another shape than 3:2. `light: LED*, 3000K, 300` makes the bodies with those names give light, with a colour (a temperature, or one like `#ffaa44`) and a brightness. `studio: 40%` dims the studio lights, so that such a light shows. A drag on the picture turns the part and writes the line `view:`. The block's motion mode button lets the user turn the part many times before Ladder renders the whole picture. The design takes the page's sums by parameter name, as in a `view` block. The picture can't be edited. This needs SolidCraft.app. |
 | A 3D design that a program makes, with sizes from the page's sums | A `solidcraft` code block with a TypeScript program of SolidCraft's code mode. Each command is a function that takes one object, like `solid.box({length: plate_long, width: 50, height: 6})`, and a loop or a sum of the program's own places the parts. A name of the page's sums or sheet rows is a value in the program: a length in millimetres, an angle in degrees, any other number as it is. The block is the design, and its program is the level under it: the page shows the design, as a `view` block shows a `.sc` file, and the program shows only while the caret is in the block or the user clicks Program on the block's ladder. The design follows the page's numbers. A program that goes wrong keeps the last design, and a red toast says which line went wrong. `// aspect: 16:9` sets its shape. A button beside its top right corner writes the design as a `.sc`, STEP, STL or GLB file. This needs SolidCraft 0.67 or later. |
 | A web page that the user can use in the page | A `view` code block with the address in it, the name of an HTML file, or a page of HTML that starts with a tag. Ladder draws the page and runs its scripts. Use it only when the user must see a page work. Its scripts can read the page's sums: see `sums.md`. |
-| A 3D model, or anything else, that code makes from the page's sums | A `result` code block with Julia code in it, or the name of a Julia file beside the page. It shows what the last line comes to: the bytes of a .glb file as a 3D model, a `World` (UI.jl's 3D scene, with a sun and a sky; `World("town.glb")` reads a model) as a scene to fly through, a UI.jl node as itself, a table of Tables.jl (a DataFrame, a list of named tuples, a named tuple of columns) as the grid of a CSV file, with search, sorting and totals, and any other value as text. The code has the names of the page's sums, with their units, and runs again when they change: see `sums.md`. |
+| A 3D model, a video, or anything else, that code makes from the page's sums | A `result` code block with Julia code in it, or the name of a Julia file beside the page. It shows what the last line comes to: the bytes of a .glb file as a 3D model, a `World` (UI.jl's 3D scene, with a sun and a sky; `World("town.glb")` reads a model) as a scene to fly through, a UI.jl node as itself, a table of Tables.jl (a DataFrame, a list of named tuples, a named tuple of columns) as the grid of a CSV file, with search, sorting and totals, a `Video` in a player, and any other value as text. The code has the names of the page's sums, with their units, and runs again when they change: see `sums.md`. |
+| Something that moves, or that is explained in steps: a graph that draws itself, an arrow that goes from box to box, a 3D scene | A `result` code block with code that makes a `Video`. Ladder draws each frame, so nothing has to be rendered first. Read the file `code.md` in the folder of this skill before you write one. |
+| Something that no block shows | A kind of block of your own: a short Julia file beside the page says how it looks and what a click does. `code.md` has a whole one. |
+| A number that another page has | `@use "./prices.md"` in a row of a sheet. This page then follows the other page. See `code.md`. |
 | A footnote | `[^1]` in the text, and a line that starts with `[^1]:`. |
 | Words with a highlighter's colour behind them | `==the words==`. |
-| Another page | `[[name]]` links to the page `name.md`, wherever it is in the project. `[[name#Heading]]` goes to a heading of it, and `[[name|other words]]` shows other words. A Markdown link to a `.md` file works too. The user holds ⌘ and clicks the link. |
+| Another page | `[[name]]` links to the page `name.md`, wherever it is in the project. `[[name#Heading]]` goes to a heading of it, `[[#Heading]]` to a heading of this page, and `[[name|other words]]` shows other words. A Markdown link to a `.md` file works too. A link like `[the loop](src/queue.js#L12-L20)` opens a file with those lines selected. The user holds ⌘ and clicks the link. |
 | Cards that the user puts anywhere, with lines between them, like a mind map | A `canvas` code block. See below. |
 | A drawing of boxes, ovals, arrows and words | A `sketch` code block. See below. |
 | A field for each column of a table, to add a row | A `form` code block under the table. See below. |
@@ -147,14 +150,16 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | The rows of a file or of a server, as a table | A `load` code block. See below. |
 | What SQL gives from a SQLite database (`.db`, `.sqlite`, `.sqlite3`, `.db3`) | A `query` code block. See below. |
 | A button that writes a table into a file, or sends it to a server | A `save` code block under the table. See below. |
-| The to-do items, headings or other lines of every page in the folder | A `find` code block. With nothing in it, it lists each to-do item that isn't ticked. `what: headings` lists another kind of line, `with: plumber` keeps the lines that have those words, and `in: jobs` looks in the folder `jobs` beside the page. |
+| The to-do items, headings or other lines of every page in the folder | A `find` code block. With nothing in it, it lists each to-do item that isn't ticked. `what: headings` lists another kind of line, like `done items`, `bullets`, `quotes`, `tables`, `links` or `pictures`, or a kind of block, like `sheets`, `charts`, `diagrams` or `schedules`. `with: plumber` keeps the lines that have those words, and `in: jobs` looks in the folder `jobs` beside the page. |
 | A slider that shows the page on another day | A `day` code block with nothing in it. The calendars, time logs, schedules and boards of the page show the day that the user chooses. In a git repository, the text shows its past too. |
-| A plan to measure from: a page of a PDF, or a picture | A `takeoff` code block with the lines `plan: plan.pdf`, `page: 1` and `scale: 1:100`. The user counts and measures on the plan, and Ladder writes the measures into the block. |
-| A part of another page, which the user can change in this page | `![[name#Heading]]` on a line of its own shows the heading and the lines under it from the page `name.md`. `![[name#table 2]]` shows its second table, and `![[name]]` the whole page. What the user types there changes `name.md`. |
+| A plan to measure from: a page of a PDF, or a picture | A `takeoff` code block with the lines `plan: plan.pdf`, `page: 1` and `scale: 1:100`. The user counts and measures on the plan, and Ladder writes the measures into the block. A line like `count | Power point`, `length | Cable` or `area | Floor tiles` is a measure, and the indented lines under it are its points on the plan. Don't write the points yourself. A sheet under the block uses a measure by its name, like `floor tiles / 0.36m^2`. |
+| A part of another page, which the user can change in this page | `![[name#Heading]]` on a line of its own shows the heading and the lines under it from the page `name.md`. `![[name#table 2]]` shows its second table, `![[name#board]]` its first `board` block, and `![[name]]` the whole page. The kinds are paragraph, heading, list, quote, table, code, picture and the language of a block. `![[name#^tiles]]` shows the block whose last line ends in `^tiles`, a name that the page doesn't show. `![[name#Heading|collapsed]]` starts as one line that the user opens. What the user types there changes `name.md`. |
 
 Ladder draws HTML only on lines of its own, as in the table above, and in a `view` block. Use it only for what Markdown has no form for.
 
-The user can show a page as slides, one part at a time, with ⌃⌘⇧P. Each heading of level 1 or 2 starts a slide, and so does a line of `---`.
+The user can show a page as slides, one part at a time, with ⌃⌘⇧P. Each heading of level 1 or 2 starts a slide, and so does a line of `---`. The command Show As App, in the palette that ⌘⇧P opens, shows the page alone in a window of its own. So a page with a few sliders, a chart or a board can be a small tool that the user leaves open.
+
+Ladder's own example pages show each part of a page in use. They are in `~/Library/Application Support/Ladder/Welcome/`: start with `welcome.md`. Read them, and don't change them.
 
 ### Diagrams
 
@@ -241,7 +246,7 @@ timeline
 ```
 ````
 
-A `d2` code block is a diagram in the language of D2 (d2lang.com). Use it for how the parts of a system connect. Each line names a shape (`api: API`), or joins shapes with `->`, `<-`, `<->` or `--`, with a label after a colon. Shapes in braces are in a container, and `a.b` names the shape `b` in the container `a`. `direction` is `right`, `left`, `up` or `down`. A shape can be `{shape: person}`, `cylinder`, `queue`, `hexagon`, `cloud`, `page`, `document`, `diamond`, `oval`, `circle`, `package`, `step`, `callout`, `stored_data`, `parallelogram`, `sql_table` or `class`, and `style.fill`, `style.stroke` or `style.stroke-dash` change its look. `${name}` shows the value that a sum in a line of text or a row of a sheet on the page gives the name `name`. Ladder doesn't draw `layers`, `scenarios`, `steps`, globs or icons, so do not use them.
+A `d2` code block is a diagram in the language of D2 (d2lang.com). Use it for how the parts of a system connect. Each line names a shape (`api: API`), or joins shapes with `->`, `<-`, `<->` or `--`, with a label after a colon. Shapes in braces are in a container, and `a.b` names the shape `b` in the container `a`. `direction` is `right`, `left`, `up` or `down`. A shape can be `{shape: person}`, `cylinder`, `queue`, `hexagon`, `cloud`, `page`, `document`, `diamond`, `oval`, `circle`, `package`, `step`, `callout`, `stored_data`, `parallelogram`, `sql_table` or `class`, and `style.fill`, `style.stroke` or `style.stroke-dash` change its look. `${name}` shows the value that a sum in a line of text or a row of a sheet on the page gives the name `name`. Ladder doesn't draw `layers`, `scenarios`, `steps`, globs or icons, so do not use them. The block gives the page two tables: its shapes, and its connections. A `filter` or a `chart` block reads them by the heading over the diagram: `from: System` or `from: System connections`.
 
 ````
 ```d2
@@ -259,6 +264,8 @@ customer -> cloud.api: HTTPS
 ````
 
 ### Sums
+
+The page works itself out from the top down. A sum, a sheet or the code of a `result` block can use only the names that the parts above it give. So put the numbers first, and what uses them further down. A SolidCraft design is the exception: it takes the numbers of the whole page. `code.md` lists what gives names, and says how a page uses the values of another page.
 
 A `sheet` is a list of rows. Each row is a name, `=`, and a number or a sum. A sum can use the names of the rows above it. A number can have a unit, like `12m` or `2hr`. Ladder shows what each row comes to, and the user can change any number.
 
@@ -283,7 +290,9 @@ Litres = area * 2 / (16m^2 / litre) = 6litre
 ```
 ````
 
-- A row can use the rows of the sheets above it, a measure of a `takeoff` by its name, and a task of a `timelog`, which is the hours of that task.
+- A row can use the rows of the sheets above it, the sums in the text above it, a measure of a `takeoff` by its name, and a task of a `timelog`, which is the hours of that task. Under the `view` block of a design in `bracket.sc`, it can use `bracket.mass`, `bracket.volume`, `bracket.area` and `bracket.size`.
+- `width in cm` shows a value in another unit, and `price in AUD` changes money at the rate of the day.
+- `Prices = @use "./prices.md"` loads another page. A row under it uses a value of that page, like `prices.paint_each * 3`. `@use("./solar.jl").route(2, 3)` calls a function of a Julia file.
 - A sheet whose opening line is ```` ```sheet kpi ```` holds the page's KPIs: the numbers that matter most, like `Speed` or `Ship itself >= battery mass`. Each row is a name from the page, an expression, or a name of its own with an expression. Put it at the end of the page. While it's off the screen, Ladder shows its rows in a bar at the foot of the window, with how much each one changed. Give a page one only when the user wants to watch some of its numbers while they change others.
 
 A `spreadsheet` is a grid. Column letters and row numbers name the cells, and a cell that starts with `=` is a formula.
@@ -405,7 +414,7 @@ title: Sales and costs
 ```
 ````
 
-`kind` is `bars`, `lines`, `pie`, `doughnut`, `heatmap`, `ridgeline`, `violin`, `box plot`, `waffle`, `slope`, `treemap`, `sunburst` or `sparkline`. `show: Sales` draws only that column. `by: Month` names the column whose words name the bars. `from: Budget` draws the first table under the heading "Budget". `from: Budget, Costs` draws both tables in one chart, and rows with the same name, like the same month or the same year, go in the same place. Use it to put the lines of two sheets over the same range in one chart, rather than writing their sums again. A chart under a `filter` or a `load` block draws the rows that the block shows. To draw numbers that are in no table, put the rows in the block, under an empty line, with a `|` between the cells and the names of the columns in the first row. Do not draw two measures with different units in one chart. Bars and lines name their axes: the heading of the column that names the bars goes under the chart, and the name of the one column drawn goes at the top of the numbers. A chart of several columns shows their names over it instead. `x: Batch size` and `y: Tokens a second` name the axes, and `x: none` or `y: none` takes a name away. Give each axis a name that says what it measures, in the headings or in these lines. `colours: Heating = red, Cooling = #2a78d6` gives a column, or a row of a pie or a waffle, its colour. A treemap, a sunburst and a doughnut take the names of their groups, like `colours: Europe = blue`. A slope chart takes the names of its rows, and draws only those rows in colour. A heatmap, a ridgeline, a violin chart and a box plot have one colour, with no name: `colours: green`. A colour is one of the chart's own (blue, orange, teal, yellow, pink, green, purple, red) or a CSS colour. Leave the line out unless the colours mean something, like red for heating and blue for cooling: the chart's own colours are chosen so that each can be told from the others.
+`kind` is `bars`, `lines`, `pie`, `doughnut`, `heatmap`, `ridgeline`, `violin`, `box plot`, `waffle`, `slope`, `treemap`, `sunburst` or `sparkline`. `show: Sales` draws only that column. `by: Month` names the column whose words name the bars. `from: Budget` draws the first table under the heading "Budget". `from: Budget, Costs` draws both tables in one chart, and rows with the same name, like the same month or the same year, go in the same place. Use it to put the lines of two sheets over the same range in one chart, rather than writing their sums again. A chart under a `filter` or a `load` block draws the rows that the block shows. To draw numbers that are in no table, put the rows in the block, under an empty line, with a `|` between the cells and the names of the columns in the first row. Do not draw two measures with different units in one chart. A chart of a sheet draws only the rows in one unit: the unit that the most rows have. `unit: kg` draws the rows in kilograms instead, and `unit: none` the plain numbers. `show: Hull cost, Battery pack` draws only those rows. Bars and lines name their axes: the heading of the column that names the bars goes under the chart, and the name of the one column drawn goes at the top of the numbers. A chart of several columns shows their names over it instead. `x: Batch size` and `y: Tokens a second` name the axes, and `x: none` or `y: none` takes a name away. Give each axis a name that says what it measures, in the headings or in these lines. `colours: Heating = red, Cooling = #2a78d6` gives a column, or a row of a pie or a waffle, its colour. A treemap, a sunburst and a doughnut take the names of their groups, like `colours: Europe = blue`. A slope chart takes the names of its rows, and draws only those rows in colour. A heatmap, a ridgeline, a violin chart and a box plot have one colour, with no name: `colours: green`. A colour is one of the chart's own (blue, orange, teal, yellow, pink, green, purple, red) or a CSS colour. Leave the line out unless the colours mean something, like red for heating and blue for cooling: the chart's own colours are chosen so that each can be told from the others.
 
 A `heatmap` shades a square for each number, darker for a bigger one. When the rows are named by days, like `2025-03-18` or `18 Mar 2025`, it is a calendar: a square for each day, a column for each week from Monday to Sunday, and the first column of numbers. Rows of the same day add up, and the line over it gives the total, so use it for numbers that add up, like hours, runs or commits. Days more than 53 weeks apart get a calendar for each year. A heatmap of a table whose rows aren't days has a square for each cell of numbers, with the number in it.
 
@@ -485,7 +494,7 @@ email: hello@example.com
 ```
 ````
 
-The first line of a contact is its name. Each other line is a label, a colon and a value. The labels are `role`, `company`, `email`, `phone` (or `mobile`, `work`, `home`, `fax`), `address`, `web`, `photo` and `note`. A label can be there more than once. Any other label, like `ABN: 12 345 678 901`, shows as a row with the label and the value. `photo:` is the path of a picture, from the page's folder. `kind: company` makes the contact a company. An empty line ends a contact, and the next line is the name of the next one. Write only what you know. The user can add the rest in the card.
+The first line of a contact is its name. Each other line is a label, a colon and a value. The labels are `role`, `company`, `email`, `phone` (or `mobile`, `work`, `home`, `fax`), `address`, `web`, `photo` and `note`. A label can be there more than once. Any other label, like `ABN: 12 345 678 901`, shows as a row with the label and the value. `photo:` is the path of a picture, from the page's folder. `kind: company` makes the contact a company. For many people, make `show: table` the block's first line, with an empty line after it: the block then shows a table with a row for each. An empty line ends a contact, and the next line is the name of the next one. Write only what you know. The user can add the rest in the card.
 
 ### A gallery
 
@@ -501,11 +510,12 @@ in: screenshots
 
 ### A calendar
 
-A `calendar` code block shows one month as a grid of days, from Monday to Sunday. It shows three kinds of thing on their days:
+A `calendar` code block shows one month as a grid of days, from Monday to Sunday. It shows four kinds of thing on their days:
 
 - A `- [ ]` item of the page that has a day in its text, written like `2026-11-25`. The user ticks it in the calendar, and drags it to another day.
 - A line of the block that has a day, a `|` and some words. This is an event.
 - Each task of the page's `schedule` block, on the working days that it runs.
+- The hours of the page's `timelog` blocks.
 
 ````
 - [ ] Order the tiles 2026-11-20
@@ -540,6 +550,8 @@ The user can change each line on the map itself, so read the block again after t
 - Two buttons change the zoom, and Ladder writes the `zoom` line.
 - A drag moves the map, and Ladder writes the `centre` line.
 - A click moves the pin, and Ladder writes the point's latitude and longitude as the first line, like `-33.85930, 151.21320`.
+
+The map also has a blue pin for the address of each `contact` on the page, and for a line `address:` in the page's front matter. A `map` block with no place shows all of those together.
 
 The first picture of a place needs the network.
 
@@ -633,8 +645,8 @@ to: big orders.csv
 ```
 ````
 
-- `load` shows the rows of a file, or of a server when `from` is a web address. `at: data.orders` names the list in a JSON file. `key: orders-api` names a password in the user's Keychain, which Ladder sends to the server. The page holds only the name.
-- `filter` shows only the rows that meet every `where` line. A `from` line can name its rows: a CSV, TSV or JSON file or a SQLite database beside the page, or the heading that a table of the page is under, like `from: Costs`. For a database, `at: orders` names the table, and with no `at` it reads the first table. A condition is `is` or `is not` with values, `has` or `has no` with letters, `>`, `<`, `>=` or `<=` with a number or a day like 2026-11-21, `is empty`, `is not empty`, `starts with` or `ends with`. Capitals don't count. In a JSON file, a key inside an object is a column with a dot, like `customer.city`.
+- `load` shows the rows of a file, or of a server when `from` is a web address. `at: data.orders` names the list in a JSON file. `key: orders-api` names a password in the user's Keychain, which Ladder sends to the server. The page holds only the name. `refresh: every hour`, `every 30 minutes` or `daily` asks the server again when the rows are older than that. `as: csv` says what the server sends when Ladder guesses wrong: `csv`, `tsv` or `json`.
+- `filter` shows only the rows that meet every `where` line. A `from` line can name its rows: a CSV, TSV or JSON file, a log with a JSON object on each line (`.jsonl`, `.ndjson`) or a SQLite database beside the page, or the heading that a table of the page is under, like `from: Costs`. For a database, `at: orders` names the table, and with no `at` it reads the first table. A condition is `is` or `is not` with values, `has` or `has no` with letters, `>`, `<`, `>=` or `<=` with a number or a day like 2026-11-21, `between 100 and 500`, `not between`, `before` or `after` a day, `is empty`, `is not empty`, `starts with` or `ends with`. Capitals don't count. In a JSON file, a key inside an object is a column with a dot, like `customer.city`, and `at: data.orders` names the list.
 - `query` runs SQL on a SQLite database and shows the rows that it gives. `from: shop.db` names the database. Each line that has no word and colon in front of it is SQL, so the SQL can take several lines. `where`, `sort` and `show` lines work on the rows that the SQL gives, as in a filter. Ladder opens the database for reading only, so SQL that would change it fails and the block says so. Ladder asks again when the database changes. A chart, a filter or a save block under it uses its rows.
 
   ````
@@ -646,7 +658,7 @@ to: big orders.csv
   sort: spent, largest first
   ```
   ````
-- `save` writes the rows of the table above it into a file, when the user clicks its button. The end of the file's name says how: `.csv`, `.tsv` or `.json`. When `to` is a web address, it sends the rows to that server as JSON. `method: PUT` and `key: …` say how.
+- `save` writes the rows of the table above it into a file, when the user clicks its button. The end of the file's name says how: `.csv`, `.tsv` or `.json`. A line like `as: json` says it instead. When `to` is a web address, it sends the rows to that server as JSON. `method: PUT` (or `PATCH`, and `POST` without the line) and `key: …` say how.
 - `form` shows a field for each column of the table above it, and adds a row to the table. `title: New job` is the words at its top, and `to: Jobs` adds the rows to the first table under the heading Jobs. A column of days like 2026-11-25 gets a field with a month to click in, a column of Yes and No gets a box to tick, a column of a few words that come again and again gets a chooser with those words, and a column of numbers or times takes only those. A table with no rows yet can't say what its columns hold, so add a line for each column that isn't words: `Due: day`, `Start: time`, `Price: number`, `Paid: yes/no`, or `Status: Quote, Booked, Done` for the words of a chooser.
 
 ### Columns
@@ -699,7 +711,12 @@ length(rooms) == 4
 ````
 
 - Each line is one Julia expression that comes to `true` or `false`. A blank line and a line that starts with `#` are no check.
-- The lines can use the names of the page's `sheet` rows and of its `julia` blocks. A `julia` block's names exist only after the user runs the block.
+- The lines can use every name that the page gives: the rows of its sheets, its sums, what its `result` blocks make, and its `julia` blocks. A row like `Wall length` is `wall_length` here. A `julia` block's names exist only after the user runs the block.
+- The lines can have units, like `span >= 4m`.
+
+### Blocks that extensions add
+
+An extension of Ladder adds kinds of block and of file: floor plans (`archlang`), circuit boards (`tscircuit`), beams and frames (`beam`), stress in a solid part (`fea`), prints for a 3D printer (`slice`) and more. The page shows such a block as code when the user doesn't have the extension. The list under Extensions in `~/Library/Application Support/Ladder/Welcome/settings/startup.md` says which ones the user has: a ticked box is on. The link of each goes to its folder, whose `README.md` says how to write its blocks. If the folder has a `skill` folder, read `skill/SKILL.md` in it first.
 
 ### Code that runs
 

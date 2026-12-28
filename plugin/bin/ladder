@@ -26,7 +26,7 @@ Usage:
       Wait until the user presses "Nudge" in Ladder. Then print the lines that
       the user changed in the file, and stop.
       --as <name>          What Ladder calls you on its Nudge button. The button
-                           shows the logo of Claude, Grok, Codex or Gemini. Without
+                           shows the logo of Claude, Grok, Codex or Antigravity. Without
                            it, the name is Claude in Claude Code and Grok in Grok.
       --timeout <seconds>  Stop waiting after this long. The exit code is then 2.
 

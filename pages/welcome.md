@@ -446,7 +446,7 @@ A sum that is one number has a line of dashes under what it shows, like the 16m 
 
 While a sum shows its code, put the caret in the code and press ⌘Return. A box under the code shows what the sum comes to, as it does for a `julia` block. Select part of the code first, like the `l` of \!`wall_area = l * h`, to see what only that part comes to. The box goes when the caret leaves the sum.
 
-A sum can use the rows of every sheet of the page, with a `_` for each space in a row's name: \!`wall_length` shows !`wall_length`, from the sheets above.
+A sum can use the rows of every sheet above it on the page, with a `_` for each space in a row's name: \!`wall_length` shows !`wall_length`, from the sheets above.
 
 A sum that is only a name, like \!`wall_length`, shows the value of that name. The mouse is a hand over that value. Click it to go to the part of the page that gives the name its value: a sum, a row of a sheet or the code of a `julia` block. Ladder selects that part. The farm above costs !`farm_cost`: click that, and the sum of the farm's cost is selected. ⌘⌥← comes back to where you clicked.
 
