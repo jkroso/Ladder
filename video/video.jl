@@ -52,7 +52,7 @@
 @use "github.com/jkroso/UI.jl" Box Row Column width height GrowType Alignment with_theme
 @use "github.com/jkroso/UI.jl/Interface/abstract" dark
 
-export Video, Frame, Beats, early, smooth, over, mix, seconds, frame_count, LOOK, looked, reach
+export Video, Frame, Beats, early, smooth, bezier, over, mix, seconds, frame_count, LOOK, looked, reach
 
 """
 The colours that a part of a frame has when it names none: light text, as on a
@@ -137,6 +137,21 @@ end
 
 "0 up to 0, 1 from 1 on, and between them a rise that starts and ends gently"
 smooth(x::Real) = x <= 0 ? 0.0 : x >= 1 ? 1.0 : x^3 * (x * (6x - 15) + 10)
+
+"A cubic Bézier easing for over. The two handles control how fast a move starts and ends."
+function bezier(x1, y1, x2, y2)
+  0 <= x1 <= 1 && 0 <= x2 <= 1 || throw(ArgumentError("Time handles must be between 0 and 1"))
+  curve(t, a, b) = 3t*(1-t)^2*a + 3t^2*(1-t)*b + t^3
+  function ease(x)
+    0 < x < 1 || return clamp(x, 0, 1)
+    lo, hi = 0.0, 1.0
+    for _ in 1:30
+      t = (lo+hi)/2
+      curve(t, x1, x2) < x ? (lo = t) : (hi = t)
+    end
+    curve((lo+hi)/2, y1, y2)
+  end
+end
 
 "How far the time `t` is through the part that starts at `start` and is `long`: from 0 to 1, with a gentle start and end unless `ease` says otherwise"
 over(t::Time, start::Time, long::Time=1s; ease=smooth) = ease(clamp((seconds(t) - seconds(start)) / seconds(long), 0.0, 1.0))

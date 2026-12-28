@@ -12,13 +12,13 @@ using namespace metal;
 using namespace raytracing;
 
 struct Uniforms {
-  float4 eye;      // where the camera is
+  float4 eye;      // camera position and lens radius (zero for a pinhole)
   float4 right;    // a step of half the picture's width, one unit ahead of the camera
   float4 up;       // a step of half its height
-  float4 forward;  // the way the camera looks
+  float4 forward;  // the way the camera looks and focus distance
   float4 ground;   // the colour of the ground, and in w the height it lies at
-  float4 zenith;   // the light of the studio's walls straight up
-  float4 horizon;  // and at the height of the part
+  float4 zenith;   // studio light straight up, and in w the dither amplitude in 8-bit steps
+  float4 horizon;  // and at the height of the part. Set w to 1 to show this colour behind the part.
   uint width, height;
   uint done;       // rays that each pixel has had before this run
   uint samples;    // rays for each pixel in this run
@@ -554,6 +554,15 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
     float sy = 1 - (float(at.y) + 0.5f + jy * 0.75f) / float(u.height) * 2;
     float3 from = u.eye.xyz;
     float3 d = normalize(u.forward.xyz + sx * u.right.xyz + sy * u.up.xyz);
+    if (u.eye.w > 0) {
+      // All rays for the same image point meet on the focal plane.
+      float2 lens = r2_point(sample_idx, fract(jitter_shift.yx + float2(0.37f, 0.73f)));
+      float angle = 2 * PI * lens.y;
+      float3 axis = cos(angle) * normalize(u.right.xyz) + sin(angle) * normalize(u.up.xyz);
+      float3 offset = u.eye.w * sqrt(lens.x) * axis;
+      from += offset;
+      d = normalize(d * (u.forward.w / dot(d, u.forward.xyz)) - offset);
+    }
     float3 carried = float3(1);   // how much of the light that this ray finds will reach the eye
     float3 got = float3(0);
     float odds = 0;               // how likely the surface before was to send the ray this way
@@ -629,7 +638,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
       }
 
       Surface s;
-      float clear = 0, bends = 1.5f, scatter = 0;
+      float clear = 0, bends = 1.5f, scatter = 0, fibre_radius = 0;
       bool entering = true;
       float3 tint = float3(1);
       if (on_ground) {
@@ -648,6 +657,7 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
         s.rough = clamp(m.more.x, 0.02f, 1.0f);
         s.coat = m.more.y;
         clear = m.more.z; bends = max(m.more.w, 1.0001f); tint = m.colour.xyz; scatter = m.glow.w;
+        fibre_radius = max(0.0f, -m.more.w);
         if (step == 0) {
           met = true;
           hit_n = s.n;
@@ -959,6 +969,20 @@ kernel void trace(uint2 at [[thread_position_in_grid]],
           float3 on_lamp = lamps[i].centre.xyz + a * lamps[i].across.xyz + b * lamps[i].down.xyz;
           float3 l = on_lamp - start; float dist = length(l); l /= dist;
           float tilt = -dot(l, facing(lamps[i]));
+          // Forward scattering through a strand. The first and third corners
+          // run along the hair. Start the shadow ray beyond its own diameter.
+          if (fibre_radius > 0 && tilt > 0 && dot(l, v) < 0) {
+            uint base = 3 * h.triangle;
+            float3 tangent = normalize(float3(corners[base+2]) - float3(corners[base]));
+            float across = length(cross(l, tangent));
+            float skip = min(2.4f * fibre_radius / max(across, 0.1f), 0.99f * dist);
+            float width = max(s.rough, 0.10f);
+            float longitudinal = dot(tangent, l + v) / width;
+            float lobe = across * exp(-0.5f * longitudinal * longitudinal) * smoothstep(0.0f, 0.8f, -dot(l,v));
+            float3 through = let_through(u, part, p + skip*l, l, dist - skip);
+            got += carried * through * pow(tint, float3(0.25f)) * glow(lamps[i], a, b)
+              * (lobe * tilt * area(lamps[i]) / (2.5066f * width * picked * dist * dist));
+          }
           if (tilt <= 0 || dot(l, s.flat) <= 0) continue;
           float mine;
           float3 share = passed(s, v, l, mine);
@@ -1270,6 +1294,10 @@ kernel void resolve(uint2 at [[thread_position_in_grid]],
   }
   // The light that the part sends to this pixel. A pixel is as solid as the share of its rays that the part stopped.
   // A clear body stops few, but a lamp's reflection in it is bright: such a pixel is as solid as that light needs.
+  if (u.horizon.w > 0) {
+    rgb += (1.0f - cov) * u.horizon.xyz;
+    cov = 1.0f;
+  }
   float3 own = saturate(pressed(rgb * u.exposure));
   float part = max(cov, most_of(own));
   float3 colour = part > 0 ? screen(own / part) : float3(0);
@@ -1283,7 +1311,12 @@ kernel void resolve(uint2 at [[thread_position_in_grid]],
   dark *= smoothstep(0.0f, 0.2f * min(size.x, size.y), edge);
   float solid = saturate(part + dark);
   float3 out = u.weighted == 1 ? colour * part : solid > 0 ? colour * (part / solid) : float3(0);
-  uint3 c = uint3(round(saturate(out) * 255));
+  // Break up contours before rounding. A fixed triangular dither at each
+  // pixel keeps still frames still, and a shared RGB offset avoids colour noise.
+  uint bits = mixed(pixel);
+  float noise = (float(bits & 65535u) - float(bits >> 16)) / 65536.0f;
+  float dither = u.zenith.w * noise * solid;
+  uint3 c = uint3(round(clamp(out * 255.0f + dither, 0.0f, 255.0f)));
   picture[pixel] = c.x | (c.y << 8) | (c.z << 16) | (uint(round(solid * 255)) << 24);
 }
 """

@@ -1,0 +1,104 @@
+# julia --project=. test/video_scene_test.jl
+@use Test: @test, @testset, @test_throws
+@use Colors: red, green, blue
+@use "../video/scene" Scene Camera Floor AreaLight Lathe Material Fur
+@use "../video/scene" => Scenes
+@use "../video/plane" Plane RadialGradient
+@use "../video/video" Video bezier
+@use "../video/video_draw" pixels
+@use "github.com/jkroso/Font.jl" ["units" px]
+@use "github.com/jkroso/Units.jl" s
+
+@testset "Radial shading on a plane" begin
+  @test_throws ArgumentError RadialGradient((0,0), 1, :blue)
+  @test_throws ArgumentError RadialGradient((0,0), 0, :blue, :white)
+  v = Video((200px,100px,1s)) do t
+    Plane(x=(-2,2), y=(-1,1), width=200px,
+      RadialGradient((0,0), 1, "#ff0000", "#0000ff"))
+  end
+  frame = pixels(v[0s])
+  @test red(frame[50,100]) > 0.95
+  @test blue(frame[50,10]) > 0.95
+  @test blue(frame[50,125]) ≈ 0.5 atol=0.04
+  @test blue(frame[25,100]) ≈ 0.5 atol=0.04
+  @test_throws ArgumentError RadialGradient((0,0), 1, :blue, :white, grain=-1)
+  @test_throws ArgumentError RadialGradient((0,0), 1, :blue, :white, opacity=0.5, grain=0.1)
+  # On a flat patch, grain must vary the grey without tinting or shifting it.
+  background = Video((128px,128px,1s)) do t
+    Plane(width=128px, RadialGradient((0,0), 1, "#202020", "#202020", grain=0.08))
+  end
+  patch = pixels(background[0s])
+  @test patch == pixels(background[1s])
+  @test all(c -> red(c) == green(c) == blue(c), patch)
+  levels = 255 .* red.(patch)
+  @test minimum(levels) < 32 < maximum(levels)
+  @test 0.3 < sum(abs, levels .- 32) / length(patch) < 1.5
+  @test 255 * sum(red, patch) / length(patch) ≈ 32 atol=0.15
+end
+
+@testset "Curved strands and per-frame sampling" begin
+  dye = Material((0.23,0.1,0.04))
+  guide(i) = ((0,0,0), (0,0.5,0.1), (0,1,0.3))
+  hairs(seed) = Fur(guide, 1, material=dye, radius=0.01, spread=0.04, strands=3, seed=seed)
+  @test_throws ArgumentError Fur(guide, 0, material=dye, radius=0.01, spread=0.04)
+  @test_throws ArgumentError Fur(guide, 1, material=dye, radius=-1, spread=0.04)
+  @test_throws ArgumentError Fur(guide, 1, material=dye, radius=0.01, spread=0.04, taper=1.1)
+  function mesh(fur)
+    positions, directions = Float32[], Float32[]
+    Scenes.mesh!(positions,directions,fur)
+    positions, directions
+  end
+  fur = hairs(7)
+  points, normals = mesh(fur)
+  @test length(points) == length(normals) == 3 * 4 * 4 * 2 * 9
+  @test all(isfinite, points)
+  @test all(n -> sum(abs2,n) ≈ 1, eachcol(reshape(normals,3,:)))
+  @test mesh(hairs(7)) == (points,normals)
+  @test first(mesh(hairs(8))) != points
+  cam = Camera(position=(0,0.5,2), target=(0,0.5,0))
+  light = AreaLight((1,2,-2), width=1)
+  @test_throws ArgumentError Scene(cam, fur, light, bounces=-1)
+  @test_throws ArgumentError Scene(cam, fur, light, environment=(0,0,-1))
+  if Sys.isapple() && Scenes.Trace.traces(Scenes.Trace.card())
+    frame(seed) = Scenes.picture(Scene(cam,fur,light, seed=seed, bounces=2, environment=(0.02,0.03,0.04)),96,96,4)
+    a = frame(29)
+    @test a === frame(29)
+    @test a != frame(30)
+    @test a == frame(29)
+    @test a[1] >> 24 == 0xff
+  end
+end
+
+@testset "Camera, timing and turned surfaces" begin
+  move = bezier(0.38, 0, 0.21, 1)
+  @test move(0) == 0 && move(1) == 1
+  @test move(0.34625) ≈ 0.5 atol=1e-7
+  @test_throws ArgumentError bezier(-1,0,0,1)
+  @test_throws ArgumentError Camera(position=(0,0,0))
+  @test_throws ArgumentError Camera(position=(0,0,2), focus=(0,0,3))
+  camera = Camera(position=(0,1,4), target=(0,1,0), lens=0.02, focus=(0,1,1))
+  @test camera.focus == 3
+  material = Material((0.85,0.02,0.01), coat=0.2)
+  @test_throws ArgumentError Lathe([(0,0),(0,1)], material=material)
+  cylinder = Lathe([(0,0),(1,0),(1,2),(0,2)], material=material, segments=16)
+  points, normals = Float32[], Float32[]
+  Scenes.mesh!(points, normals, cylinder)
+  @test length(points) == length(normals) == 16 * 4 * 9
+  @test all(isfinite, normals)
+  @test all(n -> sum(abs2,n) ≈ 1, eachcol(reshape(normals,3,:)))
+  @test_throws ArgumentError Scene(camera, cylinder)
+  lamp = AreaLight((0,4,3), width=3)
+  @test_throws ArgumentError Scene(camera, lamp)
+  @test_throws ArgumentError Scene(camera, cylinder, lamp, samples=0)
+  if Sys.isapple() && Scenes.Trace.traces(Scenes.Trace.card())
+    film = Video((160px,90px,1s)) do t
+      Scene(camera, cylinder, Floor(material=material), lamp, samples=4)
+    end
+    frame = pixels(film[0s])
+    @test red(frame[45,80]) > 2green(frame[45,80])
+    # Replace the cached picture. Rendering the same pose again must not
+    # introduce fresh grain, even after drawing at a different resolution.
+    @test size(pixels(film[0s], scale=2)) == (180,320)
+    @test frame == pixels(film[1s])
+  end
+end

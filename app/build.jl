@@ -27,6 +27,7 @@ using Kip
 @use "../blocks/map" => Maps
 @use "../web/hiddenpage" => Hidden
 @use "../pdf/bridge" => PDFBridge
+@use "../video/build_metal" => MetalBuild
 
 include("bundle.jl")
 
@@ -61,7 +62,9 @@ function build_ladder(; install::Bool=false,
     Hidden.compile(hider)
     pdf_bridge = joinpath(mktempdir(), "pdf-bridge")
     PDFBridge.compile(pdf_bridge)
-    append!(helpers, (transcriber, mapper, hider, pdf_bridge))
+    metal = joinpath(mktempdir(), MetalBuild.MetalSurface.LIBRARY)
+    MetalBuild.compile(metal, bundled=true)
+    append!(helpers, (transcriber, mapper, hider, pdf_bridge, metal))
   end
   # CFBundleDocumentTypes tells macOS that the app opens Markdown and PDF files, so the Finder lists it under Open With.
   # Its rank is Alternate, so it doesn't take files from another app until you ask it to on the settings page.

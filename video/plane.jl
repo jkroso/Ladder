@@ -20,14 +20,16 @@
 # plane. Ladder's own maths sets both: see blocks/math.jl.
 
 @use Skia
+@use Random: Xoshiro
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use "github.com/jkroso/Font.jl" ["units" px]
+@use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
 @use "github.com/jkroso/UI.jl" Box width height SemanticUI ConcreteRect describe draw
 @use Colors: Colorant, RGBA, red, green, blue, alpha, @colorant_str
 @use "../blocks/math" => TeX
 
-export Plane, Axes, Grid, Graph, Curve, Area, Bars, Line, Arrow, Dot, Circle, Polygon, Label, Maths, COLOURS, riemann, shade
+export Plane, RadialGradient, Axes, Grid, Graph, Curve, Area, Bars, Line, Arrow, Dot, Circle, Polygon, Label, Maths, COLOURS, riemann, shade
 
 "The colours that a part can name. They're made for a dark stage."
 const COLOURS = Dict{Symbol,Colorant}(
@@ -157,16 +159,21 @@ fill_shape(ctx, points, colour) = begin
 end
 
 "Fill the circle round (`x`, `y`) on the canvas. `glow` is how far a soft light goes round it."
-disc(ctx, x, y, r, colour; glow=0) = begin
+disc(ctx, x, y, r, colour; glow=0, blur=0) = begin
   paint = Skia.sk_paint_new()
   Skia.sk_paint_set_antialias(paint, true)
   if glow > 0
     Skia.sk_paint_set_color(paint, sk_color(shade(colour, 0.55)))
-    blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, Float32(glow / 2), true)
-    Skia.sk_paint_set_maskfilter(paint, blur)
+    halo = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, Float32(glow / 2), true)
+    Skia.sk_paint_set_maskfilter(paint, halo)
     Skia.sk_canvas_draw_circle(ctx, Float32(x), Float32(y), Float32(r * 1.2), paint)
     Skia.sk_paint_set_maskfilter(paint, C_NULL)
-    Skia.sk_maskfilter_unref(blur)
+    Skia.sk_maskfilter_unref(halo)
+  end
+  if blur > 0
+    mask = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, Float32(blur), true)
+    Skia.sk_paint_set_maskfilter(paint, mask)
+    Skia.sk_maskfilter_unref(mask)
   end
   Skia.sk_paint_set_color(paint, sk_color(colour))
   Skia.sk_canvas_draw_circle(ctx, Float32(x), Float32(y), Float32(r), paint)
@@ -182,6 +189,72 @@ sampled(s::Spot, f, a, b, n) = [place(s, f(a + (b - a) * i / n)) for i in 0:n]
 abstract type Part end
 
 put(ctx, s::Spot, ::Nothing) = nothing
+
+"Fill the plane from centre to radius. A little grain softens banding on opaque backgrounds."
+struct RadialGradient <: Part
+  centre::Tuple{Float64,Float64}
+  radius::Float64
+  colours::Vector{UInt32}
+  grain::Vector{UInt8}
+  function RadialGradient(centre, radius, colours...; opacity=1, grain=0)
+    radius > 0 && length(colours) >= 2 || throw(ArgumentError("A radial gradient needs a positive radius and at least two colours"))
+    0 <= grain <= 1 || throw(ArgumentError("Grain must be between 0 and 1"))
+    stops = UInt32[sk_color(shade(c, opacity)) for c in colours]
+    grain > 0 && any(c -> c >> 24 != 255, stops) && throw(ArgumentError("Grain requires opaque gradient colours"))
+    # Overlay blends symmetrically around mid-grey. Seed the tile once so
+    # rebuilding a backdrop each frame doesn't make its texture flicker.
+    grain == 0 && return new(centre, radius, stops, UInt8[])
+    rng = Xoshiro(17)
+    tile = [round(UInt8, 127.5 + 127.5grain*(rand(rng)-rand(rng))) for _ in 1:256^2]
+    new(centre, radius, stops, tile)
+  end
+end
+
+function textured(shader, tile)
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_GRAY_8, Skia.SK_ALPHA_TYPE_OPAQUE, 256, 256))
+  data = GC.@preserve tile Skia.sk_data_new_with_copy(pointer(tile), Csize_t(sizeof(tile)))
+  image = Skia.sk_image_new_raster_data(info, data, Csize_t(256))
+  Skia.sk_data_unref(data)
+  image == C_NULL && error("Skia couldn't make the grain tile")
+  repeat = Skia.sk_tile_mode_t(1)
+  sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0,0), Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
+  noise = Skia.sk_image_make_shader(image, repeat, repeat, sampling, C_NULL)
+  Skia.sk_image_unref(image)
+  noise == C_NULL && error("Skia couldn't tile the grain")
+  result = Skia.sk_shader_new_blend(Skia.SK_BLEND_MODE_OVERLAY, shader, noise)
+  Skia.sk_shader_unref(noise)
+  result == C_NULL && error("Skia couldn't blend the grain")
+  result
+end
+
+function put(ctx, s::Spot, g::RadialGradient)
+  x, y = place(s, g.centre)
+  sx, sy = units(s)
+  centre = Ref(Skia.sk_point_t(0,0))
+  colours = g.colours
+  shader = GC.@preserve colours Skia.sk_shader_new_radial_gradient(
+    centre, Float32(g.radius), pointer(colours), C_NULL, Cint(length(colours)), Skia.SK_TILE_MODE_CLAMP, C_NULL)
+  shader == C_NULL && error("Skia couldn't make the radial gradient")
+  paint = Skia.sk_paint_new()
+  Skia.sk_canvas_save(ctx)
+  try
+    if !isempty(g.grain)
+      blended = textured(shader, g.grain)
+      Skia.sk_shader_unref(shader)
+      shader = blended
+    end
+    Skia.sk_paint_set_shader(paint, shader)
+    Skia.sk_paint_set_dither(paint, true)
+    Skia.sk_canvas_translate(ctx, Float32(x), Float32(y))
+    Skia.sk_canvas_scale(ctx, Float32(sx), Float32(sy))
+    left, top = (s.left-x)/sx, (s.top-y)/sy
+    Skia.sk_canvas_draw_rect(ctx, Ref(Skia.sk_rect_t(left, top, left+s.wide/sx, top+s.high/sy)), paint)
+  finally
+    Skia.sk_canvas_restore(ctx)
+    Skia.sk_paint_delete(paint)
+    Skia.sk_shader_unref(shader)
+  end
+end
 
 "The graph of `f` from `from` to `to`, which are all of the plane across unless you give them"
 @def struct Graph <: Part
@@ -325,13 +398,14 @@ end
   opacity::Float64 = 1.0
   show::Float64 = 1.0
   glow::Bool = true
+  blur::Float64 = 0.0
 end
 Dot(at; kwargs...) = Dot(; at, kwargs...)
 
 put(ctx, s::Spot, d::Dot) = begin
   d.show > 0 || return
   x, y = place(s, d.at)
-  disc(ctx, x, y, d.r * min(d.show, 1), shade(d.colour, d.opacity), glow=d.glow ? d.r * 3 : 0)
+  disc(ctx, x, y, d.r * min(d.show, 1), shade(d.colour, d.opacity), glow=d.glow ? d.r * 3 : 0, blur=d.blur)
 end
 
 "A circle round `at` with the radius `r`, both in the plane's numbers, or the part of it from the angle `from` to `to`, in radians"
@@ -422,6 +496,7 @@ that end of it at the point, and `edge` is :top or :bottom.
 """
 @def struct Label <: Part
   at::Any
+  font::String = ""
   tex::String = ""
   text::String = ""
   dx::Float64 = 0.0
@@ -449,12 +524,35 @@ measure(tex, size) = TeX.available() ? (f = TeX.formula(tex, size, false); (TeX.
 
 put(ctx, s::Spot, l::Label) = begin
   l.show > 0 || return
+  isempty(l.tex) && !isempty(l.font) && return words(ctx, s, l)
   tex = isempty(l.tex) ? plain(l.text) : l.tex
   wide, tall = measure(tex, l.size)
   x, y = place(s, l.at)
   left = x + l.dx - (l.anchor === :left ? 0.0 : l.anchor === :right ? wide : wide / 2)
   top = y + l.dy - (l.edge === :top ? 0.0 : l.edge === :bottom ? tall : tall / 2)
   set(ctx, tex, l.size, left, top, shade(l.colour), min(l.show, 1))
+end
+
+function words(ctx, s::Spot, l::Label)
+  font = skia_font(l.font, px(l.size))
+  text = l.text
+  n = Csize_t(ncodeunits(text))
+  encoding = Skia.SK_TEXT_ENCODING_UTF8
+  bounds = Ref{Skia.sk_rect_t}()
+  GC.@preserve font text begin
+    w = Skia.sk_font_measure_text(font.raw, pointer(text), n, encoding, bounds, C_NULL)
+    x, y = place(s, l.at)
+    x += l.dx - (l.anchor === :left ? 0 : l.anchor === :right ? w : w/2)
+    b = bounds[]
+    y += l.dy - (l.edge === :top ? b.top : l.edge === :bottom ? b.bottom : (b.top+b.bottom)/2)
+    paint = Skia.sk_paint_new()
+    try
+      Skia.sk_paint_set_color(paint, sk_color(shade(l.colour, l.show)))
+      Skia.sk_canvas_draw_simple_text(ctx, pointer(text), n, encoding, Float32(x), Float32(y), font.raw, paint)
+    finally
+      Skia.sk_paint_delete(paint)
+    end
+  end
 end
 
 """

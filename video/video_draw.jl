@@ -9,8 +9,7 @@
 #     write("sine.mp4", video)          the video, at 30 frames a second
 #
 # `write` takes `fps` and `scale`. A video with its frames at steps is written
-# at its own rate. A file of any other kind than PNG is made by ffmpeg, from
-# the frames that Ladder draws.
+# at its own rate. Metal can draw straight into AVFoundation video buffers.
 
 @use Skia
 @use "github.com/jkroso/Font.jl" ["units" px]
@@ -18,6 +17,8 @@
 @use "github.com/jkroso/UI.jl" Box width height Alignment describe draw GeometricUI
 @use Colors: RGBA
 @use "./video" Video Frame part seconds frame_count looked reach
+@use "./metal_surface" => MetalSurface
+@use "./scene" Scene
 
 "Where ffmpeg is: on the PATH, or where Homebrew puts it, which an app that the Finder started doesn't have on its PATH"
 ffmpeg() = begin
@@ -57,15 +58,26 @@ end
 "How many pixels across and down the frame `f` is at `scale` pixels to a px: both even, as a video file needs"
 pixel_size(f::Frame, scale::Real) = (2round(Int, num(f.wide) * scale / 2), 2round(Int, num(f.high) * scale / 2))
 
+function paint_frame(ctx, f, w, h)
+  Skia.sk_canvas_clear(ctx, 0xff000000)
+  paint(ctx, f, 0, 0, w, h)
+end
+
 """
 Draw the frame `f` into `bytes`: four for each pixel, red, green, blue and how
 solid it is, a row at a time from the top. `surface` is a Skia surface `w` by
 `h` pixels that's used again for each frame.
 """
 bytes!(bytes::Vector{UInt8}, surface, f::Frame, w::Int, h::Int) = begin
-  ctx = Skia.sk_surface_get_canvas(surface)
-  Skia.sk_canvas_clear(ctx, 0xff000000)
-  paint(ctx, f, 0, 0, w, h)
+  draw_frame!(surface, bytes, w, h) do ctx
+    paint_frame(ctx, f, w, h)
+  end
+end
+
+draw_frame!(draw, surface::MetalSurface.Surface, bytes, w, h) = MetalSurface.draw!(draw, surface, bytes)
+
+draw_frame!(draw, surface, bytes, w, h) = begin
+  draw(Skia.sk_surface_get_canvas(surface))
   image = Skia.sk_surface_make_image_snapshot(surface)
   info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_UNPREMUL, Int32(w), Int32(h)))
   GC.@preserve info bytes Skia.sk_image_read_pixels(image, pointer_from_objref(info), pointer(bytes), Csize_t(4w), Cint(0), Cint(0), Skia.sk_image_caching_hint_t(0))
@@ -161,8 +173,7 @@ Base.write(path::AbstractString, f::Frame; scale::Real=2) = begin
   w, h = pixel_size(f, scale)
   with_surface(w, h) do surface
     ctx = Skia.sk_surface_get_canvas(surface)
-    Skia.sk_canvas_clear(ctx, 0xff000000)
-    paint(ctx, f, 0, 0, w, h)
+    paint_frame(ctx, f, w, h)
     image = Skia.sk_surface_make_image_snapshot(surface)
     encoded = Skia.sk_encode_png(C_NULL, image, Int32(6))
     write(path, unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(encoded)), Skia.sk_data_get_size(encoded)))
@@ -172,38 +183,65 @@ Base.write(path::AbstractString, f::Frame; scale::Real=2) = begin
   path
 end
 
+h264_output(path) = lowercase(splitext(path)[2]) in (".mp4", ".m4v", ".mov")
+
 "What ffmpeg is told for a file with this ending, after it has the frames"
-encoding(path) = begin
+encoding(path; preserve_grain=false) = begin
   ext = lowercase(splitext(path)[2])
-  ext in (".mp4", ".m4v", ".mov") ? `-c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -movflags +faststart` :
+  if h264_output(path)
+    quality = preserve_grain ? `-crf 11 -tune grain` : `-crf 18`
+    return `-c:v libx264 -preset medium $quality -pix_fmt yuv420p -movflags +faststart`
+  end
   ext == ".webm" ? `-c:v libvpx-vp9 -crf 30 -b:v 0 -pix_fmt yuv420p` :
   ext == ".gif" ? `-filter_complex "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5"` :
   error("A video is written as an .mp4, .mov, .webm or .gif file. $(basename(path)) is none of those.")
 end
 
 """
-Write the video `v` to `path`: an .mp4, .mov, .webm or .gif file, which ffmpeg
-makes from the frames that Ladder draws. It has `fps` frames a second, or the
-video's own when its frames are at steps, and `scale` pixels to a px. `told`
-gets how far it is, from 0 to 1, after each frame.
+Write the video `v` to `path` as an .mp4, .m4v, .mov, .webm or .gif file.
+Stepped videos keep their frame rate. Otherwise `fps` sets the frame rate.
+The file has `scale` pixels to a px. The callback `told`
+gets how far it is, from 0 to 1, after each frame. For H.264 output,
+`preserve_grain=true` keeps fine dithering in smooth gradients at the cost of a larger file.
+`backend=:auto` draws 2D frames with Metal when available, otherwise on the CPU.
+Use `:metal` to require Metal or `:cpu` to select raster drawing. A 3D Scene
+already traces on Metal, so automatic selection skips the extra GPU upload.
+For H.264 on Metal, `encoder=:auto` draws into AVFoundation buffers when
+available. Use `:avfoundation` to require this path or `:ffmpeg` for raw frames.
 """
-Base.write(path::AbstractString, v::Video; fps::Real=30, scale::Real=2, told=nothing) = begin
-  options = encoding(path)
+function Base.write(path::AbstractString, v::Video; fps::Real=30, scale::Real=2, told=nothing,
+    preserve_grain=false, backend=:auto, encoder=:auto)
+  backend in (:auto,:metal,:cpu) || throw(ArgumentError("Use backend=:auto, :metal or :cpu"))
+  encoder in (:auto,:avfoundation,:ffmpeg) || throw(ArgumentError("Use encoder=:auto, :avfoundation or :ffmpeg"))
+  h264 = h264_output(path)
+  required = encoder == :avfoundation
+  required && (!h264 || backend == :cpu) &&
+    throw(ArgumentError("AVFoundation requires Metal and .mp4, .m4v or .mov output"))
+  options = encoding(path; preserve_grain)
   fps = v.every > 0 ? 1 / v.every : Float64(fps)
+  isfinite(fps) && fps > 0 || throw(ArgumentError("fps must be positive and finite"))
   count = v.every > 0 ? frame_count(v) : max(1, round(Int, v.long * fps))
   first = Frame(part(v, 0.0), v.wide, v.high)
   w, h = pixel_size(first, scale)
   mkpath(dirname(abspath(path)))
+  target = backend == :auto && first.part isa Scene && !required ? :cpu : backend
+  frame(i) = i == 0 ? first : Frame(part(v, i / fps), v.wide, v.high)
+  if h264 && target != :cpu && encoder != :ffmpeg
+    written = MetalSurface.write_movie(path,w,h,fps,count,preserve_grain,told,required) do ctx,i
+      paint_frame(ctx,frame(i),w,h)
+    end
+    written && return path
+  end
+  write_ffmpeg(path,frame,w,h,fps,count,options,target,told)
+end
+
+function write_ffmpeg(path,frame,w,h,fps,count,options,target,told)
   errors = IOBuffer()
   command = pipeline(`$(ffmpeg()) -loglevel error -y -f rawvideo -pix_fmt rgba -s $(w)x$(h) -r $fps -i - $options $(abspath(path))`, stderr=errors)
-  with_surface(w, h) do surface
-    bytes = Vector{UInt8}(undef, 4w * h)
+  MetalSurface.with_surface(with_surface, w, h, target) do surface
     feed = open(command, "w")
     try
-      for i in 0:count-1
-        write(feed, bytes!(bytes, surface, Frame(part(v, i / fps), v.wide, v.high), w, h))
-        told === nothing || told((i + 1) / count)
-      end
+      send_frames(feed,surface,frame,w,h,count,told)
     finally
       close(feed)
     end
@@ -211,4 +249,13 @@ Base.write(path::AbstractString, v::Video; fps::Real=30, scale::Real=2, told=not
     success(feed) || error("ffmpeg didn't write $(basename(path)): " * strip(String(take!(errors))))
   end
   path
+end
+
+
+function send_frames(feed,surface,frame,w,h,count,told)
+  bytes = Vector{UInt8}(undef, 4w * h)
+  for i in 0:count-1
+    write(feed, bytes!(bytes, surface, frame(i), w, h))
+    told === nothing || told((i + 1) / count)
+  end
 end

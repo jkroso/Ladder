@@ -42,8 +42,8 @@ struct Uniforms
   up::F4
   forward::F4
   ground::F4
-  zenith::F4
-  horizon::F4
+  zenith::F4      # light from above, and the dither amplitude in 8-bit steps
+  horizon::F4     # in w, 1 to show the environment behind the part
   width::UInt32
   height::UInt32
   done::UInt32
@@ -65,7 +65,7 @@ end
 "What a surface is made of, as the shader's `Material` has it"
 struct Material
   colour::F4   # red, green, blue as amounts of light, and how much a metal
-  more::F4     # how rough, how much of a clear coat, how much of the light goes through, how much it bends that light
+  more::F4     # how rough, how much of a clear coat, how much of the light goes through, how much it bends that light (negative for a fibre radius)
   glow::F4     # red, green, blue light that the surface gives off itself, and in w how densely a clear body scatters light inside
 end
 
@@ -280,7 +280,6 @@ Part(path::AbstractString; coat=0.0, lights=(), materials=()) = Part(model(path)
 
 Part(m::Model; coat=0.0, lights=(), materials=()) = begin
   isempty(m.points) && error("The model has no triangles")
-  t = tools()
   points = collect(reinterpret(Float32, m.points))
   ways = isempty(m.normals) ? zeros(Float32, length(points)) : collect(reinterpret(Float32, m.normals))
   xyz = reshape(points, 3, :)
@@ -358,6 +357,12 @@ Part(m::Model; coat=0.0, lights=(), materials=()) = begin
       end
     end
   end
+  Part(points, ways, made_of, mats, lo, hi)
+end
+
+"Upload packed triangles and their vertex normals, with one material index per triangle."
+Part(points::Vector{Float32}, ways::Vector{Float32}, made_of::Vector{Int32}, mats::Vector{Material}, lo, hi) = begin
+  t = tools()
   # Build a spatial + orientation Light BVH over glowing triangles for importance sampling in the shader
   light_nodes, emit_leaves, emit_count, emit_power = build_light_bvh(points, made_of, mats)
   # A ray of light on its way to a lamp is stopped by a solid triangle, and only loses some light at a clear one.
@@ -798,7 +803,6 @@ omitted it dims automatically for parts with glowing surfaces.
 """
 Shot(part::Part; view=(-35.0, 22.0), zoom::Zoom=NO_ZOOM, size=(1600, 1067), ground=(0.8, 0.8, 0.8), exposure=1.0, shadow=0.85,
      bevel=0.008, edge=0.0006, bounces=6, probes=4, studio=nothing) = begin
-  t = tools()
   w, h = size
   q = orient(view)
   st = Float64(studio === nothing ? (part.emit_count > 0 ? 0.75 : 1.0) : max(0.0, studio))
@@ -808,6 +812,12 @@ Shot(part::Part; view=(-35.0, 22.0), zoom::Zoom=NO_ZOOM, size=(1600, 1067), grou
                       four(ground, part.lo[3]), four((0.36, 0.37, 0.39) .* st), four((0.24, 0.24, 0.25) .* st),
                       w, h, 0, 0, length(lamps), part.glass ? max(bounces, GLASS_BOUNCES) : bounces, probes, part.glass,
                       min(edge, bevel * r), 2e-5 * r, exposure, shadow, 0, 0, part.emit_count, part.emit_power)
+  Shot(part, settings, lamps, st)
+end
+
+Shot(part::Part, settings::Uniforms, lamps::Vector{Lamp}, st) = begin
+  t = tools()
+  w, h = Int(settings.width), Int(settings.height)
   Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h),
        row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h),
        row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing, 0.0, 0, st)
@@ -825,6 +835,7 @@ aim!(s::Shot, view; zoom::Zoom=NO_ZOOM, salt=0) = begin
   q = orient(view)
   cam, c, r, lt = camera(p, q, w / h; zoom), middle(p), reach(p), lamp_turn(q)
   lamps = numbers(s.lamps)
+  length(lamps) == length(SOFTBOXES) || error("aim! needs the studio lights")
   for (i, box) in enumerate(SOFTBOXES)
     lamps[i] = lamp(c, r, lt, box, s.studio)
   end

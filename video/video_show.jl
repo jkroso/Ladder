@@ -29,6 +29,7 @@
 @use "./video_draw" => Drawing
 @use "./video_draw" paint
 @use "./plane" => Planes
+@use "./scene" => Scenes
 
 export NAMES, named, drawn, Still, TALLEST, CORNERS
 
@@ -50,7 +51,9 @@ end
 drawn(v::Video) = Drawn(num(v.wide), num(v.high), v.long) do ctx, left, top, wide, high, at
   # The part comes from the page's code, which can go wrong at one time and not at another. Drawing it is Ladder's.
   shown = try part(v, at) catch err; failed(err) end
-  paint(ctx, Frame(shown, v.wide, v.high), left, top, wide, high)
+  Base.ScopedValues.with(Scenes.preview => true) do
+    paint(ctx, Frame(shown, v.wide, v.high), left, top, wide, high)
+  end
 end
 
 present(v::Video) = VideoPlayer(source=drawn(v), height=min(v.high, TALLEST))
@@ -85,12 +88,13 @@ end
 """
 The names that the code of every page has for videos, each with the module
 that makes it. `pixels` gives the pixels of a frame, and the rest are in
-video.jl and plane.jl.
+video.jl, plane.jl and scene.jl.
 """
 const NAMES = (
-  (Videos, (:Video, :Frame, :early, :over, :mix, :smooth)),
+  (Scenes, (:Scene, :Camera, :Material, :Lathe, :Fur, :Floor, :AreaLight)),
+  (Videos, (:Video, :Frame, :early, :bezier, :over, :mix, :smooth)),
   (Drawing, (:pixels,)),
-  (Planes, (:Plane, :Axes, :Grid, :Graph, :Curve, :Area, :Bars, :Line, :Arrow, :Dot, :Circle, :Polygon, :Label, :Maths, :riemann)))
+  (Planes, (:Plane, :RadialGradient, :Axes, :Grid, :Graph, :Curve, :Area, :Bars, :Line, :Arrow, :Dot, :Circle, :Polygon, :Label, :Maths, :riemann)))
 
 "What the name `name` of `NAMES` is"
 named(name::Symbol) = begin

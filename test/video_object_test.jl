@@ -154,7 +154,7 @@ end
     about = read(`ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=width,height,nb_read_frames -of csv=p=0 $film`, String)
     @test strip(about) == "320,180,20" && length(told) == 20 && told[end] == 1
     # A video with its frames at steps is written at its own rate
-    film = write(joinpath(dir, "steps.mp4"), v[0s:0.5s:1.5s], scale=1)
+    film = write(joinpath(dir, "steps.mp4"), v[0s:0.5s:1.5s], scale=1, preserve_grain=true)
     about = read(`ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames,r_frame_rate -of csv=p=0 $film`, String)
     @test strip(about) == "2/1,4"
   end
@@ -302,4 +302,17 @@ end
   @test still isa Still && size(still.frame) == (640px, 360px)
   r = rect(still)
   @test abs(r.width / r.height - 16 / 9) < 0.02 && r.width == 640px
+end
+
+@testset "$name runs with the names available to a page" for name in ("copper_relay", "fur_detail")
+  path = joinpath(dir, "$name.md")
+  cp(joinpath(@__DIR__, "../demos/bloodshot/$name.md"), path)
+  editor = K.build_editor(path)
+  driver = drive(Window(editor, size=(1100px, 900px)), frames=3)
+  driver.frames()
+  result = editor.nodes[(:block, K.RESULT, path, 1)]
+  @test result.ready && isempty(result.fault)
+  isempty(result.fault) || @error result.fault
+  @test result.node.value isa VideoPlayer
+  isempty(SHOTS) || driver.shot(joinpath(SHOTS, "$name.png"))
 end
