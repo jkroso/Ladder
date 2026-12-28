@@ -541,12 +541,19 @@ end
     under = card.top + card.height + 3px
     shade() = colour_at(w, e, card.left + card.width / 2, under)
     page_colour = colour_at(w, e, 5px, under)   # the page at the window's left edge
+    # The line at the card's left edge, half way down, and the page just outside it
+    middle_y = card.top + card.height / 2
+    line() = sum(colour_at(w, e, card.left + 0.5px, middle_y))
+    beside() = sum(colour_at(w, e, card.left - 0.5px, middle_y))
+    plain = line()
     @test !K.shown_picked(v) && near(shade(), page_colour)
     s, t = K.view_lines(e, v)
     e.buf.caret = e.buf.anchor = (s, 0)
     frames()
     @test K.shown_picked(v) && K.pick_look(v, K.num(rect(v).height)) == :shadow
     @test !near(shade(), page_colour)
+    # The card's line gets darker with it, so the shadow doesn't hide the line
+    @test line() < plain - 60 && line() < beside() - 60
     shot("result-card-$(v === table ? "table" : "short").png")
   end
 end

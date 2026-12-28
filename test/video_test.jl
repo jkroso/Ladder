@@ -155,6 +155,7 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     card = K.card_round(node)
     @test card !== nothing && (card.left, card.top, card.width, card.height) == (picture.left, picture.top, picture.width, picture.height)
     @test card.radii[1] > 0px && K.pick_look(node, K.num(rect(node).height)) == :shadow
+    @test all(==(0px), card.border_widths) && K.own_line(card.from.from) === nothing   # it has no line to make sharper
   end
 
   @testset "while the mouse is over a video, a button under the fill button shows what was said" begin

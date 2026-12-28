@@ -84,9 +84,9 @@ end
 
 """
 Show which part of the page is selected, as `pick_look` says: a little shadow
-round a tall part with a line round it, or round a video's picture, a mark at
-each corner of any other part, or nothing for a part that shows it itself. The
-page's text is at `ui`.
+round a tall part with a line round it, whose line gets sharper too, or round a
+video's picture, a mark at each corner of any other part, or nothing for a part
+that shows it itself. The page's text is at `ui`.
 """
 ring_part(ctx, e, ui) = begin
   it = shown_pick(e)
@@ -111,8 +111,13 @@ ring_part(ctx, e, ui) = begin
     card = card_round(node)
     x, y, w, h, r = card === nothing ? (in_latest(pick_room, node, (num(ui.left + across), top, num(wide), high))..., PICK_ROUND) :
                     (num(card.left), num(card.top), num(card.width), num(card.height), card_corner(card))
-    shade = RGBA(0, 0, 0, dark_page() ? PICK_DARK_SHADE : PICK_SHADE)
-    shadow_box(ctx, x, y, w, h, r, shade; blur=PICK_BLUR, fall=PICK_FALL)
+    dark = dark_page()
+    shadow_box(ctx, x, y, w, h, r, RGBA(0, 0, 0, dark ? PICK_DARK_SHADE : PICK_SHADE); blur=PICK_BLUR, fall=PICK_FALL)
+    # The shadow is about as dark as the card's line, which would then be lost in it. So some of the ink's colour goes
+    # over the line, exactly where the card drew it.
+    line = card === nothing ? 0.0 : card_line(card)
+    line > 0 && round_box(ctx, x + line / 2, y + line / 2, w - line, h - line, max(0.0, r - line / 2);
+                          line=RGBA(colours.ink, dark ? PICK_DARK_LINE : PICK_LINE), wide=line)
   end
 end
 
@@ -170,6 +175,9 @@ laid_for(r::ConcreteRect) = r.from isa GeometricUI ? r.from.from : nothing
 "How round the corners of the card `card` are, in px"
 card_corner(card::ConcreteRect) = num(something(in_latest(own_card, laid_for(card)), card.radii[1]))
 
+"How wide the line round the card `card` is, in px, or 0 for a card with no line, like a picture"
+card_line(card::ConcreteRect) = edged(card) ? num(card.border_widths[1]) : num(something(in_latest(own_line, laid_for(card)), 0px))
+
 "True when the box `r` has a line on each of its four sides"
 edged(r::ConcreteRect) = begin
   hasproperty(r.from, :border) || return false
@@ -197,6 +205,8 @@ const PICK_BLUR = 16.0        # px, how far that shadow fades out
 const PICK_FALL = 4.0         # px, how far down it falls
 const PICK_SHADE = 0.32       # how dark it is at the part's edge on a light page
 const PICK_DARK_SHADE = 0.7   # and on a dark page
+const PICK_LINE = 0.3         # how much of the ink's colour goes over the line round that part on a light page
+const PICK_DARK_LINE = 0.2    # and on a dark page, where the ink is light and the shadow is darker than the line
 
 "The part of a component that takes the keys when the component has the keyboard, or nothing for a node that has none"
 keyboard_part(node) = nothing

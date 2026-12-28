@@ -21,7 +21,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        plain_name, planned_tasks, redraw_windows!, run_in, run_sum, running_code, as_running, selected,
        sheet_given, sheet_html, sheet_work, shown_buffers, standing, text_left, tick!, tick_page!,
        tip_code, todos_then, value_parts, visit!, wiki_offered, wiki_path, worked, write_blocks!,
-       item_room, pick_look, pick_room, own_card, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
+       item_room, pick_look, pick_room, own_card, own_line, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
        textview, model, terminal, design, make_default!, zoom_for, bar_bottom, chart_sources,
        isfilterable, filter_file, filter_write!, key_panel, server_said, keep_key, toggle_source!,
        tick_item!, block_end, type!, web_browser, sum_name, follows, given_and_sums, follow_remote!,
@@ -991,7 +991,8 @@ How `node`, a part of a page that the caret is on as a whole, shows that it's
 selected. `high` is how tall the part is, in px.
 
   - `:shadow`, a little shadow round the line that the part draws round
-    itself, as if it were a card lifted from the page. A part that's taller
+    itself, as if it were a card lifted from the page. The line gets sharper,
+    so that it shows beside the shadow. A part that's taller
     than two lines of text and has a line round it, like a chart or a table of
     loaded rows, looks so. So does a video, round its picture. A `result`
     block and a `render` block look so however short they are.
@@ -1027,6 +1028,13 @@ shows as a card lifted from the page while it's selected, as a part with a
 `border` round it does: see `pick_look`.
 """
 own_card(node) = nothing
+
+"""
+How wide the line is that `node` draws round itself, for a card that `own_card`
+says it is. The line gets sharper while the card is selected, so that it shows
+beside the shadow. It's nothing for a card with no line, like a picture.
+"""
+own_line(node) = nothing
 
 "True while the page shows `node`, or the part of the page that `node` is in, as selected as a whole"
 function shown_picked end

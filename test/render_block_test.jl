@@ -182,6 +182,7 @@ end
     card = K.card_round(v)
     @test K.shown_picked(v) && K.pick_look(v, K.num(rect(v).height)) == :shadow
     @test card !== nothing && card.from.from === v.parts[:shot] && K.own_card(v.parts[:shot]) == K.BLOCK_ROUND
+    @test K.own_line(v.parts[:shot]) === nothing   # a picture has no line to make sharper
     # A changed number gives the block its new numbers, and the picture with them
     lines = copy(e.buf.lines)
     i = findfirst(l -> occursin("hole = 9mm", l), lines)

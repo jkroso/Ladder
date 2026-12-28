@@ -213,6 +213,17 @@ corner(r) = (K.num(r.left) - K.BLOCK_OUT + 5, K.num(r.top) - (K.num(K.LIVE_GAP) 
   @test K.shown_picked(v) && K.pick_look(v, K.num(r.height)) == :shadow
   @test card !== nothing && card.height > 0.9r.height
   @test !near(colour_at(corner(r)...), accent()) && !near(colour_at(r.left + r.width / 2, card.top + card.height + 3px), bg)
+  # Its line is darker than the shadow beside it. It's the line's own colour again when the block isn't selected.
+  middle_y = card.top + card.height / 2
+  line() = sum(colour_at(card.left + 0.5px, middle_y))
+  picked_line = line()
+  @test picked_line < sum(colour_at(card.left - 0.5px, middle_y)) - 60
+  e.buf.reading = true
+  frames()
+  @test !K.shown_picked(v) && line() > picked_line + 60
+  e.buf.reading = false
+  frames()
+  @test K.shown_picked(v) && line() == picked_line
   # Esc in a check's field takes the field's caret away, and the block stays selected. The next Esc unselects the block.
   K.forget_outcomes!(e)
   K.open_check!(v, 1)
