@@ -167,6 +167,25 @@ keep_up!(v::ShopDrawingView, e) = begin
   v
 end
 
+block_tick!(v::ShopDrawingView) = begin
+  j = v.job
+  j === nothing && return v
+  Drawings.tick!(j)
+  if j.done
+    v.job = nothing
+    if j.sheet === nothing && sheet_of(v) !== nothing
+      v.note = j.problem
+    else
+      drop_sheet!(v)
+      v.made, v.note = j, ""
+    end
+    redraw_in!(editor(v), 0)
+  else
+    redraw_in!(editor(v), 0.03)
+  end
+  v
+end
+
 "The sheet that `v` shows, or nothing"
 sheet_of(v::ShopDrawingView) = v.made === nothing ? nothing : v.made.sheet
 drawing_sheet(v::ShopDrawingView) = sheet_of(v)

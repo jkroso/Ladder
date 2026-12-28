@@ -572,7 +572,9 @@ refresh!(m::Model; then=nothing) = free(m) do
         end
       end
     else
-      problem === nothing || (m.said = problem)
+      msg = something(problem, isempty(e.stopped) ? "" : e.stopped)
+      isempty(msg) || (m.said = msg)
+      isempty(m.doc) && (m.problem = isempty(msg) ? "SolidCraft couldn't open $(basename(m.path))." : msg)
     end
     # What `then` asks for comes after what was asked for here
     then === nothing || Engines.call!((_, _) -> then(), e, "running")

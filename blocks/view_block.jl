@@ -671,8 +671,28 @@ before_save!(v::ViewBlock) = begin
 end
 
 # When a link goes to another page, the block's line changes to say it. It changes once the view has read the line:
-# until then, the line is what the view goes by.
+# until then, the line is what the view goes by. A SolidCraft design also keeps ticking here when scrolled off-screen
+# so background mesh/property replies drain and the titlebar spinner settles.
 block_tick!(v::ViewBlock) = begin
+  d = shown_design(v)
+  if d !== nothing && d.path == v.target
+    e = editor(v)
+    if d.model === nothing && get(d.parts, :await_sums, false) === true && !page_busy(e)
+      delete!(d.parts, :await_sums)
+      redraw_in!(e, 0)
+    elseif haskey(d.parts, :next) || (d.model !== nothing && d.model.engine !== nothing)
+      m = haskey(d.parts, :next) ? Designs.follow!(d) : d.model
+      if m !== nothing
+        Designs.Designs.tick!(m)
+        if haskey(d.parts, :next) || Designs.Designs.busy(m)
+          redraw_in!(e, 0.016)
+        elseif d.readonly && (!isempty(m.doc) || !isempty(m.problem)) && m.engine !== nothing && !Designs.kept_open(d)
+          Designs.Designs.close!(m)
+          redraw_in!(e, 0)
+        end
+      end
+    end
+  end
   b = v.browser
   (b === nothing || v.lines === nothing || !view_web(v)) && return v
   page = Browsers.page_now(b)

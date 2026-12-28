@@ -554,6 +554,20 @@ says where it zoomed the camera to. A drag that goes on writes it when the
 mouse lets go, and motion mode when it goes off.
 """
 block_tick!(v::RenderView) = begin
+  if v.job !== nothing
+    e = editor(v)
+    j = v.job
+    Renders.tick!(j)
+    if j.stage != :design && isempty(j.problem) && left_behind(v, j)
+      Renders.close!(j)
+      v.job = v.asked = nothing
+    elseif j.done
+      v.job = nothing
+      made!(v, j, e)
+    else
+      redraw_in!(e, 0.05)
+    end
+  end
   (v.zooming === nothing || v.moving) && return v
   rest = ZOOM_REST - (time() - v.zoomed)
   rest > 0 && (redraw_in!(v, rest); return v)

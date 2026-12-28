@@ -323,6 +323,7 @@ corner_buttons(v::ScriptBlock) = v.view === nothing ? () :
 cursor(::ScriptBlock) = :arrow
 own_button(::ScriptBlock) = true
 prepare_block!(e, v::ScriptBlock) = (run_program!(v, e); v)
+block_tick!(v::ScriptBlock) = (v.next === nothing || take_run!(v); v.saving === nothing || export_done!(v); v)
 
 # --- the levels of the block: its program, and the design --------------------------------
 

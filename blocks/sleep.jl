@@ -371,15 +371,15 @@ take_now!(e, lang, T, n, values) = begin
   s = sleeper(e, lang, n)
   s === nothing && return in_latest(block_take!, T, e, n, values)
   s.values = values
-  # A view that's already laid out takes them now
-  if laid_out(e, lang, n)
+  # A view that's already made and initialized takes them now, even while off the screen
+  if view_woke(e, lang, n)
     s.gave = true
     in_latest(block_take!, T, e, n, values)
   end
   nothing
 end
 
-follow_now!(e, lang, T, n) = (s = sleeper(e, lang, n); (s === nothing || laid_out(e, lang, n)) && in_latest(block_follow!, T, e, n); nothing)
+follow_now!(e, lang, T, n) = (s = sleeper(e, lang, n); (s === nothing || view_woke(e, lang, n)) && in_latest(block_follow!, T, e, n); nothing)
 
 "Push the tables of the `n`th block in `lang`, from line `i` to `t`, under the heading `under`"
 tables_now!(e, lang, T, i, t, under, out) = begin
@@ -392,8 +392,16 @@ tables_now!(e, lang, T, i, t, under, out) = begin
   nothing
 end
 
-"True when the view of the `n`th block in `lang` of `e` is made and the window has laid it out"
+"True when the view of the `n`th block in `lang` of `e` is made and the window has laid it out on screen"
 laid_out(e, lang, n) = (v = live_view(e, lang, n); v !== nothing && window_of(v) !== nothing && rect(v) !== nothing)
+
+"True when the waking view of the `n`th block in `lang` of `e` is made and initialized, even while off the screen"
+view_woke(e, lang, n) = begin
+  v = live_view(e, lang, n)
+  (v === nothing || in_latest(block_deferred, v)) && return false
+  s = sleeper(e, lang, n)
+  s === nothing || s.view.live === v
+end
 
 "True when the view `v` of the `n`th block in `lang` of `e` shows what it's made to show"
 view_ready(e, lang, n, v) = !in_latest(block_waits, BLOCKS[lang], e, n) && in_latest(block_ready, v) === true
@@ -434,7 +442,7 @@ sleeper_tick!(e, s::Sleeper, values_for, out) = begin
     end
     return
   end
-  laid_out(e, s.lang, s.n) || return
+  view_woke(e, s.lang, s.n) || return
   v = live_view(e, s.lang, s.n)
   T = BLOCKS[s.lang]
   # The view is seen as its picture shows it
