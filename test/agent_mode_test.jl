@@ -974,7 +974,7 @@ try
     @test named("Reply") !== nothing && named("You said") !== nothing
     # What the agent says runs as a page does: a sum in a line shows what it comes to. agent_session_test has more.
     @test !K.foreign(sub.buf.path)
-    @test K.made(sub, "1 + 1", 1) == ("2", false)
+    @test K.run_code(sub, "1 + 1")[1] == 2
   end
 
   @testset "The panes are dark whatever colours the page has, and the page keeps its own" begin

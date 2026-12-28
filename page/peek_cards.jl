@@ -28,7 +28,7 @@
 @use "./page_mouse" exports...
 @use "../code/code_thing" code_place settled_line
 
-export PEEK_LINES, PEEK_PAGE_HIGH, PEEK_PAGE_W, PEEK_WAIT, PagePeek, inline_codes, linked_page,
+export PEEK_LINES, PEEK_PAGE_HIGH, PEEK_PAGE_W, PEEK_WAIT, PagePeek, linked_page,
        page_peek, peek_card, peek_from, peek_lines, peek_page_lines, peeks!, scrub_to!, Scrubbing, scrubbing,
        SCRUB_BUDGET, SCRUB_SETTLE, scrub_flush!, scrub_heavy, convert_sums!
 
@@ -523,20 +523,6 @@ scrub_measure!(e) = begin
   nothing
 end
 
-"The code of each sum in a line of text of the page, in the order of the page"
-const EMPTY_INLINE_CODES = String[]
-
-inline_codes(e, b::Buffer) = begin
-  il = inline_lines(e, b)
-  isempty(il) && return EMPTY_INLINE_CODES
-  slot = (:inline_codes, b.path)
-  hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == b.version && return hit[2]::Vector{String}
-  val = String[m[1] for i in il for m in eachmatch(r"!`([^`]+)`", b.lines[i])]
-  e.flows[slot] = (b.version, val)
-  val
-end
-
 """
 Write each sum of the page that went wrong as `x in unit` with the code that
 works in its place, `convert(unit, x)`: see "a value in another unit" in
@@ -552,7 +538,7 @@ convert_sums!(e) = begin
   typing = w !== nothing && w.focus === e
   for i in inline_lines(e, b)
     # From the end of the line, so the columns of the sums before a change stay as they were
-    for found in reverse(collect(eachmatch(r"!`([^`]+)`", b.lines[i])))
+    for found in reverse(collect(eachmatch(INLINE_CODE, b.lines[i])))
       fixed = converted_sum(found[1])
       fixed === nothing && continue
       lo = length(b.lines[i], 1, found.offset) + 1
@@ -570,65 +556,15 @@ convert_sums!(e) = begin
 end
 
 """
-Run again the sums in a line of text that come after a sum that changed, so
-that a sum which uses a name follows the sum that gives the name its value.
-What a sum made is forgotten, and the sum runs when its line is next laid
-out. A sum that made a node, like a switch, keeps its node, so the switch
-stays on. A node made from names that the page's sums and sheets give, like
-!`ProgressBar(value=done / jobs)`, is made again, so it follows the numbers.
-`also` is what else the sums read, as `inline_given!` gives it: when that
-changes, every sum runs again.
-
-A name that no part of the page gives any more goes from the page's module:
-see `forget_gone!`. Each sum and live block that uses it runs again, even one
-over the change, so its error shows at once. A sum that went wrong for want of
-a name runs again once the name has a value: see `wanted!`.
+What the sums of the page of `e` need in each frame, before the page is laid
+out: a window on the screen takes what came back of the page's run and sends
+the next steps, and any other page is worked out here. See code/page_run.jl.
 """
 inline_tick!(e) = begin
-  b = e.buf
-  b.view == :markdown || return e
+  e.buf.view == :markdown || return e
   convert_sums!(e)
-  scrub_deferring(e) && return e
-  # A page in a window on the screen runs from the top down, in the background: see code/page_run.jl
-  page_runs(e) && return page_tick!(e)
-  wanted!(e)
-  ver = block_names_ver(e)
-  ig_ver = inline_given_version(e)
-  key = (:inline_seen, b.path)
-  seen = get(e.nodes, key, nothing)
-  seen !== nothing && seen[1] == b.version && seen[5] == ver && length(seen) >= 6 && seen[6] == ig_ver && return e
-  codes = inline_codes(e, b)
-  also = inline_given!(e)
-  gave, gone = forget_gone!(e, seen === nothing ? nothing : get(seen, 4, nothing))
-  e.nodes[key] = (b.version, codes, also, gave, ver, inline_given_version(e))
-  seen === nothing && return e
-  (also == seen[3] && isempty(gone) && ver == seen[5]) || (CODE_RUNS[] += 1)   # a name has a new value, or none, so the page's `check` blocks run again
-  # What a block gives the page changed, like a design's mass or a survey's areas, so the sheets work their rows out again.
-  # The window draws again, and the page stays where it is: the change wasn't at the caret.
-  ver == seen[5] || (sums_run[] += 1; redraw_in!(e, 0))
-  (codes == seen[2] && also == seen[3] && isempty(gone) && ver == seen[5]) && return e
-  from = (also == seen[3] && ver == seen[5]) ? something(findfirst(i -> i > length(seen[2]) || seen[2][i] != codes[i], eachindex(codes)), length(codes) + 1) : 1
-  counts = Dict{String,Int}()
-  # The names that the page's sums and sheets give, and the ones that went
-  names = Set{Symbol}(Iterators.flatten((filter(!isnothing, sum_name.(codes)), (Symbol(ident(name)) for (name, _) in page_given(e)), gone)))
-  for (i, code) in enumerate(codes)
-    n = counts[code] = get(counts, code, 0) + 1
-    (i >= from || (!isempty(gone) && follows(code, gone))) || continue
-    was = get(e.nodes, (:inline, b.path, code, n), nothing)
-    (was isa Tuple || (was isa Shown && follows(code, names))) && delete!(e.nodes, (:inline, b.path, code, n))
-  end
-  # A live block that uses a name that went runs again too. What it made is kept until then, as `rerun!` keeps it.
-  isempty(gone) || for k in collect(keys(e.nodes))
-    (k isa Tuple && length(k) == 3 && k[2] == b.path &&
-     (k[1] === :live || (k[1] === :live_async && !haskey(e.nodes, (:live, k[2], k[3])))) &&
-     uses_any(k[3], gone)) || continue
-    invalidate_live!(e, (:live, k[2], k[3]))
-  end
-  # A sum that the page no longer has is forgotten too, so that it runs if it comes back
-  for k in collect(keys(e.nodes))
-    (k isa Tuple && length(k) == 4 && k[1] == :inline && k[2] == b.path && e.nodes[k] isa Tuple) || continue
-    get(counts, k[3], 0) < k[4] && delete!(e.nodes, k)
-  end
+  (scrub_deferring(e) || !page_runs(e)) && return e
+  in_background(e) ? page_tick!(e) : run_now!(e; look=true)
   e
 end
 

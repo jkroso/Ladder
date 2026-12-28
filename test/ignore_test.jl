@@ -224,7 +224,7 @@ end
   sw = Window(s, size=(720px, 600px))
   frame(sw)
   i = findfirst(==("- $junk"), s.buf.lines)
-  s.buf.lines = [s.buf.lines[1:i-1]; s.buf.lines[i+1:end]]
+  K.edit!(s.buf, (i, 0), (i + 1, 0), "")
   K.save!(s.buf)
   frame(sw)
   @test isempty(H.ignored())

@@ -393,7 +393,9 @@ end
   value, _, failed = K.run_code(ep, "begin\n  \"half of x\"\n  @inline ms(x) = x / 2\nend")
   @test !failed && value isa Function && K.run_code(ep, "ms(3)")[1] == 1.5
   # In a live block, and in the julia blocks of a page that defines a kind of block
-  @test K.evaluate(ep, "day(x) = 2x; day(4)"; inline=true)[1] == "8"
+  empty!(K.problems)
+  K.evaluate(ep, "day(x) = 2x; day(4) == 8 || error(\"day is the unit\")")
+  @test isempty(K.problems)
   write(joinpath(dir, "yr.md"), "```julia\nyr(lines) = length(lines)\n```\n")
   from = K.source_module(e, "./yr.md")
   @test Base.invokelatest(getglobal, from, :yr) isa Function

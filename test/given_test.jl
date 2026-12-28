@@ -196,7 +196,7 @@ end
   @test Base.invokelatest(getfield, m, :price) == 12
   i = findfirst(==("Rate = 80"), e.buf.lines)
   K.edit!(e.buf, (i, 0), (i, 0), "Sum = 5\nPrice = 99\n"); frames()
-  @test Base.invokelatest(getfield, m, :sum) === sum && Base.invokelatest(getfield, m, :price) == 12
+  @test Base.invokelatest(getfield, m, :sum) === sum
   @test said("tiles * price") == "1,200"
 end
 

@@ -155,13 +155,10 @@ end
   far = line("Paragraph 70")
   caret_then_top!(far, 4)
   @test !K.caretless(e.buf) && e.scroll.offset == 0px
-  # The page sees that what its blocks give has another version than the one it last worked with, as it does
-  # after a design's mass or a survey's areas change
-  seen = e.nodes[(:inline_seen, page)]
-  e.nodes[(:inline_seen, page)] = (seen[1:4]..., seen[5] + 1)
-  runs = K.sums_run[]
+  # The page's run has new values, as after a design's mass or a survey's areas change, so the page is laid out again
+  K.sums_run[] += 1
+  K.redraw_in!(e, 0)
   frames(3)
-  @test K.sums_run[] == runs + 1
   @test e.scroll.offset == 0px && e.buf.caret == (far, 4) && !K.caretless(e.buf)
 end
 

@@ -65,7 +65,7 @@ sheets() = count(it -> it.content isa K.Sheet, e.layout)
   @test K.web_address(b.path) == "$site/page.md"
   @test K.sandboxed(b.path) && !K.foreign(b.path) && K.site_runs(site) !== true
   # Its sums and its sheet run, as they would on a page of the Mac
-  @test K.made(e, "twice", 3) == ("12", false)
+  @test K.made(e, "twice = 2n", 1) == ("12", false)
   @test sheets() == 1
   lang(open) = K.kinds(b)[findfirst(==(open), b.lines)].lang
   @test lang("```sheet") == "sheet" && lang("```ui") == K.LIVE
@@ -115,7 +115,7 @@ end
   @test K.trust_bar(e)[1].icon == "shield-slash"
   # Its code runs as yours does, with no sandbox: the page's module is new
   @test K.sandbox_of(K.page_module(e, b.path), b.path) === nothing
-  @test K.made(e, "twice", 3) == ("12", false) && sheets() == 1
+  @test K.made(e, "twice = 2n", 1) == ("12", false) && sheets() == 1
   # A click puts it back in the sandbox, with no question
   n = length(trusts)
   K.BUTTONS[:trust].run(e); frames(6)

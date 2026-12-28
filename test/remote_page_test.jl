@@ -399,7 +399,7 @@ end
   # Code that's run by hand runs in the sandbox too
   out = K.run_code(e, "touch($(repr(ran)))")
   @test out[3] && out[1] isa K.Guard.Stopped
-  @test K.made(e, "1 + 1", 1) == ("2", false)
+  @test K.run_code(e, "1 + 1")[1] == 2
   @test !ispath(ran)
   shot("remote_code.png")
   # The errors of the code that the sandbox stopped go, for the tests that share this process
@@ -637,13 +637,13 @@ end
     b = e.buf
     @test address(b.path) == "$site/page.md"
     @test isempty(asks) && K.site_runs(site) === nothing && K.sandboxed(b.path)
-    @test sheets() == 1 && K.made(e, "twice", 3) == ("12", false)
+    @test sheets() == 1 && K.made(e, "twice = 2n", 1) == ("12", false)
     # Trust Site asks first, and then the sums run with no sandbox
     K.trust_site!(e); frames(5)
     @test K.site_runs(site) === true && !K.sandboxed(b.path) && asks == [site]
     @test K.kinds(b)[findfirst(==("```sheet"), b.lines)].lang == "sheet" && sheets() == 1
     @test any(k -> k isa Tuple && k[1] == :inline && k[2] == b.path, keys(e.nodes))
-    @test K.made(e, "twice", 3) == ("12", false)
+    @test K.made(e, "twice = 2n", 1) == ("12", false)
     shot("remote_site_code_yes.png")
     # Stop Trusting Site: the page's code runs in the sandbox again
     K.stop_trusting_site!(e); frames(5)

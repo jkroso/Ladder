@@ -6,13 +6,13 @@ An oak ladder !`height = 1.6m` tall and !`width = 48cm` wide, with !`rungs = 5` 
 2
 ```
 
+```view
+ladder.sc
+aspect: 1:1
+```
+
 ```sheet
 Mass = ladder.mass
 Area = ladder.area
 Cost = Mass * 14USD/kg
-```
-
-```view
-ladder.sc
-aspect: 1:1
 ```

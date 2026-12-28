@@ -385,19 +385,18 @@ evict_closed!(e, path) = begin
   close_html_node!(pop!(e.nodes, (:html, path), nothing))
   evict_blocks!(e, path)
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:outcomes, path),
-            (:inline_seen, path), (:sum_values, path), (:folder_page, path), (:folder_table, path),
+            (:page_values, path), (:run_gave, path), (:folder_page, path), (:folder_table, path),
             (:video_page, path), (:sound, path), (:transcribe, path), (:read, path), (:outline, path),
             (:carried_sums, path), (:repo, path), (:git_panel, path), (:commit, path),
             (:notes, path), (:linked_from, path), (:d2_file, path), (:typst_file, path),
-            (:typeset_fill, path), (:table_side, path), (:diagram_tab, path), (:media_rows, path),
-            (:inline_given_hash, path), (:inline_given_injected, path))
+            (:typeset_fill, path), (:table_side, path), (:diagram_tab, path), (:media_rows, path))
     delete!(e.nodes, k)
   end
   dead_slots = Base.IdSet{Any}()
   for k in collect(keys(e.nodes))
     if k isa Tuple && length(k) >= 2 && k[2] == path &&
        (k[1] in (:live, :live_loading, :live_async, :live_gen, :pic_loading, :transclude_async,
-                 :check_calc, :sheet_cases, :sheet_calc, :inline_given_calc,
+                 :check_calc, :sheet_cases, :sheet_calc,
                  :part, :inline, :amount, :html_lines, :julia, :sheet_run, :table_tab, :db_diagram, :file_table) ||
         (k[1] === :video && length(k) > 2))
       v = pop!(e.nodes, k, nothing)
@@ -1897,6 +1896,8 @@ keep_preview!(e) = begin
   (w === nothing || isempty(path) || !has_tab(e, path) || state_of(e, TabPreviews).laid != path) && return nothing
   laid = scene(w)
   laid === nothing && return nothing
+  # Lines went from the page since that frame, so what it laid out no longer fits them. The picture from before stays.
+  any(it -> it.last > length(e.buf.lines), e.layout) && return nothing
   left, room = page_span(e)
   top = above_page(e)
   high = min(window_size(e)[2] - top, room / PREVIEW_SHAPE)

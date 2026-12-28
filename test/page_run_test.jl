@@ -36,6 +36,59 @@ K.block_names_version(::Type{SlowGive}, e, n::Int) = READY[] ? UInt(1) : UInt(0)
 K.block_takes(::Type{SlowGive}, e, n::Int) = TAKES[]
 K.block_take!(::Type{SlowGive}, e, n::Int, values) = (TOOK[] = copy(values); nothing)
 
+# A block that reads the page's values on its own, as a wire harness does: it gives `double`, twice what the page has
+# for `long`. It looks only when it's asked for its names, as a block that's off the screen does.
+@def mutable struct ReadsPage <: SemanticUI
+  n::Int = 0
+  first::Int = 0
+  last::Int = 0
+  lines::Vector{String} = String[]
+  parts::Dict{Any,Any} = Dict{Any,Any}()
+  long::Any = nothing
+  version::UInt = UInt(1)
+  asking::Bool = false    # it reads the page's values, which asks it for its names too
+end
+
+K.reread!(v::ReadsPage, lines) = (v.lines = String.(lines); v)
+describe(v::ReadsPage) = Box(width(grow=K.grow), height(40px), K.label("reads", 13px))
+K.BLOCKS["readspage"] = ReadsPage
+K.block_names(::Type{ReadsPage}, e, lines, n::Int) = begin
+  v = K.block_view(e, "readspage", n)
+  if !v.asking
+    v.asking = true
+    long = try get(K.page_values(e; besides=("double",))[1], "long", nothing) finally v.asking = false end
+    isequal(long, v.long) || (v.long = long; v.version += 1)
+  end
+  Tuple{String,String}[("double", string(2 * something(v.long, 0)))]
+end
+K.block_names_version(::Type{ReadsPage}, e, n::Int) = (v = get(e.nodes, (:block, "readspage", e.buf.path, n), nothing); v === nothing ? UInt(1) : v.version)
+
+# Another one, which gives `triple`, and nothing at all until the page has a value for `long`
+@def mutable struct ReadsMore <: SemanticUI
+  n::Int = 0
+  first::Int = 0
+  last::Int = 0
+  lines::Vector{String} = String[]
+  parts::Dict{Any,Any} = Dict{Any,Any}()
+  long::Any = nothing
+  version::UInt = UInt(1)
+  asking::Bool = false
+end
+
+K.reread!(v::ReadsMore, lines) = (v.lines = String.(lines); v)
+describe(v::ReadsMore) = Box(width(grow=K.grow), height(40px), K.label("more", 13px))
+K.BLOCKS["readsmore"] = ReadsMore
+K.block_names(::Type{ReadsMore}, e, lines, n::Int) = begin
+  v = K.block_view(e, "readsmore", n)
+  if !v.asking
+    v.asking = true
+    long = try get(K.page_values(e; besides=("triple",))[1], "long", nothing) finally v.asking = false end
+    isequal(long, v.long) || (v.long = long; v.version += 1)
+  end
+  v.long === nothing ? Tuple{String,String}[] : Tuple{String,String}[("triple", string(3 * v.long))]
+end
+K.block_names_version(::Type{ReadsMore}, e, n::Int) = (v = get(e.nodes, (:block, "readsmore", e.buf.path, n), nothing); v === nothing ? UInt(1) : v.version)
+
 "What the `n`th sum `code` of the page of `e` shows: its text, or nothing while it has none"
 shows(e, code, n=1) = (x = get(e.nodes, (:inline, e.buf.path, code, n), nothing); x isa Tuple ? x[1] : x)
 made(e, code, n=1) = get(e.nodes, (:inline, e.buf.path, code, n), nothing)
@@ -138,7 +191,7 @@ end
   @test shows(e, "p = 1") == "1"
   @test shows(e, "q = p + 1") == "2"         # it doesn't use `slow`, so it doesn't wait
   @test made(e, "r = slow + 1") === nothing  # it waits, with no error
-  @test made(e, "s = 5") === nothing         # and so does each step under it
+  @test shows(e, "s = 5") == "5"             # a step under it that doesn't use it shows its value
   @test K.run_shown(e, "r = slow + 1", 1)[2] # it's grey
   READY[] = true
   @test settle(e, frames)
@@ -395,6 +448,91 @@ end
   @test shows(e, "total") == "10"
 end
 
+@testset "a block that reads a value from under it gives what it makes of the new value" begin
+  text = """
+  # Reads
+
+  ```readspage
+  ```
+
+  ```sheet
+  Long = 3
+  Own = double + 1
+  ```
+
+  So !`own * 10`.
+  """
+  for background in (true, false)
+    K.CALC_ASYNC[] = background
+    e = K.build_editor(page("own.md", text))
+    frames = background ? drive(Window(e, size=(1000px, 500px))).frames : nothing
+    again() = background ? settle(e, frames) : K.settle_page!(e)
+    @test again() && shows(e, "own * 10") == "70" && K.page_values(e)[1]["double"] == 6
+    reline!(e, findfirst(==("Long = 3"), e.buf.lines), "Long = 5")
+    @test again() && shows(e, "own * 10") == "110" && K.page_values(e)[1]["double"] == 10
+    # It comes to rest: a frame more changes nothing
+    runs = K.sums_run[]
+    @test again() && K.sums_run[] == runs
+  end
+  K.CALC_ASYNC[] = true
+end
+
+@testset "two blocks in a row that read a value from under them" begin
+  text = """
+  # Two
+
+  ```readspage
+  ```
+
+  ```readsmore
+  ```
+
+  ```sheet
+  Long = 3
+  ```
+  """
+  for background in (true, false)
+    K.CALC_ASYNC[] = background
+    e = K.build_editor(page("two.md", text))
+    if background
+      (; frames) = drive(Window(e, size=(1000px, 500px)))
+      @test settle(e, frames)
+    end
+    # With no window, one look at the values works the page out
+    values = K.page_values(e)[1]
+    @test get(values, "double", nothing) == 6 && get(values, "triple", nothing) == 9 && !K.page_busy(e)
+  end
+  K.CALC_ASYNC[] = true
+end
+
+@testset "the window can read the page's values while slow code of the page runs" begin
+  path = page("reads.md", """
+  # Reads
+
+  ```julia
+  own = 4
+  ```
+
+  Slow: !`slow_one = (sleep(1.5); own)`.
+
+  ```sheet
+  Twice = own * 2
+  ```
+  """)
+  e = K.build_editor(path)
+  w = Window(e, size=(1000px, 500px))
+  (; frames) = drive(w)
+  K.run_code(e, "own = 4")
+  frames(2)
+  @test K.page_busy(e)
+  sheet = findfirst(==("```sheet"), e.buf.lines)
+  K.sheet_given(e, sheet); empty!(e.flows)   # Julia compiles it
+  @test (@elapsed K.sheet_given(e, sheet)) < 0.5
+  @test K.page_busy(e)
+  @test settle(e, frames)
+  @test shows(e, "slow_one = (sleep(1.5); own)") == "4"
+end
+
 @testset "a sheet running in the background keeps its own page path when another tab shows" begin
   dir = mktempdir()
   other_dir = mktempdir()
@@ -422,7 +560,7 @@ end
   end
   @test isfile(started)
   run = e.states[K.PageRun]
-  batch = run.batches[1]
+  batch = run.batch
   # Switching to a folder skips page_tick! (view != :markdown), so the batch keeps running in the background
   K.open!(e, other_dir); frames(2)
   @test e.buf.path == other_dir && !K.page_runs(e)
@@ -434,6 +572,35 @@ end
   @test got !== nothing
   @test !got[1][2].failed
   @test got[1][2].text == "42"
+end
+
+@testset "code that ends in a ! isn't the start of a sum, and the sum after it runs" begin
+  path = joinpath(mktempdir(), "bang.md")
+  write(path, """
+  # Bang
+
+  A block has `levels` and `level!`. Ladder shows it as it shows a `check` block.
+
+  Call `check!` and `level!`, then !`a = 3` and `x`. Write \\!`gone` for the mark.
+
+  | It | Is |
+  |----|----|
+  | `run!` | !`b = a * 2` |
+  """)
+  for behind in (false, true)
+    K.CALC_ASYNC[] = behind
+    e = K.build_editor(path)
+    w = Window(e, size=(1000px, 700px))
+    (; frames) = drive(w)
+    empty!(K.problems)
+    frames(2)
+    @test settle(e, frames)
+    @test [s.code for s in K.page_steps(e)] == ["a = 3", "b = a * 2"]
+    @test K.made(e, "a = 3", 1) == ("3", false) && K.made(e, "b = a * 2", 1) == ("6", false)
+    @test isempty(K.problems)
+    close(w)
+  end
+  K.CALC_ASYNC[] = true
 end
 
 finally

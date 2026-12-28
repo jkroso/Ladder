@@ -115,6 +115,10 @@ try
     (K.num(e.origin[1] + e.width - K.SHEET_X - wide / 2), K.num(e.origin[2] + it.top + K.row_top(s, r) + s.heights[r] / 2))
   end
 
+  # Julia compiles what a change of a number runs, so the first drag isn't timed as a slow page: see `SCRUB_STALL`
+  K.edit!(e.buf, (prose, 0), (prose, length(e.buf.lines[prose])), replace(e.buf.lines[prose], "1850mm" => "1851mm")); frames(2)
+  K.undo!(e.buf); frames(2)
+
   @testset "scrubbing inline variable stays responsive while deferring slow downstream" begin
     before_solves = ext_view().solves
     start = sum_at(1)

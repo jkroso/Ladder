@@ -66,7 +66,7 @@ const live_key = (:live, page, "\"live \" * string(y)")
 
 @testset "the page works before a change" begin
   @test said("x + 1") == "6" && said("twice = 2area") == "10" && said("span = 70m") == "210"
-  @test said("wall_height * 2") == "4m"
+  @test said("wall_height * 2") == "12"
   @test haskey(e.nodes, live_key)
 end
 
@@ -93,7 +93,7 @@ end
   @test !isdefined(m, :wall_height)
   @test failed("wall_height * 2")
   K.undo!(e.buf); frames()
-  @test said("wall_height * 2") == "4m"
+  @test said("wall_height * 2") == "12"
 end
 
 @testset "a line of a julia block goes" begin

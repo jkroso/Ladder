@@ -565,7 +565,7 @@ kpi_sum_items(e, line::Int, col::Int) = begin
   b = e.buf
   b.view == :markdown || return Any[]
   text = b.lines[line]
-  for m in eachmatch(r"!`([^`]+)`", text)
+  for m in eachmatch(INLINE_CODE, text)
     from = length(text, 1, m.offset) + 1
     from <= col <= from + length(m[1]) || continue
     name = sum_name(m[1])

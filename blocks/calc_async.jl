@@ -1,16 +1,16 @@
-# Coalesced background runner for page calculations (sheets, page_values, inline_given, checks).
+# Coalesced background runner for calculations of a page that are no step of its run, like its checks: see code/page_run.jl.
 # Keeps the last completed value visible while a newer calculation runs on a worker thread,
 # and wakes the window as soon as the worker finishes.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" window_of redraw_in!
 @use "../shared" STARTUP_WAKE working!
-@use "../editor_type" hosted
+@use "../editor_type" hosted top_editor
 @use "../folder_page" on_screen
 @use "../buffer" RUN_WAIT
 @use "../host" page_busy settle_page!
 
-export CALC_ASYNC, CALC_GEN, CalcSlot, calc_slot!, async_calc, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same
+export CALC_ASYNC, CALC_GEN, CalcSlot, calc_slot!, async_calc, async_code, calc_run!, calc_reset!, calc_done_count, calc_busy, calcs_run, wait_calcs!, safe_same
 
 "Monotonic counter incremented whenever an async calculation slot finishes a job."
 const CALC_GEN = Threads.Atomic{Int}(0)
@@ -30,10 +30,13 @@ safe_same(a, b) = a === b || try isequal(a, b) catch; false end
 wake_ui!() = (f = STARTUP_WAKE[]; f == C_NULL || ccall(f, Cvoid, ()); nothing)
 
 "True when calculations for editor `e` should run asynchronously on a worker thread."
-async_calc(e) = begin
+async_calc(e) = async_code(e) && (CALC_ASYNC[] isa Bool || hosted(e) === nothing)
+
+"True when code that can take long, as a `result` block's can, runs on a worker thread for the page of `e`. A page that another page shows runs it so too."
+async_code(e) = begin
   mode = CALC_ASYNC[]
   mode isa Bool && return mode && Threads.nthreads(:default) >= 1
-  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && hosted(e) === nothing && on_screen(e)
+  Threads.nthreads(:default) >= 1 && isfinite(RUN_WAIT[]) && on_screen(top_editor(e))
 end
 
 "Per-calculation coalescing slot: rapid edits replace queued work and drop intermediate results."

@@ -20,16 +20,17 @@
 #
 # The values of a page
 #
-# `page_values(e)` gives what each name of the page of `e` comes to, as a
-# sheet at the end of the page would work it out: the sums of its lines, the
-# rows of its sheets, and the names that its blocks give. ArchLang.lad gives a
-# plan's parameters the page's values with it.
+# `page_values(e)` gives what each name of the page of `e` came to, as the
+# page shows it: the sums of its lines, the rows of its sheets, and the names
+# that its blocks give. ArchLang.lad gives a plan's parameters the page's
+# values with it.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" px Row width height GrowType Alignment SemanticUI describe window_of focus with_theme handled hittest rect cursor
-@use "../blocks/sheet" SHEET Given parts ident work unknown units has_page_use IMPORTS_VERSION
-@use "../blocks/calc_async" async_calc calc_slot! calc_run! safe_same
+@use "../blocks/sheet" SHEET Given parts ident work   # Pascal.lad takes `work` from this module
+@use "../blocks/calc_async" safe_same
+@use "./page_gave" names_at
 @use "../base" exports...
 @use "../files/file_view" exports...
 @use "./givers" block_names_ver
@@ -240,16 +241,6 @@ has_ident_part(words::AbstractString, t::AbstractString) = begin
   false
 end
 
-"Evaluate `rows` into a Dict of `ident => value`, omitting failed rows."
-eval_rows_dict(rows) = begin
-  results, named = work(rows; format=false)
-  values = Dict{String,Any}(id => x for (id, x) in named)
-  for ((n, _), r) in zip(rows, results)
-    r.failed && delete!(values, ident(n))
-  end
-  values
-end
-
 """
 The names, as `ident` gives them, that the code `c` of a sum, a row or a block
 uses. A field name isn't one: `bom` in `x.bom`, in `(bom = rows,)` or in
@@ -298,50 +289,48 @@ page_tied(e, codes, apart::Set{String}) = begin
   tied
 end
 
-"Evaluate `rows` under a single-slot cache in `e.flows` and a coalesced background worker when async."
-eval_page_rows(e, flow_slot, calc_key, rows) = begin
-  imp = has_page_use(rows) ? IMPORTS_VERSION[] : 0
-  hit = get(e.flows, flow_slot, nothing)
-  if hit isa Tuple && length(hit) == 3 && hit[3] == imp && safe_same(hit[1], rows)
-    return (hit[2]::Dict{String,Any}, true)
-  end
-  if !async_calc(e) || sandboxed(e.buf.path)
-    vals = sheet_work(() -> eval_rows_dict(rows), e)
-    e.flows[flow_slot] = (rows, vals, imp)
-    return (vals, true)
-  end
-  cslot = calc_slot!(e, calc_key)
-  snap = copy(rows)
-  vals, fresh = calc_run!(cslot, (snap, imp), () -> eval_rows_dict(snap), e; fallback=() -> Dict{String,Any}())
-  fresh && (e.flows[flow_slot] = (rows, vals, imp))
-  (vals::Dict{String,Any}, fresh)
+"""
+The value of each name that the page of `e` gives, by the name as `ident`
+gives it, and the names that are left out besides the ones in `besides`. A
+name that two parts give has the value of the lower one, and a name whose part
+went wrong isn't there. It's what the page's run worked out: see
+code/page_run.jl. A part that runs again has the value that it gave last.
+
+`besides` has names that whoever asks gives the page itself, as a design gives
+its mass. They're left out, and so is each name that uses one of them, or a
+design that takes its numbers from the page would change them, and they'd
+change the design, for ever.
+
+It's the same `Dict` as the last time when no value changed.
+"""
+page_values(e; besides=()) = begin
+  all = all_values(e)
+  isempty(besides) && return (all, Set{String}())
+  apart = Set{String}(ident(String(n)) for n in besides)
+  tied = page_tied(e, given_and_sums(e, typemax(Int), true)[1], apart)
+  slot = (:page_values_besides, e.buf.path, apart)
+  had = get(e.flows, slot, nothing)
+  had isa Tuple && had[1] === all && had[2] == tied && return had[3]::Tuple{Dict{String,Any},Set{String}}
+  got = (Dict{String,Any}(k => v for (k, v) in all if !(k in tied)), setdiff(tied, apart))
+  e.flows[slot] = (all, tied, got)
+  got
 end
 
-page_values(e; besides=()) = begin
-  b = e.buf
-  apart = Set{String}(ident(String(n)) for n in besides)
-  given = sheet_given(e, typemax(Int))
-  codes = given_and_sums(e, typemax(Int), true)[1]
-  tied = page_tied(e, codes, apart)
-  umod = units()
-  can_share = isempty(tied) || (!any(r -> unknown(r[2]) !== nothing, given) &&
-                                !any(t -> isdefined(umod, Symbol(t)) || isdefined(Base, Symbol(t)), tied))
-  if can_share
-    base_vals, _ = eval_page_rows(e, (:base_page_values, b.path), (:page_values_calc, b.path), given)
-    isempty(tied) && return (base_vals, Set{String}())
-    sub_slot = (:page_values_sub, b.path, apart)
-    sub_hit = get(e.flows, sub_slot, nothing)
-    if sub_hit isa Tuple && sub_hit[1] === base_vals && sub_hit[2] == tied
-      return (sub_hit[3]::Dict{String,Any}, sub_hit[4]::Set{String})
-    end
-    filtered = Dict{String,Any}(k => v for (k, v) in base_vals if !(k in tied))
-    extra = setdiff(tied, apart)
-    e.flows[sub_slot] = (base_vals, tied, filtered, extra)
-    return (filtered, extra)
+"The value of each name of the page: see `page_values`"
+all_values(e) = begin
+  gave = page_gave(e)
+  slot = (:page_values, e.buf.path)
+  had = get(e.nodes, slot, nothing)
+  same(a, b) = a[1] == b[1] && a[2] === b[2]
+  had isa Tuple && length(had[1]) == length(gave) && all(same(a, b) for (a, b) in zip(had[1], gave)) && return had[2]::Dict{String,Any}
+  out = Dict{String,Any}()
+  for (n, x) in names_at(gave)
+    id = ident(String(n))
+    (x.value === nothing || isempty(id)) || (out[id] = something(x.value))
   end
-  rows = Tuple{String,Any}[(n, x) for (n, x) in given if !(ident(n) in tied)]
-  vals, _ = eval_page_rows(e, (:page_values_special, b.path, apart), (:page_values_calc, b.path, apart), rows)
-  (vals, setdiff(tied, apart))
+  had isa Tuple && safe_same(had[2], out) && (out = had[2])
+  e.nodes[slot] = (gave, out)
+  out
 end
 
 "Reactive page values together with top-level symbols defined by explicit `julia` code blocks on `e`."

@@ -837,8 +837,7 @@ sum_code_at(b::Buffer, (i, col)::Pos) = begin
   (b.view == :markdown && 1 <= i <= length(b.lines) && occursin(INLINE, b.lines[i])) || return nothing
   kinds(b)[i].kind in (Kind.fence, Kind.code) && return nothing   # !` in a code block is code
   line = b.lines[i]
-  for m in eachmatch(r"!`([^`]+)`", line)
-    m.offset > 1 && line[prevind(line, m.offset)] == '\\' && continue   # \!`code` is the code, written out
+  for m in eachmatch(INLINE_CODE, line)
     from = length(line, 1, m.offset) + 1
     to = from + length(m[1])
     from <= col <= to && return (i, from, to)
@@ -865,7 +864,9 @@ run_sum_here!(e) = begin
   lo, hi = selecting(b) ? minmax(b.caret[2], b.anchor[2]) : (from, to)
   code = excerpt(b, (i, lo), (i, hi))
   if !isempty(strip(code))
-    o = outcome!(e, i:i, code)
+    # It has the names that the parts of the page over it give, as the sum has when the page runs
+    nth = count(m -> length(b.lines[i], 1, m.offset) <= from, eachmatch(INLINE_CODE, b.lines[i]))
+    o = outcome!(e, i:i, code; run=run_at(e, i, nth, run_in))
     o.cols = (lo, hi)
   end
   touch!(e)

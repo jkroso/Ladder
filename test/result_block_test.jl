@@ -360,9 +360,8 @@ end
   runs() = Base.invokelatest(getglobal, K.workspace(e), :runs)[]
   @test isempty(v.fault) && runs() == 1
   @test K.made(e, "size = wing.area", 1)[1] == "6m²" && K.made(e, "size * 2", 1)[1] == "12m²"
-  # `size` follows the block's `wing`, and `size * 2` follows `size`. A sum of `span` follows nothing that the code gives.
-  @test v.follow == Set([:size])
-  @test K.followers(e, v.code)[1] == [("size = wing.area", 1), ("size * 2", 1)]
+  # The block is a step of the page's run, before the sums that use what it gives
+  @test [s.kind for s in K.page_steps(e)] == [:sum, :block, :sum, :sum, :sum] && K.step_state(e, K.RESULT, 1) == :done
   i = findfirst(l -> occursin("span = 2m", l), e.buf.lines)
   c = length(e.buf.lines[i], 1, findfirst("2m", e.buf.lines[i])[1]) - 1
   K.edit!(e.buf, (i, c), (i, c + 2), "4m", typing=true)
@@ -382,7 +381,7 @@ end
   foreach(_ -> frame(w6), 1:3)
   v = e6.nodes[(:block, K.RESULT, clash, 1)]
   runs() = Base.invokelatest(getglobal, K.RESULT_MODULES[(K.page_key(clash), v.file)], :runs)[]
-  @test isempty(v.fault) && v.value == 6.0 && runs() == 1 && :span in v.wanted && !(:tubes in v.wanted)
+  @test isempty(v.fault) && v.value == 6.0 && runs() == 1 && "span" in K.file_uses(v.file) && !("tubes" in K.file_uses(v.file))
   # A sum that the file doesn't use changes nothing, and one that it uses runs it again
   edit(text, part, new) = (i = findfirst(l -> occursin(text, l), e6.buf.lines); c = length(e6.buf.lines[i], 1, findfirst(part, e6.buf.lines[i])[1]) - 1;
                            K.edit!(e6.buf, (i, c), (i, c + length(part)), new, typing=true); foreach(_ -> frame(w6), 1:3))
@@ -612,17 +611,15 @@ end
   @test v.ready && isempty(v.fault) && v.node isa K.Shown && isempty(v.node.fault)
   @test rect(v) !== nothing
   # While a whole reload is running, a stale Shown isn't described again against half-redefined code
-  gate = Channel{Nothing}(1)
+  step = only(x for x in K.page_run(e_bad).works if x.step.lang == K.RESULT)
   v.whole = true
-  v.task = Threads.@spawn take!(gate)
+  step.state = :runs
   v.node.value = nothing   # would throw in describe(Shown) if reloading didn't hide v.node
   @test K.reloading_shown(v)
   @test K.result_fills(v) === nothing
   frame(w_bad)
   @test isempty(v.node.fault)
-  put!(gate, nothing)
-  wait(v.task)
-  v.task = nothing
+  step.state = :done
   resize!(K.problems, before_problems)
 end
 

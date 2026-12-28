@@ -56,14 +56,14 @@ catch err
   value
 end
 
-"What the code of a sum comes to in the module `m`, as `run_sum` gives it"
+"""
+What the code of a sum comes to in the module `m`, as `run_sum` gives it. For
+`x = y + 1` it's what y + 1 comes to. The page's run gives x that value, as it
+gives the module the names of the page's sheets: see code/page_gave.jl.
+"""
 sum_value(m::Module, code::AbstractString, path::AbstractString) = begin
   f = sum_function(m, code, sandbox_of(m, path))
-  f === nothing && return run_in(m, code, path)
-  value = Base.invokelatest(f)
-  name = sum_name(code)
-  name === nothing || Core.eval(m, Expr(:(=), name, QuoteNode(value)))
-  value
+  f === nothing ? run_in(m, sum_name(code) === nothing ? code : given_text(code), path) : Base.invokelatest(f)
 end
 
 const SUM_FUNCTIONS = Dict{Tuple{Module,String},Any}()   # by the module and the code of a sum
@@ -268,7 +268,7 @@ reset_module!(e) = begin
     # What the page's code made goes, so that it runs again in the new module
     p = w.buf.path
     gone(k) = k isa Tuple && length(k) >= 2 &&
-              ((k[1] in (:live, :inline, :given_names, :inline_seen) && k[2] == p) ||
+              ((k[1] in (:live, :inline, :sheet_run, :run_gave) && k[2] == p) ||
                (k[1] == :replaced && k[2] isa Tuple && k[2][1] == :live && k[2][2] == p))
     foreach(k -> delete!(w.nodes, k), filter(gone, collect(keys(w.nodes))))
     empty!(w.flows)

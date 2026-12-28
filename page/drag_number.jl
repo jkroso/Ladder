@@ -20,9 +20,8 @@ export SCRUB_SPEEDUP, SCRUB_STEP, scrub_at, scrub_steps, underline_scrubs
 # sums in a line that use the sum's name. ⇧ makes each step ten times as big.
 # A click that doesn't move puts the caret where a click puts it anywhere else.
 #
-# A sum in a line of text keeps what it made, so that it runs once. When a
-# sum of the page changes, `inline_tick!` forgets what the sums after it made,
-# and they run again from the top down.
+# When a sum of the page changes, that sum and the parts of the page under it
+# run again, from the top down: see code/page_run.jl.
 
 const SCRUB_STEP = 5.0         # px that the mouse moves for one step of a number, near where the drag started
 const SCRUB_SPEEDUP = 200.0    # px: each this much further from there, the steps come e times as fast

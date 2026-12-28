@@ -12,13 +12,12 @@
 # !`l = 16m` gives the code `l`, which is 16m. Code in the block runs in the
 # page's module, as the page's `julia` and `ui` blocks do, so it has the names
 # that they make too. It gets the rows of the page's sheets as well, by the
-# names that Julia knows them by: the row `Turns` is `turns` (see
-# `sheet_rows`). A file runs in a module of its own. Before each run,
-# that module gets the sums whose names the file uses and doesn't make itself
-# (see `used_names`). So a name that the file makes, like a constant N, never
-# changes what the page's sums mean, where N is a newton, and a sum never
-# clashes with the file's own constant of the same name. The block shows what
-# the code's last line comes to:
+# names that Julia knows them by: the row `Turns` is `turns`. A file runs in a
+# module of its own. Before each run, that module gets the names of the page
+# that the file uses and doesn't make itself (see `used_names`). So a name that
+# the file makes, like a constant N, never changes what the page's sums mean,
+# where N is a newton, and a sum never clashes with the file's own constant of
+# the same name. The block shows what the code's last line comes to:
 #
 #   - The bytes of a .glb file show as a model, in the model viewer.
 #   - A World, which UI.jl's World.jl makes, shows in a 3D view that the
@@ -33,29 +32,25 @@
 # for the levels under the code: see "the levels of a `result` block".
 #   - Any other value shows as text.
 #
-# The code runs again when a sum of the page that it can use changes, as
-# while you drag a number, when the page's code runs with ⌘Return, and when you
-# change the code or save the file. Code in the block can give the page names:
-# with `t = town()` in it, a sum like !`t.floor` shows the town's floor. Each
-# sum that uses such a name, or a name that such a sum gives, runs again when
-# the code comes back (see `followers`). A change to those sums doesn't run the
-# code again. Only its first run, a run after a change, and a run after
-# one that went wrong run all of it. Each other run leaves out the lines that
+# The block is a step of the page's run, as a sum and a sheet are: see
+# code/page_run.jl. Its code has the names that the parts over it give, and it
+# waits for a part that hasn't given them yet, like a board that a `view` block
+# shows while its compiler makes it. Till then the block says what it waits
+# for, or shows what the code came to last. The code runs again when one of
+# those names has another value, as while you drag a number, when the page's
+# code runs with ⌘Return, and when you change the code or save the file.
+#
+# Code in the block can give the page names: with `t = town()` in it, a sum
+# under it like !`t.floor` shows the town's floor. A block that names a file
+# takes the names that the file uses from the whole page, as a design takes its
+# parameters: a model at the top can have its numbers in the text under it.
+#
+# Only its first run, a run after a change of the code, and a run after one
+# that went wrong run all of the code. Each other run leaves out the lines that
 # make something that stays: a function, a type, a constant, or what `@use`
 # loads (see `lasting`). So a drag doesn't make Julia compile the functions
 # again, and a model keeps up with the number. A model stays turned as it was,
-# and as big. The code runs in a thread of its own, as the code of a page does,
-# so the window goes on drawing while slow code runs. What it came to last
-# shows until it comes back.
-#
-# In a window, the code waits for the parts over the block that give the names
-# that it uses: a sum that hasn't run yet, or a block that still works, like a
-# board that a `view` block shows while its compiler makes it (see
-# `waits_over`). Till then the block says what it waits for, or shows what the
-# code came to last. So the code never fails only because a name comes late.
-# Code that gives names, like `bom = bom_cost(…)`, makes the block a step of
-# the page's run, and the sums under it that use those names wait for it too:
-# see "a `result` block in the page's run".
+# and as big. What the code came to last shows until it comes back.
 #
 # A line like `aspect: 16:9` sets the shape of a model, as in a `view` block.
 # While the mouse is over a model, a button beside the block's top right
@@ -75,12 +70,13 @@
 @use "./live_view" exports...
 @use "./view_block" exports...
 @use "../code/julia_levels" julia_part
+@use "../code/page_gave" Gave
 @use "../code/levels_view" BLOCK_LEVELS page_block
 @use "../window/showed_before" in_tab!
 
-export RESULT, ResultBlock, RESULT_WAIT, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
-       made_name, used_names, ends_lasting, result_module, result_run, followers, forget_followers!, glb_bytes, finish!, result!,
-       reloading_shown, result_fills, result_content, result_html, sheet_rows, RESULT_LEVELS, code_part
+export RESULT, ResultBlock, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
+       made_name, used_names, ends_lasting, result_module, result_run, file_uses, given_names_of, glb_bytes,
+       reloading_shown, result_fills, result_content, result_html, RESULT_LEVELS, code_part
 
 const RESULT = "result"
 push!(BLOCK_ICONS, "code-square")
@@ -99,16 +95,10 @@ push!(BLOCK_ICONS, "code-square")
   source_code::String = ""                 # cached join(source, "\n") for inline blocks
   code::String = ""                        # the code that ran last
   saved::Float64 = 0.0                     # when the file had been saved, as the last run found it
-  seen::Int = -1                           # `sums_run` when the page's sums were last read
-  sums::Any = nothing                      # the page's sums as they were then: see `page_sums`
-  filtered_sums::Any = nothing             # cached filtered sums for the last seen sums_run
-  filtered_seen::Int = -2                  # sums_run when filtered_sums was computed
-  wanted::Set{Symbol} = Set{Symbol}()      # the names of sums that its file's code uses: see `used_names`
-  follow::Set{Symbol} = Set{Symbol}()      # the names that the sums which follow what its code gives give: see `followers`
-  given::Any = nothing                     # the sums, how many times the page's code had run, and the rows of the page's sheets, when the code last ran
-  lent::Set{Symbol} = Set{Symbol}()        # the names of rows of the page's sheets that its code has been given: see `sheet_rows`
-  task::Any = nothing                      # the run that hasn't come back yet
-  whole::Bool = true                       # that run, or the last one, ran all of the code
+  given::Any = nothing                     # what the code ran from then: the names that it uses with their values, how many times the page's code had run, and its module
+  asked::Any = nothing                     # the code, when its file was saved, and what it runs from, for the run now: see `block_job`
+  gave::Gave = Gave()                      # the names that it gave the page then
+  whole::Bool = true                       # the run now, or the last one, ran all of the code
   ready::Bool = false                      # a run has come back
   value::Any = nothing                     # what the code came to last
   text::String = ""                        # that value as text, when it shows as text
@@ -117,35 +107,8 @@ push!(BLOCK_ICONS, "code-square")
   parts::Dict{Any,Any} = Dict{Any,Any}()
 end
 
-"How many seconds a `result` block waits for its code, before the window goes on drawing with what the code came to last"
-const RESULT_WAIT = 0.03
-
 "How many times the `julia` code of each page has run with ⌘Return, by the page's path as `page_key` gives it. A `result` block runs again when it's more."
 const PAGE_RUNS = Dict{String,Int}()
-
-"""
-What the rows of the sheets of the page of `e` come to, by the names that
-Julia knows them by: the row `Turns` is `turns`, and `Living width` is
-`living_width`. The code in a `result` block gets them, as it gets the page's
-sums, and runs again when one changes. A name that a sum of the page gives is
-left out, since the page's code has it already.
-
-So is a name that `code` makes, and a row or a sum that uses one, or uses a
-name that does. Those change after each run, and must not make the code run
-again.
-"""
-sheet_rows(e, sums, code) = begin
-  SHEET_VALUES[] === nothing && return Dict{Symbol,Any}()
-  b = e.buf
-  apart = get!(e.flows, (:result_apart, b.path, b.version, code)) do
-    all = try Meta.parseall(code) catch; nothing end
-    made = Symbol[n for n in (all isa Expr ? made_name.(all.args) : ()) if n !== nothing]
-    Tuple(sort!(unique!(vcat(made, collect(followers(e, code)[2])))))
-  end
-  values = Base.invokelatest(SHEET_VALUES[], e; besides=apart)[1]
-  theirs = Set{String}(lowercase(String(name)) for name in keys(sums))
-  Dict{Symbol,Any}(Symbol(name) => x for (name, x) in values if Base.isidentifier(name) && !(name in theirs))
-end
 
 "The module that the Julia file of a `result` block runs in, for each page and file: see `result_module`"
 const RESULT_MODULES = Dict{Tuple{String,String},Module}()
@@ -172,25 +135,20 @@ reread!(v::ResultBlock, lines) = begin
   v.source_code = join(v.source, "\n")
   v.named = result_named(v.source)
   v.file = isempty(v.named) ? "" : view_target(editor(v), [v.named])
-  v.filtered_seen = -2
   v
 end
 
 """
 The sums of the page of `e` that give a name, each with what it came to, as
-the page's module has it: !`l = 16m` gives `:l => 16m`. A sum that went wrong,
-or that hasn't run, is left out.
+the page's run has it: !`l = 16m` gives `:l => 16m`. A sum that went wrong, or
+that hasn't run, is left out. The blocks of diagrams and boards that Ladder's
+extensions show read the page's numbers here.
 """
 page_sums(e) = begin
-  b = e.buf
   out = Dict{Symbol,Any}()
-  values = get(e.nodes, (:sum_values, b.path), nothing)
-  values === nothing && return out
   for (_, code, n) in given_and_sums(e, typemax(Int), true)[2]
-    haskey(values, (code, n)) || continue
-    shown = get(e.nodes, (:inline, b.path, code, n), nothing)
-    (shown isa Tuple && !shown[2]) || continue
-    out[Symbol(sum_name(code))] = values[(code, n)]
+    value = sum_came(e, code, n)
+    value === nothing || (out[Symbol(sum_name(code))] = something(value))
   end
   out
 end
@@ -274,83 +232,45 @@ end
 """
 Run `code` in the module `m`, as the file at `path` and in the folder `dir`.
 With `whole`, all of it runs. Without, the lines that make something that
-stays are left out, since they were made when the code last ran whole. `sums`
-is each name of the page's sums with its value, which the module gets first:
-a file's module has none of the page's names but these. A name that the module
-can't take, like one that the code already used as a unit's, keeps what it
-had. It gives true and what
-the code came to, or false and what went wrong. It runs in a thread of its
-own: see `result!`.
+stays are left out, since they were made when the code last ran whole. `values`
+is each name of the page with its value, which the module gets first: a file's
+module has none of the page's names but these. A name that the module can't
+take, like one that the code already used as a unit's, keeps what it had. It
+gives true and what the code came to, or false and what went wrong, and then
+the names that the code gave a value before that. It runs in the worker
+thread: see code/page_run.jl.
 """
-result_run(m, code, path, dir, whole, sums) = try
-  for (name, value) in something(sums, ())
-    try Core.eval(m, Expr(:(=), name, QuoteNode(value))) catch end
+result_run(m, code, path, dir, whole, values) = begin
+  gave, now = Symbol[], nothing   # the names of the lines that ran, and of the one that runs now
+  next!(ex) = begin
+    now === nothing || push!(gave, now)
+    now = made_name(ex)
+    whole || !lasting(ex) ? own_units(m, ex) : nothing
   end
-  (true, in_folder(() -> include_string(ex -> whole || !lasting(ex) ? own_units(m, ex) : nothing, m, code, path), dir))
-catch err
-  # Julia says which line of the code it was. The long name that Julia has for the module says nothing more.
-  said = replace(trouble(err), r" in `Main\.[^`]*`" => "")
-  (false, err isa LoadError ? "Line $(err.line) of $(basename(err.file)): $said" : said)
-end
-
-"""
-The sums of the page of `e` that follow what `code`, the code of a `result`
-block, gives at its top: each sum that uses a name that the code makes, like
-!`t.floor` when the code says `t = town()`, and each sum that uses a name that
-one of those gives. It gives the code of each, and which one of the page's
-sums with that code it is, as `made` keeps them, and the names that they give.
-"""
-followers(e, code) = begin
-  all = try Meta.parseall(code) catch; nothing end
-  names = Set{Symbol}(all isa Expr ? filter(!isnothing, made_name.(all.args)) : ())
-  b = e.buf
-  codes = String[m[1] for i in inline_lines(e, b) for m in eachmatch(r"!`([^`]+)`", b.lines[i])]
-  follow, gave = falses(length(codes)), Set{Symbol}()
-  more = !isempty(names)
-  while more
-    more = false
-    for (i, c) in enumerate(codes)
-      (follow[i] || !follows(c, names)) && continue
-      follow[i] = more = true
-      name = sum_name(c)
-      name === nothing || (push!(names, name); push!(gave, name))
+  try
+    for (name, value) in something(values, ())
+      try Core.eval(m, Expr(:(=), name, QuoteNode(value))) catch end
     end
+    value = in_folder(() -> include_string(next!, m, code, path), dir)
+    now === nothing || push!(gave, now)
+    (true, value, gave)
+  catch err
+    # Julia says which line of the code it was. The long name that Julia has for the module says nothing more.
+    said = replace(trouble(err), r" in `Main\.[^`]*`" => "")
+    (false, err isa LoadError ? "Line $(err.line) of $(basename(err.file)): $said" : said, gave)
   end
-  counts = Dict{String,Int}()
-  out = Tuple{String,Int}[]
-  for (i, c) in enumerate(codes)
-    n = counts[c] = get(counts, c, 0) + 1
-    follow[i] && push!(out, (c, n))
-  end
-  (out, gave)
-end
-
-"Forget what the sums that follow what the code of `v` gives came to, so they run again with what it gave this time, when their lines are next laid out"
-forget_followers!(v::ResultBlock) = begin
-  e = editor(v)
-  sums, v.follow = followers(e, v.code)
-  v.filtered_seen = -2
-  for (code, n) in sums
-    key = (:inline, e.buf.path, code, n)
-    get(e.nodes, key, nothing) isa Union{Tuple,Shown} && delete!(e.nodes, key)
-  end
-  # In a window, the sums are steps of the page's run, which takes back what it was working out for them
-  isempty(sums) || rerun_sums!(e, sums)
-  v
 end
 
 "True when `x` is the bytes of a .glb file, which show as a model"
 glb_bytes(x) = x isa Vector{UInt8} && length(x) >= 12 && x[1:4] == b"glTF"
 
-"Take what the run of `v` came to, if the run has come back: a model goes to the block's viewer, which keeps how it's turned"
-finish!(v::ResultBlock) = begin
-  t = v.task
-  (t === nothing || !istaskdone(t)) && return v
-  v.task = nothing
-  ok, value = try fetch(t) catch err; (false, trouble(err)) end
+"""
+Show `value`, what the code of `v` came to, or what went wrong when `ok` is
+false. A model goes to the block's viewer, which keeps how it's turned.
+"""
+show_result!(v::ResultBlock, ok::Bool, value) = begin
   v.ready = true
   v.fault = ok ? "" : String(value)
-  ok && isempty(v.file) && forget_followers!(v)
   # Code that ends with a function comes to what it came to when it last ran whole
   (ok && (v.whole || !ends_lasting(v.code))) || return v
   v.value = value
@@ -386,92 +306,8 @@ finish!(v::ResultBlock) = begin
   v
 end
 
-"""
-Run the code of the `result` block `v` again, when the code changed, or the
-file was saved, or the sums of the page of `e` changed, or the page's code ran,
-since its last run. It runs in a thread of its own, after any code of a page
-that runs now. The window waits `RESULT_WAIT` seconds for it, so quick code
-shows what it came to in the same frame, and a model doesn't fall behind a
-number that you drag.
-"""
-result!(v::ResultBlock, e) = begin
-  finish!(v)
-  delete!(v.parts, :waits)
-  # The sums run as their lines are laid out, so `sums_run` says when they may have changed
-  sums_changed = v.seen != sums_run[]
-  sums_changed && (v.seen = sums_run[]; v.sums = page_sums(e); v.filtered_seen = -2)
-  v.task === nothing || (redraw_in!(v, 0.05); return v)
-  ours = isempty(v.file)
-  saved = ours ? 0.0 : mtime(v.file)
-  code = ours ? v.source_code : saved == v.saved ? v.code : read(v.file, String)
-  # A file gets the sums whose names its code uses, and runs again only when one of those changes
-  if !ours && (code != v.code || v.given === nothing)
-    v.wanted = used_names(code)
-    v.filtered_seen = -2
-  end
-  # Fast path: skip filtering sums when nothing changed since last run
-  runs = isempty(e.buf.path) ? 0 : get(PAGE_RUNS, page_key(e.buf.path), 0)
-  new = v.given === nothing || code != v.code || saved != v.saved
-  # The code in the block gets the rows of the page's sheets by name too
-  rows = ours ? sheet_rows(e, v.sums, code) : nothing
-  if !new && v.filtered_seen == v.seen && v.given[2] == runs && isequal(v.given[3], rows)
-    return v
-  end
-  # The sums that follow what the code gives change after each run, and don't make it run again
-  sums = if v.filtered_seen == v.seen && v.filtered_sums !== nothing
-    v.filtered_sums
-  else
-    fs = ours ? filter(((k, _),) -> !(k in v.follow), v.sums) : filter(((k, _),) -> k in v.wanted, v.sums)
-    v.filtered_sums = fs
-    v.filtered_seen = v.seen
-    fs
-  end
-  given = (sums, runs, rows)
-  (new || !isequal(given, v.given)) || return v
-  # A part over the block that gives a name that the code uses isn't done yet, like a board that its compiler still makes
-  waits = waits_over(e, v.first, ours ? code_uses(v, code) : v.wanted)
-  waits === nothing || (v.parts[:waits] = waits; return v)
-  # The page's code made the names that the code uses. A page from somebody else runs none.
-  m = try
-    ours ? in_folder(() -> running_code(identity, e), run_place(e)[2]) : (running_code(identity, e); result_module(e, v.file))
-  catch err
-    v.fault, v.ready, v.given, v.code, v.saved = trouble(err), true, given, code, saved
-    return v
-  end
-  # A run after one that went wrong runs all of the code, since what went wrong could be a line that stays
-  v.whole = new || !isempty(v.fault)
-  v.code, v.saved, v.given = code, saved, given
-  # The code in the block runs as the page, with the number that each of its lines has in the page
-  path, dir = ours ? run_place(e) : (v.file, dirname(v.file))
-  # A name that the page's own code makes stays the page's: a row of a sheet never takes its place
-  lend = ours ? filter(((name, _),) -> name in v.lent || !Base.invokelatest(isdefined, m, name), rows) : nothing
-  ours && union!(v.lent, keys(lend))
-  text, whole, sums = ours ? "\n"^v.first * code : code, v.whole, ours ? lend : sums
-  before_ref = Ref{Any}(LAST_RUN[])
-  v.task = LAST_RUN[] = Threads.@spawn begin
-    prev = before_ref[]
-    before_ref[] = nothing
-    prev === nothing || try wait(prev) catch end
-    try
-      Base.invokelatest(result_run, m, text, path, dir, whole, sums)
-    finally
-      LAST_RUN[] === current_task() && (LAST_RUN[] = nothing)
-    end
-  end
-  # A test waits for every run, as it does for the code of a page; while actively scrubbing, never block the UI thread
-  wait_s = !isfinite(RUN_WAIT[]) ? Inf : scrubbing(e) ? 0.0 : RESULT_WAIT
-  until = time() + wait_s
-  while wait_s > 0 && !istaskdone(v.task) && time() < until
-    sleep(0.001)
-  end
-  finish!(v)
-  # The sums under the block run after it's laid out, so another frame reads those too
-  redraw_in!(v, 0)
-  v
-end
-
 "True while `v` is running all of its code again, which can redefine the types and methods of the node that it showed last"
-reloading_shown(v::ResultBlock) = v.task !== nothing && v.whole && v.node isa Shown
+reloading_shown(v::ResultBlock) = v.whole && v.node isa Shown && step_state(editor(v), RESULT, v.n) == :runs
 
 "What fills the window when you click the button beside the `result` block `v`: its model, or the diagram or the video that its code made, or nothing"
 result_fills(v::ResultBlock) = !(v.ready && isempty(v.fault)) || reloading_shown(v) ? nothing :
@@ -491,7 +327,7 @@ result_content(v::ResultBlock, e) = begin
     return bare_view(v.node)
   end
   content = !isempty(v.fault) ? note(v.fault, colours.accent) :
-            (!v.ready || reloading) ? Box(padding(4px, 6px), label(haskey(v.parts, :waits) ? "Waiting for $(v.parts[:waits])…" : "Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
+            (!v.ready || reloading) ? Box(padding(4px, 6px), label((waits = waits_for(e, RESULT, v.n)) !== nothing ? "Waiting for $waits…" : "Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
             v.node !== nothing ? v.node : note(v.text, colours.ink)
   isempty(v.named) && return Column(block_look()..., padding(6px), name="Result", content)
   ts = v.saved > 0 ? v.saved : mtime(v.file)
@@ -510,7 +346,9 @@ describe(v::ResultBlock) = begin
     why = url === nothing ? nothing : view_coming(e, url, v.file)
     return told(something(why, "$(v.named) isn't there"))
   end
-  result!(v, e)
+  page_runs(e) || return told("The code of this block doesn't run here")
+  # A page that another page shows has no frames of its own, so the block looks whether its code is back
+  in_background(e) || step_state(e, RESULT, v.n) in (nothing, :done) || redraw_in!(v, 0.05)
   with_theme(component_theme(e.zoom)) do
     content = result_content(v, e)
     what = result_fills(v)
@@ -593,51 +431,128 @@ end
 
 # --- a `result` block in the page's run -------------------------------------------------------
 #
-# In a window, a block whose code gives names, like `bom = bom_cost(…)`, is a
-# step of the page's run: see code/page_run.jl. The steps under it that use
-# those names wait until its code comes back, as they wait for a design. The
-# run lets its code run while the window doesn't draw it.
-
-"The names that the code `code` of the `result` block `v` uses and doesn't give a value at its top, kept while the code is the same"
-code_uses(v::ResultBlock, code) = begin
-  had = get(v.parts, :uses, nothing)
-  had isa Tuple && had[1] == code && return had[2]::Set{Symbol}
-  used = used_names(code)
-  v.parts[:uses] = (code, used)
-  used
-end
+# A block is a step of the page's run: see code/page_run.jl. The run asks it
+# for its code when the parts over it are done, runs the code, and hands it
+# what the code came to.
 
 "The `n`th `result` block of the page of `e`, once the window has made it"
 result_at(e, n::Int) = (v = get(e.nodes, (:block, RESULT, e.buf.path, n), nothing); v isa ResultBlock ? v : nothing)
 
-"True when the `result` block `v` runs, as the window lays it out: it has code, or the file that it names is there"
+"True when the `result` block `v` has code, or the file that it names is there"
 runs_code(v::ResultBlock) = !all(l -> isempty(strip(l)), v.source) && (isempty(v.named) || isfile(v.file))
 
+"The names that the code of each file uses and doesn't make itself, by the file's path, with when it was saved"
+const FILE_USES = Dict{String,Tuple{Float64,Vector{String}}}()
+
+file_uses(path) = begin
+  (isempty(path) || !isfile(path)) && return String[]
+  at = mtime(path)
+  had = get(FILE_USES, path, nothing)
+  had !== nothing && had[1] == at && return had[2]
+  length(FILE_USES) > 200 && empty!(FILE_USES)
+  names = sort!(String[String(n) for n in used_names(read(path, String))])
+  FILE_USES[path] = (at, names)
+  names
+end
+
+# A file takes the names that it uses from the whole page, as a design takes its parameters
+block_takes(::Type{ResultBlock}, e, n::Int) = (v = result_at(e, n); v === nothing ? String[] : file_uses(v.file))
+
+"The names that the code of a `result` block makes, or nothing when it also loads some that it doesn't say, as `@use` and `include` do"
+made_names(code) = begin
+  all = try Meta.parseall(code) catch; return String[] end
+  loads(x) = x isa Expr && (x.head in (:using, :import) || x.head == :macrocall && x.args[1] == Symbol("@use") || Meta.isexpr(x, :call) && x.args[1] == :include)
+  any(loads, all.args) ? nothing : unique!(String[String(x) for x in made_name.(all.args) if x !== nothing])
+end
+
 block_will_give(::Type{ResultBlock}, e, n::Int) = begin
-  span = block_lines(e.buf, RESULT, n)
-  span === nothing && return String[]
-  lines = e.buf.lines[span[1]+1:span[2]-1]
-  get!(e.flows, (:result_gives, lines)) do
-    # A file runs in a module of its own, and gives the page nothing
-    source = block_julia(ResultBlock, lines)
-    all = source === nothing ? nothing : try Meta.parseall(join(source, "\n")) catch; nothing end
-    all isa Expr ? String[String(x) for x in made_name.(all.args) if x !== nothing] : String[]
+  v = result_at(e, n)
+  code = if v === nothing || v.lines === nothing
+    # The window hasn't made its view yet, so its lines say what it will give
+    span = block_lines(e.buf, RESULT, n)
+    source = span === nothing ? nothing : block_julia(ResultBlock, e.buf.lines[span[1]+1:span[2]-1])
+    source === nothing ? "" : join(source, "\n")
+  else
+    isempty(v.file) ? v.source_code : ""
   end
+  # A file runs in a module of its own, and gives the page nothing
+  isempty(code) ? String[] : get!(() -> made_names(code), e.flows, (:result_gives, code))
 end
 
-block_waits(::Type{ResultBlock}, e, n::Int) = begin
-  v = result_at(e, n)
-  (v === nothing || !runs_code(v)) && return false
-  v.task !== nothing || !v.ready || haskey(v.parts, :waits)
+"""
+The names of `all` that `code` gives a value on each run, like `bom` for
+`bom = …`, and the ones that stay once a run has made them, like a function: see `lasting`
+"""
+given_names_of(code) = begin
+  all = try Meta.parseall(code) catch; return (Symbol[], Symbol[]) end
+  names(xs) = unique!(Symbol[n for n in made_name.(xs) if n !== nothing])
+  (names(filter(!lasting, all.args)), names(filter(lasting, all.args)))
 end
 
-block_follow!(::Type{ResultBlock}, e, n::Int) = begin
+"How many times the code of the page of `e` has run with ⌘Return"
+code_runs(e) = isempty(e.buf.path) ? 0 : get(PAGE_RUNS, page_key(e.buf.path), 0)
+
+# The code runs again when its file is saved, and when the page's code has run. While the page shows the block's lines,
+# what the view last read of them holds, so code that you're still typing doesn't run.
+block_names_version(::Type{ResultBlock}, e, n::Int) = begin
   v = result_at(e, n)
-  v === nothing || !runs_code(v) || result!(v, e)
-  nothing
+  v === nothing ? UInt(1) : hash((v.lines, isempty(v.file) ? 0.0 : mtime(v.file), code_runs(e))) | UInt(1)
+end
+
+"""
+The values of `names`, by name, that the code of the block `v` can use: the
+names in it, or all of them when it uses the page's own code, as a function of
+a `julia` block can read any name. The code runs again when one of them has another value.
+"""
+values_for(v::ResultBlock, e, code, names) = begin
+  uses = isempty(v.file) ? get!(() -> code_words(code), v.parts, (:uses, code)) : Set{Symbol}(Symbol.(file_uses(v.file)))
+  all = isempty(v.file) && (:include in uses || :eval in uses || any(in(uses), own_code_names(e)))
+  Dict{Symbol,Any}(k => x for (k, x) in names if all || k in uses)
+end
+
+"Each name in `code`"
+code_words(code) = begin
+  out = Set{Symbol}()
+  walk(x) = x isa Symbol ? push!(out, x) : x isa Expr ? foreach(walk, x.args) : x isa QuoteNode ? walk(x.value) : nothing
+  walk(try Meta.parseall(code) catch; nothing end)
+  out
 end
 
 block_gives_itself(::Type{ResultBlock}) = true
+
+block_job(::Type{ResultBlock}, e, n::Int, names) = begin
+  v = result_at(e, n)
+  (v === nothing || !runs_code(v)) && return nothing
+  ours = isempty(v.file)
+  saved = ours ? 0.0 : mtime(v.file)
+  code = ours ? v.source_code : read(v.file, String)
+  # The page's code made the names that the code uses
+  own = running_code(identity, e)
+  m = ours ? own : result_module(e, v.file)
+  given = (values_for(v, e, code, names), code_runs(e), m)
+  new = v.given === nothing || code != v.code || saved != v.saved || v.given[3] !== m
+  # With the same values, what it came to last still holds
+  !new && isempty(v.fault) && (try isequal(given, v.given) catch; false end) && return (gave=v.gave,)
+  # A run after one that went wrong runs all of the code, since what went wrong could be a line that stays
+  v.whole = new || !isempty(v.fault)
+  v.asked = (code, saved, given)
+  # The code in the block runs as the page, with the number that each of its lines has in the page
+  path, dir = ours ? run_place(e) : (v.file, dirname(v.file))
+  span = block_lines(e.buf, RESULT, n)
+  text, whole = ours && span !== nothing ? "\n"^span[1] * code : code, v.whole
+  gives, stays = ours ? given_names_of(code) : (Symbol[], Symbol[])
+  (; gives, stays, run=() -> result_run(m, text, path, dir, whole, ours ? nothing : given[1]))
+end
+
+block_came!(::Type{ResultBlock}, e, n::Int, ok::Bool, value, gave) = begin
+  v = result_at(e, n)
+  (v === nothing || v.asked === nothing) && return nothing
+  v.code, v.saved, v.given = v.asked
+  v.gave = gave
+  show_result!(v, ok, value)
+  redraw_in!(v, 0)
+  nothing
+end
 
 BLOCKS[RESULT] = ResultBlock
 block_name(::Type{ResultBlock}) = "Result"
@@ -645,4 +560,4 @@ block_icon(::Type{ResultBlock}) = "code-square"
 block_insert(::Type{ResultBlock}) = ("Result", ["```$RESULT", "", "```"], (2, 0))
 block_is_code(::Type{ResultBlock}) = true
 block_html(e, v::ResultBlock) = result_html(e, v)
-block_loading(v::ResultBlock) = v.task !== nothing
+block_loading(v::ResultBlock) = step_state(editor(v), RESULT, v.n) == :runs

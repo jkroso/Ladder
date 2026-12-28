@@ -258,12 +258,12 @@ end
 "The value of the sum in a line of text that's drawn at the mouse, as `Some(value)`, or nothing. A sum that gives no name keeps only an amount."
 sum_value(e, r::TextRun) = begin
   b = e.buf
-  for m in eachmatch(r"!`([^`]+)`", b.lines[r.line])
+  for m in eachmatch(INLINE_CODE, b.lines[r.line])
     from = length(b.lines[r.line], 1, m.offset) + 1
     from <= r.from <= from + length(m[1]) || continue
     key = (String(m[1]), ordinal(e, r.line, from, m[1]))
-    values = get(e.nodes, (:sum_values, b.path), nothing)
-    values !== nothing && haskey(values, key) && return Some(values[key])
+    value = sum_came(e, key...)
+    value === nothing || return value
     v = get(e.nodes, (:amount, b.path, key...), nothing)
     return v === nothing ? nothing : Some(v)
   end

@@ -380,8 +380,24 @@ result_of_value(@nospecialize(v), solved=false) = begin
   Result(brief(s), false, solved, opens_card(v, s) ? v : nothing)
 end
 
+"A row uses the name `name`, whose own row or sum went wrong"
+struct LostName <: Exception
+  name::String
+end
+
+"The code `ex` as it is. When it uses one of the names `lost`, this throws a `LostName`. The name of a field or of a keyword isn't a use."
+with_values(ex, lost) = begin
+  isempty(lost) && return ex
+  look(x) = x isa Symbol ? (String(x) in lost && throw(LostName(String(x)))) :
+            !(x isa Expr) || x.head === :quote ? nothing :
+            x.head === :kw ? look(x.args[2]) : foreach(look, x.args)
+  look(ex)
+  ex
+end
+
 "What went wrong, in a few words"
 problem(err) = begin
+  err isa LostName && return "$(err.name) has no value"
   err isa UndefVarError && return "$(err.var) isn't a name here"
   err isa Meta.ParseError && return "This isn't finished"
   # Printing an error can fail too. A MethodError prints the types of its
@@ -428,6 +444,13 @@ over a range or a row that the sheet works out backwards.
 struct Given
   value::Any
 end
+
+"""
+The value of a name whose part of the page went wrong. A row that uses the
+name goes wrong too, and never takes a value that a part further up gave it.
+"""
+struct NoValue end
+const NO_VALUE = Given(NoValue())
 
 Base.isequal(a::Given, b::Given) =
   a.value === b.value || (typeof(a.value) === typeof(b.value) && try isequal(a.value, b.value) catch; false end)
@@ -778,6 +801,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
   end
   answers = Set(values(pairs))
   far = nothing
+  lost = Set{String}()   # the names with no value, as their rows went wrong
   names = prior === nothing ? String[] : copy(prior.names)
   compiled = compile_names(names)
   named = prior === nothing ? Pair{String,Any}[] : copy(prior.named)
@@ -786,22 +810,34 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
     id = ident(name)
     isempty(id) && return
     assign!(mod, Pair{Symbol,Any}[Symbol(id) => value])
+    know!(name, id)
+    delete!(lost, id)
+    push!(named, id => value)
+  end
+  know!(name, id) = begin
     s = String(strip(name))
     filter!(n -> ident(n) != id, names)
     push!(names, s)
     drop_compiled!(compiled, id)
     add_compiled!(compiled, s)
     filter!(p -> p.first != id, named)
-    push!(named, id => value)
+  end
+  # The rows after it know the name, and that it has no value
+  lose!(name) = (id = ident(name); isempty(id) || (know!(name, id); push!(lost, id)); nothing)
+  if prior !== nothing
+    for ((name, _), r) in zip(rows, prior.results)
+      r.failed ? push!(lost, ident(name)) : delete!(lost, ident(name))
+    end
   end
   show_val(@nospecialize(v), solved=false) = format ? result_of_value(v, solved) : NONE
   result_of(i, name, expr) = begin
     prior === nothing || i > prior.n || return prior.results[i]
     if expr isa Given
+      expr.value isa NoValue && (lose!(name); return Result("", true))
       keep!(name, expr.value)
       return show_val(expr.value)
     end
-    isempty(strip(expr)) && return NONE
+    isempty(strip(expr)) && (lose!(name); return NONE)
     try
       start = unknown(expr)
       if start !== nothing
@@ -841,7 +877,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
       end
       if i == over
         # The row is somewhere between its two values
-        lo, hi = (run_row(mod, converting(Meta.parse(side))) for side in ends(expr, compiled))
+        lo, hi = (run_row(mod, with_values(converting(Meta.parse(side)), lost)) for side in ends(expr, compiled))
         gap = hi - lo
         far = gap isa Real ? Float64(gap) : Float64(getfield(gap, :value))
         value = at == 0 ? lo : at == 1 ? hi : round(lo + gap * at, sigdigits=12)
@@ -849,7 +885,8 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
         return show_val(value)
       end
       ex = read(expr, compiled)
-      ex isa Expr && ex.head in (:incomplete, :error) && return Result("This isn't finished", true)
+      ex isa Expr && ex.head in (:incomplete, :error) && (lose!(name); return Result("This isn't finished", true))
+      with_values(ex, lost)
       i in answers && (ex = goal(ex, ids(names))[1])   # the row shows what its own side of the = comes to
       imported = Pair{Symbol,Any}[]
       value = Base.ScopedValues.with(() -> run_row(mod, ex), IMPORTED_IN_ROW => imported)
@@ -859,6 +896,7 @@ work(rows; at::Real=0, over::Int=ranged(rows), prior=nothing, each=nothing, mod:
       keep!(name, value)
       show_val(value)
     catch err
+      lose!(name)
       format ? Result(problem(err), true) : Result("", true)
     end
   end
@@ -1013,6 +1051,39 @@ tally(rows; given=(), at=nothing, cache=KEPT) = begin
 end
 
 """
+What a sheet comes to, worked out once: what each of `rows` shows, as `tally`
+gives it, the value of each name that the rows give, and what the sheets under
+this one get for each name. That's its value as a `Given`, or `NO_VALUE` when
+its row went wrong. A row over a range, and each row after it, gives its
+expression, so that a sheet under it can go over the range too.
+"""
+hand_down(rows; given=(), cache=KEPT) = begin
+  given = needed(collect(given), rows)
+  all = Tuple{String,Any}[given..., rows...]
+  before = length(given)
+  kept(cache, (:hand_down, all, before, has_page_use(all) ? IMPORTS_VERSION[] : 0)) do
+    over = range_row(all, before)
+    results, named = work(all; over)
+    over == 0 || (results = [fill(NONE, before); tally(rows; given, cache)])
+    values = Dict{String,Any}(named)
+    from_above, own = Set{String}(ident(n) for (n, _) in given), Set{String}()
+    handed, gave = Tuple{String,Any}[], Pair{Symbol,Any}[]
+    for (r, (name, expr)) in enumerate(rows)
+      id = ident(name)
+      isempty(id) && continue
+      push!(own, id)
+      push!(handed, (String(name), 0 < over <= before + r ? expr : haskey(values, id) ? Given(values[id]) : NO_VALUE))
+    end
+    for (id, value) in named
+      # A row like `@use "./other.md"...` has no name, and gives the names of the other page
+      id in own || (id in from_above ? continue : push!(handed, (replace(id, '_' => ' '), Given(value))))
+      push!(gave, Symbol(id) => value)
+    end
+    (results=results[before+1:end], handed=handed, gave=gave)
+  end
+end
+
+"""
 A sheet with a row over a range, as the rows of a table: one for each value
 of that row, from its first to its last. The first column is that row, and
 the others are the rows under it that have a name and change with it. The
@@ -1116,6 +1187,6 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
   run_row(mod, g === nothing ? ex : g[1])
 end
 
-export SHEET, Result, NONE, opens_card, result_of_value, Given, PageVars, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
+export SHEET, Result, NONE, opens_card, result_of_value, Given, NoValue, NO_VALUE, hand_down, PageVars, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
        sheet_module, page_names, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE,
        var"@page_use", load_page_vars, LOAD_PAGE_VARS, IMPORTS_VERSION, page_use_bindings, has_page_use, is_markdown_spec, parse_page_use

@@ -157,15 +157,12 @@ the document shows for it. A sum that went wrong, or that hasn't run, is
 left out. When two sums give one name, the lower one counts.
 """
 script_sums(e) = begin
-  b = e.buf
   sums, shown = Dict{String,Any}(), Dict{String,Any}()
-  values = get(e.nodes, (:sum_values, b.path), nothing)
-  values === nothing && return sums, shown
   for (_, code, n) in given_and_sums(e, typemax(Int), true)[2]
-    haskey(values, (code, n)) || continue
-    out = get(e.nodes, (:inline, b.path, code, n), nothing)
-    (out isa Tuple && !out[2]) || continue
-    x = script_value(values[(code, n)])
+    value = sum_came(e, code, n)
+    out = get(e.nodes, (:inline, e.buf.path, code, n), nothing)
+    (value === nothing || !(out isa Tuple) || out[2]) && continue
+    x = script_value(something(value))
     x === nothing && continue
     name = String(sum_name(code))
     sums[name], shown[name] = x, out[1]

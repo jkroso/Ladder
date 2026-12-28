@@ -229,7 +229,7 @@ A sleeper for the block in `lang`, from line `i` to line `t`, the `n`th in that
 language of the page of `e`, when its page has a note of it that still holds.
 """
 fall_asleep(e, lang, i, t, n) = begin
-  page_runs(e) || return nothing
+  in_background(e) || return nothing
   look = picture_look(e)
   file = note_path(e.buf.path, lang, n, look)
   note = read_note(file)
@@ -507,7 +507,7 @@ them. Each one's picture is taken in the next frame: see `snap_blocks!`. A
 block that isn't on the screen has its note written with no picture.
 """
 snap_check!(e::Editor, busy::Bool, values_for) = begin
-  page_runs(e) || return
+  in_background(e) || return
   reg = get(e.nodes, :block_registry, nothing)
   reg === nothing && return
   path = e.buf.path

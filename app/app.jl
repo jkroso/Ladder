@@ -49,6 +49,7 @@ include("extensions.jl")
 @use "../blocks/sheet" => SheetMod
 @use "../blocks/calc_async" => CalcAsyncMod
 @use "../blocks/csv_view" => CsvViewMod
+@use "../code/page_gave" => PageGaveMod
 @use "../code/page_run" => PageRunMod
 @use "../page/autosave" => AutosaveMod
 @use "../blocks/find_view" => FindViewMod
@@ -660,7 +661,7 @@ warm_up() = begin
   write(web, "# Sums\n\nSay !`n = 6` and so !`twice = 2n`.\n\n```sheet\nA = 1 to 3\nB = A * n\n```\n\n```ui\nrm($(repr(victim)))\n```\n")
   open!(e, web)
   frame(w); frame(w)
-  (sandboxed(web) && sum_shown(e, "twice", 3) == ("12", false)) || error("A page from the web didn't run its sums in the sandbox")
+  (sandboxed(web) && sum_shown(e, "twice = 2n", 1) == ("12", false)) || error("A page from the web didn't run its sums in the sandbox")
   isfile(victim) || error("The sandbox let a page from the web delete a file")
   BROWSER_FOLDER[] = ""
   empty!(SANDBOX_ASKS)
@@ -1825,6 +1826,7 @@ scrub_for_image!() = begin
   scrub_names!(DatabaseViewMod, (:ER_CODES, :DB_UNDO, :DB_REDO))
   scrub_names!(TakeoffViewMod, (:plan_lines,))
   scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RESULT_MODULES))
+  scrub_names!(PageGaveMod, (:SCOPES,))
   scrub_names!(CanvasViewMod, (:card_wraps, :page_glances))
   CanvasViewMod.__init__()
   scrub_names!(FilterViewMod, (:filter_files, :filter_file_ticks, :filter_found))

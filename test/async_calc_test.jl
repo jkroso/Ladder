@@ -1,5 +1,5 @@
 # Regression tests for asynchronous, content-keyed page calculations
-# (sheets, page_values, inline_given!, and check blocks).
+# (sheets, page_values, sums, and check blocks).
 # Run with `KIP_FROZEN=1 julia -t 4,1 -O0 --project=. test/async_calc_test.jl`.
 
 @use Test: @test, @testset
@@ -73,7 +73,7 @@ end
   end
 end
 
-@testset "async sheets, page_values, inline_given!, and checks do not block UI frames" begin
+@testset "async sheets, page_values, sums, and checks do not block UI frames" begin
   dir = mktempdir()
   page = joinpath(dir, "async.md")
   write(page, """

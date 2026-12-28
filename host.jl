@@ -8,7 +8,7 @@
 #     go_folder!(e, "/Users/sam")    # list that folder in the sidebar
 #     open_folder!(e, "/Users/sam")  # show it in the page
 
-export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, waits_over, page_busy, settle_page!,
+export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_shown, run_sheet, sheet_waits, rerun_below!, step_state, waits_for, run_at, own_code_names, page_busy, settle_page!,
        editor, page_object, object, list_files!, go_folder!, open_folder!, show_path!, free_path,
        folder_kind, page_top, file_act!, several_act!, show_in_finder, above_page, under_bar, page_crumb,
        bar_corner, touch!, show_line!, page_day, save_settings!, rerun!, page_room, page_tables,
@@ -24,7 +24,7 @@ export page_runs, run_shown, run_sheet, sheet_waits, rerun_below!, rerun_sums!, 
        item_room, pick_look, pick_room, own_card, own_line, shown_picked, gallery_buttons, gallery_edges, view_name, side_w, look_key, theme_item, theme_ticked, theme_act!, player, show_crumb!,
        textview, model, terminal, design, make_default!, zoom_for, bar_bottom, chart_sources,
        isfilterable, filter_file, filter_write!, key_panel, server_said, keep_key, toggle_source!,
-       tick_item!, block_end, type!, web_browser, sum_name, follows, given_and_sums, follow_remote!,
+       tick_item!, block_end, type!, web_browser, sum_name, given_text, follows, given_and_sums, follow_remote!,
        run_place, value_text, usual_module, own_units, remote_src, finding, todo_at, link_on,
        close_find!, took, keep_got!, get_page!, site_shows!, link_shows!, browser_path, page_online,
        changed_here, fetched, email_head!, email_shows, ismouse, file_menu!, page_html, new_page!,
@@ -444,11 +444,26 @@ function type! end
 "The Browser of the `view` block `v`, for an HTML file or a page of the web"
 function web_browser end
 
-# A page runs its sums, sheets and blocks from the top down, in the background: see code/page_run.jl.
-# These have their methods there, for the window's editor. Anything else runs its sums as its lines are laid out.
+# A page runs its sums, sheets and blocks from the top down: see code/page_run.jl.
+# These have their methods there, for the window's editor.
 
-"True when the page of `e` runs its sums, sheets and blocks in the background, from the top down"
+"True when the sums, sheets and blocks of the page of `e` run: in a page of Markdown that isn't an email"
 page_runs(e) = false
+
+"True when the page of `e` runs in a thread of its own, as it does in a window on the screen. Any other page runs at once, when something asks for what it gives."
+in_background(e) = false
+
+"What the run of a page in a window on the screen does in each frame"
+function page_tick! end
+
+"Work out the page of `e` on this thread, as far as it goes now. It does nothing when the page is as it was, unless `look` is true."
+function run_now! end
+
+"The value of the name that the `n`th sum `code` of the page of `e` gives, as `Some`, or nothing when it gives none, went wrong or hasn't run"
+function sum_came end
+
+"What the parts of the page of `e` gave, each with its first line, in the order that they ran: see `Gave` in code/page_gave.jl"
+function page_gave end
 
 "What the page's run has for the `n`th sum `code` of the page of `e`: what the sum shows, and true while a newer value is on its way"
 function run_shown end
@@ -462,17 +477,21 @@ sheet_waits(e, n::Int) = false
 "Run again each step of the page of `e` under line `line`, as after code on the lines over it ran"
 rerun_below!(e, line::Int) = nothing
 
-"Run again the sums `sums` of the page of `e`, each as `(code, n)`, and each step under the first of them, as after code that gave a name that they use ran"
-rerun_sums!(e, sums) = nothing
+"The state of the step of the `n`th block in `lang` of the page of `e`, as code/page_run.jl has it: :waits, :runs, :works or :done. It's nothing for a block that's no step."
+step_state(e, lang, n::Int) = nothing
 
 """
-The first of the names `names` that a part of the page of `e` over the line
-`line` gives and hasn't given yet, while the page runs: a sum that hasn't run,
-or a block that still works, like a design or a board. Nothing when there's
-none. A `result` block waits for it, so its code never fails only because a
-name that it uses comes late.
+A function that runs code as `run(m, code, path)` does, with the names that
+the `nth` sum of line `line` of the page of `e` has when the page runs: what
+the parts over it gave, and nothing that a part under it gives.
 """
-waits_over(e, line::Int, names) = nothing
+run_at(e, line::Int, nth::Int, run) = run
+
+"The names that the code of the page of `e` makes that runs with ⌘Return, as its `julia` blocks do"
+own_code_names(e) = Set{Symbol}()
+
+"The name that the `n`th block in `lang` of the page of `e` waits for, as a part over it, like a board, hasn't given it yet, or nothing"
+waits_for(e, lang, n::Int) = nothing
 
 "True while the page of `e` still has steps to run"
 page_busy(e) = false
@@ -482,6 +501,7 @@ settle_page!(e; timeout::Real=20) = true
 
 "The name that the code of a sum gives, like `:farm` for `farm = 2GW`, or nothing"
 function sum_name end
+function given_text end
 
 "True when the code of a sum uses one of `names` for its value"
 function follows end

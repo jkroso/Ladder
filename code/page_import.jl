@@ -114,7 +114,7 @@ extract_markdown_rows(lines::Vector{String}) = begin
       end
       i = j + 1
     elseif !(k.kind in (Kind.fence, Kind.code)) && occursin(INLINE, lines[i])
-      for m in eachmatch(r"!`([^`]+)`", lines[i])
+      for m in eachmatch(INLINE_CODE, lines[i])
         code = String(m[1])
         ex = try Meta.parse(code, raise=false) catch; nothing end
         if ex isa Expr && ex.head == :(=) && length(ex.args) == 2 && ex.args[1] isa Symbol
@@ -204,7 +204,6 @@ publish_page_vars!(e::Editor, pairs) = begin
       ek = page_key(ed.buf.path)
       ek in dep_set || continue
       empty!(ed.flows)
-      delete!(ed.nodes, (:inline_given_injected, ed.buf.path))
       redraw_in!(ed, 0)
       woke = true
     end

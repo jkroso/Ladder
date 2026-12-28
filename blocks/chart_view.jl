@@ -347,7 +347,7 @@ end
 
 "The amount a cell holds, when the cell is one sum and that amount has a unit. The % in an amount goes into its number, as the cell shows it."
 cell_amount(e, i::Int, col::Int, text::AbstractString) = begin
-  m = match(r"!`([^`]+)`", text)
+  m = match(INLINE_CODE, text)
   m === nothing && return nothing
   strip(text) == INLINE * m[1] * "`" || return nothing
   code = String(m[1])

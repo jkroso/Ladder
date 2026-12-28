@@ -25,13 +25,13 @@
 @use "./buffer" exports...
 @use "./editor_type" exports...
 
-export note_mark, notes_stamp, col_slice, equation, ticked_then, evaluate, evaluate_async, last_value, keep_value!, TEXT_SIZE, body, HEADINGS, SITE_HEADINGS,
+export note_mark, notes_stamp, col_slice, equation, ticked_then, evaluate, evaluate_async, last_value, TEXT_SIZE, body, HEADINGS, SITE_HEADINGS,
        face, highlighter, WEIGHT_NAMES, HEAVIEST, weight_label, text_style, slanted, bolder, emboldened,
        Weight, font_weights, text_weights, nearest_weight, weight_called, text_weight, piece,
        installed_weight, use_code_font!, isfixed, font_label, font_family, fixed_fonts, once_each, COPIES,
        PICTURE_FONTS, code_fonts, TODO_OPEN, TODO_DONE, isbox, shows_box, pieces, CALLOUT_ICONS,
        callout_colour, callout_name, callout_tint, CalloutMark, CALLOUT_GAP, icon_size, wide, callout_mark,
-       INLINE, inline_lines, ordinal, sums_run, sums_shown, made, fit, INLINE_W, inline, LONGEST_VALUE, LONGEST_FAILURE, said,
+       INLINE, INLINE_CODE, inline_lines, ordinal, sums_run, sums_shown, made, fit, INLINE_W, inline, LONGEST_VALUE, LONGEST_FAILURE, said,
        SumError, SUM_ERROR, sum_error, show_failure!, readable_failure, failure_card,
        converted_sum!, converted_sum, any_converted,
        SYMBOLS, symbols!, codeblock, code_size, CELL_LANG, geometry, SITE_FONT, NEWS_TYPE, NEWS_HEADINGS,
@@ -58,9 +58,6 @@ function evaluate_async end
 
 "The value that the code that `evaluate` ran last gave"
 function last_value end
-
-"Keep what the `n`th sum `code` of the page of the editor `e` came to, so that the sheets under it can use it"
-function keep_value! end
 
 """
 The piece that stands for a picture on line `i` of the page, as `pictures_in`
@@ -577,6 +574,14 @@ end
 
 const INLINE = "!`"   # what inline code starts with
 
+"""
+Inline code that runs: !`code`, with the code as its first group. It reads a
+line as `spans` does, from the left, so the end of other code isn't the start
+of a sum, as in "`level!` and `a`". Nor is a mark after a \\. In a line whose
+sum has lost its code, !``, as while you type it again, the other sums stay.
+"""
+const INLINE_CODE = r"(?:\\[!-/:-@\[-`{-~]|!``)(*SKIP)(*FAIL)|!`([^`]+)`|`[^`]+`(*SKIP)(*FAIL)"
+
 "The lines of `b` that have inline code"
 inline_lines(e, b::Buffer) = begin
   pc = page_cache(e, b)
@@ -689,7 +694,7 @@ sums_shown(e, i::Int, col::Int, text::AbstractString) = begin
   occursin(INLINE, text) || return text
   out = IOBuffer()
   at = 1
-  for m in eachmatch(r"!`([^`]+)`", text)
+  for m in eachmatch(INLINE_CODE, text)
     print(out, text[at:prevind(text, m.offset)])
     code = String(m[1])
     made = get(e.nodes, (:inline, e.buf.path, code, ordinal(e, i, col + length(text, 1, m.offset) + 1, code)), nothing)
@@ -706,18 +711,8 @@ when the code made a node. For any other value it's the value as text, and
 true if that text says what went wrong.
 """
 made(e, code::String, n::Int) = begin
-  foreign(e.buf.path) && return (code, false)   # a page from a web server runs no code, and nor does an email, so the code itself shows
-  # A page that runs from the top down has what its run gave: see code/page_run.jl
-  page_runs(e) && return run_shown(e, code, n)[1]
-  key = (:inline, e.buf.path, code, n)
-  get!(e.nodes, key) do
-    sums_run[] += 1
-    out = evaluate(e, code, key=key, inline=true)
-    out isa Tuple && (keep_value!(e, code, n, out); return out)
-    shown = Shown(value=out, inline=true, of=last_value(e))
-    out isa SemanticUI && own!(shown, out)
-    shown
-  end
+  # It's what the page's run gave: see code/page_run.jl. An email runs no code, so the code itself shows.
+  page_runs(e) ? run_shown(e, code, n)[1] : (code, false)
 end
 
 "Lay out what inline code made, to learn how much room it takes in its line"

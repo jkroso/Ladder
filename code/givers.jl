@@ -4,8 +4,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus ui hide_tooltip! redraw_in!
 @use "../markdown" Kind
-@use "../blocks/sheet" SHEET Given name_values ident sheetcells parts assign! IMPORTS_VERSION has_page_use
-@use "../blocks/calc_async" CalcSlot async_calc calc_slot! calc_run! calc_done_count safe_same
+@use "../blocks/sheet" SHEET Given NO_VALUE ident sheetcells parts
 @use "../base" exports...
 @use "../blocks/sheet_view" exports...
 @use "../page/slides_view" exports...
@@ -16,12 +15,12 @@
 @use "../window/showed_before" note_place!
 @use "../blocks/columns_view" item_under
 @use "./run_code" made_workspace
-@use "./page_import" publish_page_vars!
+@use "./page_gave" own_value sheet_names
 @use "../blocks/sleep" given_names given_version
 
 export NO_GIVERS, block_givers!, block_names_ver, cmd_words, follows, giver, giver_at, givers, go_to_giver!,
-       inline_given!, inline_given_version, mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
-       value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, forget!, uses_any, want!, wanted!,
+       mark_clickable, name_givers, named_sums, place_span, sum_names, value_name,
+       value_name_at, CmdCard, cmd_card, GAVE, forget_gone!, uses_any,
        find_page_given, set_page_given!, code_given
 
 # --- where the value of a name comes from ---------------------------------------------------------------
@@ -76,7 +75,7 @@ value_name(b::Buffer, i::Int, f::Flow, dx::px, dy::px) = begin
   seg = f.lines[k].segs[hit]
   (seg.atomic && seg.node === nothing && 1 <= i <= length(b.lines)) || return nothing
   line = b.lines[i]
-  for m in eachmatch(r"!`([^`]+)`", line)
+  for m in eachmatch(INLINE_CODE, line)
     from = length(line, 1, m.offset) + 1   # the column where the code starts, after the ! and the `
     n = length(m[1])
     # The first word of a value stands for all of its code. The words after it are at the code's end: see `wrap`.
@@ -385,7 +384,7 @@ sum_names(text::AbstractString) = [(name, expr) for (name, expr, _, _) in named_
 named_sums(text::AbstractString) = begin
   out = Tuple{String,String,String,Int}[]
   occursin(INLINE, text) || return out
-  for m in eachmatch(r"!`([^`]+)`", text)
+  for m in eachmatch(INLINE_CODE, text)
     code = String(m[1])
     name = sum_name(code)
     name === nothing && continue
@@ -400,6 +399,9 @@ sum_name(code::AbstractString) = begin
   ex = try Meta.parse(code, raise=false) catch; nothing end
   ex isa Expr && ex.head == :(=) && length(ex.args) == 2 && ex.args[1] isa Symbol ? ex.args[1] : nothing
 end
+
+"What a sum's code gives its name, as text: `2GW` for `farm = 2GW`"
+given_text(code::AbstractString) = (eq = findfirst('=', code); eq === nothing ? "" : String(strip(code[nextind(code, eq):end])))
 
 """
 True when the code of a sum uses one of `names` for its value. The name that
@@ -467,7 +469,7 @@ find_page_given(e, name::AbstractString; upto::Int=typemax(Int)) = begin
     elseif i < upto && !(k.kind in (Kind.fence, Kind.code))
       line = b.lines[i]
       if occursin(INLINE, line)
-        for m in eachmatch(r"!`([^`]+)`", line)
+        for m in eachmatch(INLINE_CODE, line)
           code = String(m[1])
           sn = sum_name(code)
           sn === nothing && continue
@@ -569,7 +571,7 @@ given_and_sums(e, upto::Int, sums::Bool) = begin
             if haskey(BLOCKS, k.lang)
               n = counts[k.lang] = get(counts, k.lang, 0) + 1
               T = BLOCKS[k.lang]
-              if t < upto || in_latest(block_names_whole, T)
+              if t < upto
                 lines = b.lines[i+1:t-1]
                 v = given_version(e, k.lang, T, n)
                 got = v == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : versioned_names(e, k.lang, T, lines, n, v)
@@ -595,16 +597,10 @@ end
 
 """
 What the sheet whose block opens on line `upto` has from the parts of the
-page over it: what `page_given` gives with `sums`, but a sum that didn't go
-wrong gives what it came to, as a `Given`, in place of its code. The sheet
-takes that value as it is. So a sum that takes long, like one that adds up
-thousands of numbers, runs once for its line, and not again for each sheet
-under it.
-
-A sum over the sheet that hasn't run since the page changed runs here, as it
-would when its line is laid out, from the top down. A chart near the top of
-the page asks for every table of the page before the sums under it are laid
-out, and the sheet then has the same values for it as for the rest of the frame.
+page over it: each name with its value as a `Given`, as the page's run worked
+it out, so nothing runs again for a sheet that reads it. A name whose part
+went wrong, or hasn't run yet, has `NO_VALUE`. A row over a range gives its
+expression, as `hand_down` says.
 
 A sheet that's on no page has the names that the part that shows it gives:
 the sheet of a SolidCraft design's parameters has the design's.
@@ -612,26 +608,34 @@ the sheet of a SolidCraft design's parameters has the design's.
 sheet_given(e, upto::Int) = begin
   outside = ties(e).given
   outside === nothing || return outside
-  b = e.buf
-  given, spots = given_and_sums(e, upto, true)
-  foreach(((_, code, n),) -> made(e, code, n), spots)
-  ver = block_names_ver(e)
-  imp = IMPORTS_VERSION[]
-  slot = (:sheet_given, b.path, upto)
+  page_runs(e) || return Tuple{String,Any}[]
+  gave = page_gave(e)
+  slot, ver = (:sheet_given, e.buf.path, upto), (e.buf.version, sums_run[], block_names_ver(e), CODE_RUNS[])
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == (b.version, sums_run[], ver, CODE_RUNS[], imp) && return hit[2]
-  values = get(e.nodes, (:sum_values, b.path), nothing)
-  out = Tuple{String,Any}[given...]
-  if values !== nothing
-    for (k, code, n) in spots
-      made = get(e.nodes, (:inline, b.path, code, n), nothing)
-      (made isa Tuple && !made[2] && haskey(values, (code, n))) || continue
-      out[k] = (given[k][1], Given(values[(code, n)]))
-    end
-  end
+  hit isa Tuple && hit[1] == ver && return hit[2]
   # What the page's `julia` code made comes first, so that a sum or a row over the sheet with the same name takes the name
-  out = Tuple{String,Any}[code_given(e, made_workspace(e))..., out...]
-  e.flows[slot] = ((b.version, sums_run[], ver, CODE_RUNS[], imp), out)
+  out = [code_given(e, made_workspace(e)); sheet_names(gave, upto - 1)]
+  have = Set{String}(ident(name) for (name, _) in out)
+  for (name, _) in page_given(e, upto; sums=true)
+    ident(name) in have || push!(out, (name, NO_VALUE))
+  end
+  e.flows[slot] = (ver, out)
+  out
+end
+
+"True when the block of code on line `i` of the page of `e` runs in the page's run, as a `result` block does, and not with ⌘Return"
+runs_itself(e, i::Int) = (T = get(BLOCKS, kinds(e.buf)[i].lang, nothing); T !== nothing && in_latest(block_gives_itself, T))
+
+"The names, with where each is, that the code of the page of `e` that runs with ⌘Return makes"
+own_bounds(e) = [x for x in page_bounds(e) if x.span === nothing && !startswith(x.name, '@') && !runs_itself(e, x.at[1])]
+
+"Those names, as symbols"
+own_code_names(e::Editor) = begin
+  slot = (:own_code_names, e.buf.path)
+  hit = get(e.flows, slot, nothing)
+  hit isa Tuple && hit[1] == e.buf.version && return hit[2]::Set{Symbol}
+  out = Set{Symbol}(Symbol(x.name) for x in own_bounds(e))
+  e.flows[slot] = (e.buf.version, out)
   out
 end
 
@@ -644,109 +648,17 @@ name in `apart` is left out, as is a macro, which a sheet can't use.
 code_given(e, m::Module, apart=()) = begin
   out = Tuple{String,Any}[]
   seen = Set{Symbol}()
-  for x in page_bounds(e)
+  for x in own_bounds(e)
     s = Symbol(x.name)
-    (x.span === nothing && !startswith(x.name, '@') && !(s in seen) && !(s in apart)) || continue
+    (s in seen || s in apart) && continue
     push!(seen, s)
-    Base.invokelatest(isdefined, m, s) && push!(out, (x.name, Given(Base.invokelatest(getglobal, m, s))))
+    # The value that the code gave, and not one that a sum with the same name has put in its place
+    value = own_value(m, s)
+    value === nothing || push!(out, (x.name, Given(something(value))))
   end
   out
 end
 code_given(e, ::Nothing, apart=()) = Tuple{String,Any}[]
-
-"""
-Keep what the `n`th sum `code` of the page came to, when it gives a name and
-didn't go wrong, so that `sheet_given` can give it to the sheets under it.
-`out` is what the sum shows, and true when that says what went wrong. A sum
-that went wrong for want of a name runs again once the name has a value:
-see `want!`.
-"""
-keep_value!(e, code::String, n::Int, (text, failed)::Tuple) = begin
-  values = get!(() -> Dict{Tuple{String,Int},Any}(), e.nodes, (:sum_values, e.buf.path))
-  delete!(values, (code, n))
-  failed && want!(e, code, n, text)
-  name = sum_name(code)
-  (failed || name === nothing) && return
-  # A drag makes a new sum on each step, so the values of sums that the page no longer has are forgotten
-  length(values) > 400 && filter!(((k, _),) -> haskey(e.nodes, (:inline, e.buf.path, k...)), values)
-  try
-    values[(code, n)] = Base.invokelatest(getglobal, workspace(e), name)
-  catch
-  end
-end
-
-"Names injected into each page workspace module by `inline_given!`, keyed by module so reopens and multiple windows share ownership."
-const GIVEN_NAMES = WeakKeyDict{Module,Set{Symbol}}()
-given_names(m::Module) = get!(() -> Set{Symbol}(), GIVEN_NAMES, m)
-
-"Completion counter for async `inline_given!` on the current page, so `inline_tick!` runs again once background values land."
-inline_given_version(e) = begin
-  slot = get(e.nodes, (:inline_given_calc, e.buf.path), nothing)
-  slot isa CalcSlot ? calc_done_count(slot) : 0
-end
-
-"""
-Give the page's code the names of the page's sheets, takeoffs and time logs,
-with their values, and say what they came to. A sum in a line of text, and
-the code of a `julia` block, can then use a row called "Wall length" as
-`wall_length`. A name that the page's code already has, like `sum`, stays as
-it is. `inline_tick!` runs the page's sums again when what this gives changes.
-"""
-inline_given!(e) = begin
-  given = page_given(e)
-  isempty(given) && return nothing
-  path = e.buf.path
-  slot_key = (:name_values, path)
-  imp = has_page_use(given) ? IMPORTS_VERSION[] : 0
-  hit = get(e.flows, slot_key, nothing)
-  values, fresh = if hit isa Tuple && length(hit) == 3 && hit[3] == imp && safe_same(hit[1], given)
-    (hit[2], true)
-  elseif !async_calc(e) || sandboxed(path)
-    v = sheet_work(() -> name_values(given), e)
-    e.flows[slot_key] = (given, v, imp)
-    (v, true)
-  else
-    cslot = calc_slot!(e, (:inline_given_calc, path))
-    snap = copy(given)
-    v, ok = calc_run!(cslot, (snap, imp), () -> name_values(snap), e; fallback=() -> Pair{String,Any}[])
-    ok && (e.flows[slot_key] = (given, v, imp))
-    (v, ok)
-  end
-  fresh || return get(e.nodes, (:inline_given_hash, path), nothing)
-  h = hash((given, imp))
-  m = workspace(e)
-  last_inj = get(e.nodes, (:inline_given_injected, path), nothing)
-  last_inj isa Tuple && last_inj[1] === m && last_inj[2] == h && return h
-  ours = given_names(m)
-  have = Set{Symbol}()
-  to_set = Pair{Symbol,Any}[]
-  for (id, value) in values
-    name = Symbol(id)
-    push!(have, name)
-    (name in ours || !Base.invokelatest(isdefined, m, name)) || continue
-    push!(to_set, name => value)
-    push!(ours, name)
-  end
-  isempty(to_set) || assign!(m, to_set)
-  # Forget names previously injected by `inline_given!` whose expression now fails (e.g. half-edited sheet row)
-  for name in collect(ours)
-    name in have && continue
-    forget!(m, name)
-    delete!(ours, name)
-  end
-  e.nodes[(:inline_given_hash, path)] = h
-  e.nodes[(:inline_given_injected, path)] = (m, h)
-  pub = Pair{Symbol,Any}[Symbol(id) => val for (id, val) in values]
-  sv = get(e.nodes, (:sum_values, path), nothing)
-  if sv !== nothing
-    for ((code, _), val) in sv
-      sn = sum_name(code)
-      sn === nothing || push!(pub, sn => val)
-    end
-  end
-  publish_page_vars!(e, pub)
-  h
-end
 
 # --- a name that the page no longer gives -----------------------------------------------
 #
@@ -766,11 +678,10 @@ The names that the page of `e` gives values to now, and the names that it
 gave values to before and gives none to now. `before` is what this gave for
 the page last time, or nothing when the window first shows the page: then
 it's what any window last saw of the page, so a part that went while no
-window showed the page counts too. Each name that went is taken out of the
-page's module: see `forget!`. With `now` false, they stay in it: a page that
-runs from the top down takes them out in its run, which has the module.
+window showed the page counts too. The page's run takes each name that went
+out of the page's module: see `gone_names!` in code/page_run.jl.
 """
-forget_gone!(e, before; now::Bool=true) = begin
+forget_gone!(e, before) = begin
   gave = Set{Symbol}(Symbol(n) for n in keys(name_givers(e)))
   path = e.buf.path
   foreign(path) && return (gave, Set{Symbol}())
@@ -779,80 +690,7 @@ forget_gone!(e, before; now::Bool=true) = begin
     before = something(before, get(GAVE, key, gave))
     GAVE[key] = gave
   end
-  before === nothing && return (gave, Set{Symbol}())
-  gone = setdiff(before, gave)
-  now || return (gave, gone)
-  # A page whose code hasn't run yet has no module, and nothing to take out of it. The module isn't made for this.
-  m = made_workspace(e)
-  if m !== nothing
-    foreach(n -> forget!(m, n), gone)
-    ours = get(GIVEN_NAMES, m, nothing)
-    ours === nothing || setdiff!(ours, gone)
-  end
-  (gave, gone)
-end
-
-"""
-Take the name `n` out of the module `m` of a page, so that code that uses it
-fails, as it would in a new module. A name that a module that `m` uses also
-gives, like the unit `m` or a name of the window, gets that value back. A name
-that `m` has from another module stays. True when `m` had a value of its own.
-"""
-forget!(m::Module, n::Symbol) = begin
-  (n in (:Usual, :Kip, :eval, :include) || !Base.invokelatest(isdefined, m, n)) && return false
-  kind = Base.invokelatest(Base.binding_kind, m, n)
-  Base.is_some_imported(kind) && return false
-  from = Base.invokelatest(() -> unique(objectid, [getglobal(u, n) for u in ccall(:jl_module_usings, Any, (Any,), m)
-                                                   if Base.isexported(u, n) && isdefined(u, n)]))
-  # A name that two of the modules give, with two values, has none in a new module
-  (length(from) == 1 && !Base.is_defined_const_binding(kind)) || Base.delete_binding(m, n)
-  length(from) == 1 && Core.eval(m, Expr(:global, Expr(:(=), n, QuoteNode(only(from)))))
-  true
-end
-
-# --- a sum that went wrong for want of a name -------------------------------------------
-#
-# The sums run from the top of the page down, as their lines are laid out. A
-# sum that gives a name can still run after the sums that use the name: one
-# whose code shows, as the caret is in it, runs when the caret leaves it, or
-# when a sheet under it asks for it. And a `julia` block gives its names when
-# ⌘Return runs it. A sum that ran before that went wrong, since the name had no
-# value then. So it runs again once the name has one. Undo brings back a sum
-# that gave a name, and the sums that went wrong without it then follow.
-
-"""
-Note that the `n`th sum `code` of the page went wrong for want of a name,
-when `text`, what the sum shows, says so and the page's module hasn't got the
-name. `wanted!` runs the sum again once the name has a value. A name that the
-module has, and the sum still lacks, is another module's or a local one, and
-isn't noted, so the sum doesn't run again and again.
-"""
-want!(e, code::String, n::Int, text::AbstractString) = begin
-  found = match(r"^UndefVarError: `([^`]+)` not defined in `", text)
-  found === nothing && return
-  name = Symbol(found[1])
-  m = made_workspace(e)
-  (m === nothing || Base.invokelatest(isdefined, m, name)) && return
-  wanting = get!(() -> Dict{Symbol,Set{Tuple{String,Int}}}(), e.nodes, (:wanting, e.buf.path))
-  push!(get!(Set{Tuple{String,Int}}, wanting, name), (code, n))
-  nothing
-end
-
-"Run again each sum of the page that went wrong for want of a name that now has a value: see `want!`. It runs when its line is next laid out."
-wanted!(e) = begin
-  wanting = get(e.nodes, (:wanting, e.buf.path), nothing)
-  (wanting === nothing || isempty(wanting)) && return
-  m = made_workspace(e)
-  m === nothing && return
-  for (name, sums) in collect(wanting)
-    Base.invokelatest(isdefined, m, name) || continue
-    delete!(wanting, name)
-    for (code, n) in sums
-      key = (:inline, e.buf.path, code, n)
-      was = get(e.nodes, key, nothing)
-      was isa Tuple && was[2] && delete!(e.nodes, key)
-    end
-  end
+  (gave, before === nothing ? Set{Symbol}() : setdiff(before, gave))
 end
 
 "True when the code `code`, of one line or more, uses one of the names `names`"

@@ -185,11 +185,9 @@ const problems = String[]
 
 """
 Run the code of a live block and return a UI node that shows its value, or its
-error. `key` is where the editor keeps what the code made. With `inline`, the
-code is in a line of text: a value that isn't a node comes back as its text,
-with true if the text says what went wrong.
+error. `key` is where the editor keeps what the code made.
 """
-evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
+evaluate(e, code::String; key=(:live, e.buf.path, code)) = begin
   path = e.buf.path
   # The code can load the drawing methods of a node, and the frame that runs it
   # can't call them yet. So the window draws one more frame soon after.
@@ -204,22 +202,18 @@ evaluate(e, code::String; key=(:live, e.buf.path, code), inline=false) = begin
       # Kip finds a path like "./widgets.jl" from the folder of the document, and so does a relative FSPath
       in_folder(isdir(docdir(e)) ? docdir(e) : working_dir()) do
         # The code runs in the page's module, with the page's other code
-        value = running_code(m -> (inline ? run_sum : run_in)(m, code, isempty(path) ? joinpath(e.folder, "untitled.md") : path), e)
+        value = running_code(m -> run_in(m, code, isempty(path) ? joinpath(e.folder, "untitled.md") : path), e)
         state_of(e, RunningBlock).value = value
-        node = inline ? present_inline(value) : present(value)
-        # Keep the amount, with its unit, so a chart can read that and not the words around it
-        inline && node === nothing && length(key) == 4 && (e.nodes[(:amount, key[2], key[3], key[4])] = value)
-        node !== nothing ? node : inline ? (said(value), false) : note(repr("text/plain", value), colours.ink)
+        node = present(value)
+        node !== nothing ? node : note(repr("text/plain", value), colours.ink)
       end
     end
   catch err
     err = err isa LoadError ? err.error : err
-    inline && length(key) == 4 && delete!(e.nodes, (:amount, key[2], key[3], key[4]))
     words = sprint(showerror, err)
     length(problems) >= 500 && popfirst!(problems)
     push!(problems, words)
-    # A line of text shows a mark in the place of a sum that went wrong, and a click on the mark shows all of this: see `SumError`
-    inline ? (first(words, LONGEST_FAILURE), true) : note(words, colours.accent)
+    note(words, colours.accent)
   finally
     state_of(e, RunningBlock).key = nothing
     CODE_RUNS[] += 1   # the page's `check` blocks run again

@@ -142,7 +142,7 @@ end
     v = e.nodes[key]
     # It waits for the board, and says so
     @test isempty(faults)
-    @test !v.ready && get(v.parts, :waits, nothing) == :board
+    @test !v.ready && K.waits_for(e, "result", 1) == :board
     @test K.page_busy(e)
     # The sum under it waits too, and shows no error
     @test !any(x -> x isa AbstractString && occursin("not defined", x), sums)
@@ -155,7 +155,7 @@ end
       settle(e, frames); frames(5)
     end
     @test isempty(faults)
-    @test isempty(v.fault) && v.ready && !haskey(v.parts, :waits)
+    @test isempty(v.fault) && v.ready && K.waits_for(e, "result", 1) === nothing
     @test shows(e, "twice = total * 2") == "14"
   finally
     SAYS[] = false

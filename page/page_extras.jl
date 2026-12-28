@@ -18,7 +18,7 @@
 @use "../blocks/spark_view" SparkWord spark_html
 @use "../blocks/csv_view" live
 @use "../markdown" Kind classify spans words
-@use "../blocks/sheet" parts shown uses ident tally sheetcells known
+@use "../blocks/sheet" SHEET NONE parts shown uses ident sheetcells known
 @use "../blocks/sheet_view" cellflow row_top exprpieces
 @use "../blocks/spreadsheet" moved
 @use "../merge" follow
@@ -1031,7 +1031,7 @@ sheet_html(e, s, t) = begin
   rows = collect(s+1:t-1)
   texts = [parts(b.lines[i]) for i in rows]
   given = sheet_given(e, s)
-  results = get!(() -> sheet_work(() -> tally(texts; given, at=nothing, cache=e.flows), e), e.flows, (:sheetrun, texts, given, nothing))
+  results = something(run_sheet(e, block_place(b, SHEET, s), texts), (fill(NONE, length(texts)), false))[1]
   ink = Face(SHEET_FONT, SHEET_WEIGHT, body(e).size * 0.86, colours.ink, false)
   names = map(rows) do i
     cells = sheetcells(b.lines[i])

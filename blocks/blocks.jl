@@ -26,7 +26,7 @@
 
 export act!, keyboard_part, reread!, BlockKind, BLOCKS, block_name, block_icon, block_make, block_insert,
        block_is_code, block_julia, block_safe, block_outline_inside, block_outline, block_table_kind, block_tables!,
-       block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_gives_itself, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
+       block_names, block_names_version, block_names_whole, block_waits, block_follow!, block_takes, block_take!, block_will_give, block_gives_itself, block_job, block_came!, block_places, block_lines, block_view, prepare_block!, measure_block!, block_item,
        block_layout, block_place, block_registry, view_lines, block_html, write_block!, block_tick!, before_save!, blocks_tick!,
        block_close!, evict_blocks!, close_blocks!, block_costly, block_reads, block_files, block_ready, block_loading, blocks_loading, block_state, block_state!, block_deferred, sleeping_item, forget_sleepers!,
        block_part!, part!, BlockButton, PlanButton, block_button!, CornerButton, corner_button!, corner_buttons, corner_room, block_look, block_bar, block_note,
@@ -147,7 +147,7 @@ block_names(T, e, lines, n::Int) = in_latest(block_names, T, lines)
 "Version of dynamic values contributed by the `n`th block of type `T` on `e` (0 for static blocks)"
 block_names_version(T, e, n::Int) = UInt(0)
 
-"True when a block of type `T` gives its dynamic values to sheets above it as well as below it (like a 3D design's measured mass)"
+"Extensions say here that their blocks give names to sheets over them too. No block does since 28 Dec 2026: a name goes only to the parts under the one that gives it."
 block_names_whole(T) = false
 
 # A page runs from the top down: see code/page_run.jl. A block that takes long to
@@ -169,13 +169,24 @@ block_take!(T, e, n::Int, values) = nothing
 "The names, as Julia knows them, that the `n`th block of type `T` on `e` gives once it's done, or nothing when they're the ones that `block_names` gives now"
 block_will_give(T, e, n::Int) = nothing
 
-"""
-True when the code of a block of type `T` gives the page's module the names
-that `block_will_give` says, as a `result` block's code does, so the run has
-none of its own to give. The run never takes those names away: it couldn't
-give them back.
-"""
+"True when a block of type `T` has code of its own, which the page's run runs as it runs a sum, as a `result` block has: see `block_job`"
 block_gives_itself(T) = false
+
+"""
+What the code of the `n`th block of type `T` on `e` has to do now, with the
+names over it and their values, by the names that Julia knows them by. It's
+nothing for a block with no code. `run` runs the code, on the worker thread,
+and gives true with what it came to, or false with what went wrong, and then
+the names that it gave a value before that. `gives` has
+the names that each run of the code gives a value in the page's module, and
+`stays` the ones that it makes only once, like a function. A block that ran
+with these values already needs no run: it has only `gave`, the `Gave` that
+`block_came!` got then.
+"""
+block_job(T, e, n::Int, names) = nothing
+
+"Tell the `n`th block of type `T` on `e` what its code came to, with the `Gave` that it gave the page. It can be on its way to run again."
+block_came!(T, e, n::Int, ok::Bool, value, gave) = nothing
 
 # A block that costs a lot to start, like a board that tscircuit compiles or a
 # design that SolidCraft opens, sleeps behind a picture of itself when its page
