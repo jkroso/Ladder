@@ -176,33 +176,56 @@ end
   @test beside(rect(o), floor, at + length("width"))
 end
 
-@testset "the box goes when the caret leaves the expression, or the code changes" begin
+@testset "the box stays when the caret moves, and goes when the row changes or Escape is pressed" begin
   select!(area, "height")
+  at = col(area, "height")
   run!()
-  @test outcome(area) !== nothing
+  o = outcome(area)
+  @test o !== nothing
   # The caret moves about in the expression, and the box stays
   b.anchor = b.caret = (area, col(area, "wall"))
   frames()
-  @test outcome(area) !== nothing
-  # It goes to the row's name
+  @test outcome(area) === o && rect(o) !== nothing
+  # It moves to the row's name, and the box stays
   b.anchor = b.caret = (area, 1)
   frames()
-  @test outcome(area) === nothing
-  # It goes to another row
-  select!(area, "height")
-  run!()
+  @test outcome(area) === o && beside(rect(o), area, at + length("height"))
+  # It moves to another row, and the box stays
   b.anchor = b.caret = (twice, col(twice, "x"))
   frames()
-  @test outcome(area) === nothing
-  # A change to the code
+  @test outcome(area) === o && beside(rect(o), area, at + length("height"))
+  # It moves outside the sheet, and the box stays
+  b.anchor = b.caret = (line("Some words"), 2)
+  frames()
+  @test outcome(area) === o && rect(o) !== nothing
+  # Editing another row keeps this row's box
+  b.anchor = b.caret = (twice, length(b.lines[twice]))
+  typed(" + 0")
+  @test outcome(area) === o && rect(o) !== nothing
+  # Running another row keeps both boxes
+  b.anchor = b.caret = (twice, col(twice, "x"))
+  run!()
+  @test outcome(area) === o && outcome(twice) !== nothing
+  # An open box stays open when the caret moves to another row
+  select!(goods, "order")
+  run!()
+  og = outcome(goods)
+  click(middle(rect(og)))
+  @test og.open && rect(og.body) !== nothing
+  b.anchor = b.caret = (area, col(area, "height"))
+  frames()
+  @test outcome(goods) === og && og.open && rect(og.body) !== nothing
+  # A change to the row's own code takes its box away
   select!(area, "height")
   run!()
   b.anchor = b.caret = (area, length(b.lines[area]))
   typed("2")
   @test outcome(area) === nothing
-  # Escape takes it away
+  # Escape takes every box away
   select!(area, "height")
   run!()
+  b.anchor = b.caret = (twice, col(twice, "x"))
+  frames()
   key(Keys.escape)
   @test isempty(K.outcomes(e))
 end

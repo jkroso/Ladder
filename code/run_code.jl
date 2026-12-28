@@ -96,7 +96,7 @@ export OUTCOME_GAP, OUTCOME_LINES, OUTCOME_COLS, OUTCOME_NODE_W, OUTCOME_EDGE, M
        find_members, has_members, brief_text, member_lines, unfolded, printed_rest, member_cols,
        outcome_line, outcome_wide, outcomes, opened_outcome, outcome_of, shown_by_caret, outcome!, SPIN_TURN, SPIN_FRAME, CodeRun, run_pieces!,
        run_piece, run_tick!, came_back!, run_here!, sum_code_at, run_sum_here!, in_its_sum,
-       sheet_code_at, run_sheet_here!, in_its_row,
+       sheet_code_at, run_sheet_here!,
        sum_box_place, run_all!, bring_failed!, follow_outcomes!, forget_outcomes!, outcome_over,
        value_row, isvalue, members_view, Spinner, inside_corner, CodeRuns, made_workspace
 
@@ -913,9 +913,6 @@ run_sheet_here!(e) = begin
   true
 end
 
-"True while the caret is in the expression of the row of a sheet that the outcome `o` is of"
-in_its_row(b::Buffer, o::Outcome) = (at = sheet_code_at(b, b.caret); at !== nothing && at[1] == o.first)
-
 """
 True while the caret is in the sum whose code the outcome `o` is of, so the sum
 shows its code: as plain text, from its ! to after its last `, and as rich
@@ -1016,9 +1013,9 @@ follow_outcomes!(e) = begin
     i = at(o.first) ? o.first : o.first + n - o.total
     at(i) || return false
     o.first, o.last, o.total = i, i + length(o.code) - 1, n
-    # The box of a sum's code goes when the caret leaves the sum, which then shows its value. The box of part of
-    # a sheet's expression goes when the caret leaves the expression, as it would cover the rows under it.
-    o.cols === nothing || in_its_sum(b, o) || in_its_row(b, o)
+    # The box of a sum's code goes when the caret leaves the sum, which then shows its value. The box of a
+    # sheet's expression stays until its row changes or Escape takes it away, as a code block's box does.
+    o.cols === nothing || in_its_sum(b, o) || sheet_code_at(b, (o.first, o.cols[1])) !== nothing
   end
   e.nodes[fkey] = (b.version, b.caret, list, length(list))
   list

@@ -959,10 +959,13 @@ else
       key(Keys.enter, Keys.cmd)
       o = ran()
       @test o !== nothing && o.brief == "6mm"
-      # The box goes when the caret leaves the row
+      # Moving the caret to another row keeps the box
       b.anchor = b.caret = K.line_end(b, i - 1)
       frame(w)
-      @test isempty(K.follow_outcomes!(s.sub))
+      @test K.follow_outcomes!(s.sub) == [o] && rect(o) !== nothing
+      # Esc takes it away, and the panel stays open
+      key(Keys.escape)
+      @test isempty(K.follow_outcomes!(s.sub)) && v.panel == :params
     finally
       K.RUN_WAIT[] = Inf
     end

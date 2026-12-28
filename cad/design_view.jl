@@ -433,7 +433,7 @@ The box of what ⌘Return last ran in the sheet `s` came to, and where it goes
 from the top left of the sheet's text, as `(box, left, top)`. As in a page's
 sheet, it's to the right of the code that ran, on the line where that code
 ends. When the sheet, which is `wide`, has no room there, it's under that
-line. It's nothing when no code ran, or the caret has left the row.
+line. It's nothing when no code ran, or the row has changed since.
 """
 sheet_outcome!(s::DesignSheet, wide) = begin
   sub = s.sub
