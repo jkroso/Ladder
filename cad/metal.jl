@@ -17,6 +17,7 @@
 # `Sys.isapple()` before you use it.
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg send nsstring jstring with_pool
+@use "github.com/jkroso/MiniFB.jl/skia" metal_device metal_queue
 
 const METAL = "/System/Library/Frameworks/Metal.framework/Metal"
 const Id = Ptr{Cvoid}
@@ -61,8 +62,15 @@ end
 "What went wrong, in Metal's words"
 said(err::Id) = err == C_NULL ? "Metal didn't say why" : jstring(msg(err, "localizedDescription"))
 
-"The Mac's graphics card. It throws on a Mac that has none that Metal can use."
+"The Mac's graphics card. Shares MiniFB's Metal device and command queue when available so textures can be wrapped zero-copy in Skia with FIFO ordering. Throws on a Mac that has none that Metal can use."
 card() = begin
+  dev = metal_device()
+  q = metal_queue()
+  if dev != C_NULL && q != C_NULL
+    msg(dev, "retain")
+    msg(q, "retain")
+    return Card(dev, q)
+  end
   device = ccall((:MTLCreateSystemDefaultDevice, METAL), Id, ())
   device == C_NULL && error("This Mac has no graphics card that Metal can use")
   Card(device, msg(device, "newCommandQueue"))
