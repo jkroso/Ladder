@@ -81,10 +81,9 @@ const SIDE_MENU_3 = HookCache(Tuple{Any,Any,Any})
 # with no path over them.
 #
 # ⌘W closes the tab of the file that shows: see "closing a file". ⌘T always
-# opens a new tab, at the bottom of the tabs, and the file finder over it: see
-# `new_tab!`. The tab shows the folder of the page, or, for a page with no folder
-# of yours, no file, as a tab called New Tab. The file that you choose shows
-# in that tab. ⌘W on it closes it, and the tab that showed last shows again. ⌘1 shows
+# opens a new tab, at the bottom of the tabs: see `new_tab!`. The tab shows the
+# folder of the page, or, for a page with no folder of yours, no file, as a tab
+# called New Tab. ⌘W on it closes it, and the tab that showed last shows again. ⌘1 shows
 # the first tab, ⌘2 the second, and so on to ⌘9, and ⌥Tab drops a list of all
 # the tabs down from the top left: see "the tabs in a list that drops down". While ⌘ is held by itself,
 # each of the first nine tabs shows its keys at its right end, like ⌘1. They
@@ -534,10 +533,7 @@ Open a new tab, at the bottom of the tabs, on the folder of the page that
 shows: the folder that a file is in, or the folder whose page it is. The folder
 can have a tab already, and then it has one more. A page
 with no folder of your own, like a web page or a page of a site's viewer such
-as x.com's, gets an empty new tab. An empty new tab that shows already stays. The
-file finder opens over the page in each case, as ⌘O opens it, to find a file
-to show. The file that you choose there shows in the new tab, in the place of
-the folder's page.
+as x.com's, gets an empty new tab. An empty new tab that shows already stays.
 """
 new_tab!(e) = begin
   e = top_editor(e)
@@ -547,12 +543,10 @@ new_tab!(e) = begin
     nt.tab === nothing && (nt.tab = Tab())
     nt.open = true
     nofile(e) || show_no_file!(e)
-    open_finder!(e)
   else
     show_tab_page!(e, Tab(folder))   # a tab of its own, though the folder can have one already
-    # The file that you choose takes the folder's place in turn, so ⌘T makes one tab, not two
-    open_finder!(e, into=e.buf.path)
   end
+  focus(e)
   e
 end
 

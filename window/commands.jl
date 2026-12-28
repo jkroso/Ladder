@@ -1474,7 +1474,7 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
     return K == Keys.tab && (w.focus === find_input(e) || w.focus === renamer(e)) ? handled : nothing
   end
   if e.popup in (:finder, :projects)
-    # ⌘1 to ⌘9 close the finder and show a tab, as they do from the new tab that ⌘T opens with the finder over it
+    # ⌘1 to ⌘9 close the finder and show a tab
     command !== nothing && command in TAB_COMMAND_NAMES && return (e.popup = :none; run!(e, w, command); nothing)
     return (finder_key!(e, K); K == Keys.tab ? handled : nothing)
   end
@@ -1651,7 +1651,7 @@ add_commands!("The text", [Command(:add_comment, "Put a comment on the words tha
 # ⌘T opens a new tab, ⌘1 to ⌘9 show the tabs, and ⌥Tab drops a list of them down: see "the files that are open, as tabs"
 const TAB_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth")
 add_commands!("Files and windows", [
-  Command(:new_tab, "Open a new tab, and find a file to show in it", :window, "cmd+t", (e, w, _) -> new_tab!(e)),
+  Command(:new_tab, "Open a new tab", :window, "cmd+t", (e, w, _) -> new_tab!(e)),
   Command(:tabs_list, "Drop a list of all the tabs down, to go to one", :window, "opt+tab", (e, w, _) -> drop_tabs!(e)),
   (Command(Symbol(:tab_, n), "Show the $(TAB_ORDINALS[n]) tab", :window, "cmd+$n", (e, w, _) -> show_tab!(e, n)) for n in 1:9)...])
 

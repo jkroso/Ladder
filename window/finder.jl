@@ -4,15 +4,17 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus cursor redraw_in!
 @use "../markdown" words
+@use "../fuzzy" fuzzy_query fuzzy_match match_runs
 @use "../files/remote" => Remote
 @use "../files/remote_page" typed_path in_browser
 @use "../folders/folders" => Folders
+@use "../page/page_async" wake_page!
 @use Colors: RGBA
 @use "../base" exports...
 @use "../files/file_view" exports...
 @use "../page/page_extras" exports...
 @use "./palette" exports...
-@use "./showed_before" input in_tab!
+@use "./showed_before" input
 @use "./recent" exports...
 
 export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SHARE, finder, finder_address, finder_files, finder_list, finder_path, finder_place,
@@ -26,14 +28,16 @@ export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SH
 # the folder's pages: see "the places that you opened last" in recent.jl. A
 # place is a file, a folder or a web page. The page that shows isn't listed
 # among them, so Return goes back to the place before it. A place's row says
-# at its right where the place is. Open Project opens the project picker, which looks the
-# same and lists projects: the folders that you made favourites, in your
-# order, then the git repositories in your home folder, the one that git last
-# wrote in first. See "the projects" in folders.jl. Type some letters of a
-# name, in order, and the list keeps the rows that have them. ↑ and ↓ choose a
-# row, Return opens it and Esc closes the list. A project opens in the window,
-# as a click on a folder in the top bar's path opens it. `e.popup` is
-# `:finder` or `:projects` while one shows.
+# at its right where the place is. When you type, the search looks across
+# recent places, files and folders within the current directory, and project
+# directories, ranking matches fuzzily and biasing towards project directories
+# and anything within the current directory. Open Project opens the project
+# picker, which looks the same and lists projects: the folders that you made
+# favourites, in your order, then the git repositories in your home folder,
+# the one that git last wrote in first. See "the projects" in folders.jl.
+# ↑ and ↓ choose a row, Return opens it and Esc closes the list. A project
+# opens in the window, as a click on a folder in the top bar's path opens it.
+# `e.popup` is `:finder` or `:projects` while one shows.
 #
 # The folder's links to web pages are listed with its pages, with a globe.
 #
@@ -52,33 +56,105 @@ export FINDER_MOST, FINDER_NAME, FINDER_TOP, FINDER_WIDE, FinderRecent, PLACE_SH
 # when it can: a folder at its right that's too long loses folders from its
 # start. The page is grey behind the box while it shows.
 
-"The places that the file finder lists first, as they were when it opened, and the page whose tab is for what it opens"
+const FINDER_BIAS = 16       # score bonus for project directories and anything within the current directory
+const FINDER_PREFIX = 4      # score bonus when a match starts at the first letter of the name
+const FINDER_TREE_DEPTH = 5  # how many folders deep ⌘O searches inside the current directory
+const FINDER_TREE_MOST = 4000
+const FINDER_TREE_WAIT = 0.02
+
+"What the file finder searches: recent places, entries within the current directory, and whether projects are included"
 @def mutable struct FinderRecent
   places::Vector{String} = String[]
-  into::String = ""   # the folder's page that ⌘T showed in a new tab, or "": see `finder_go!`
+  tree::Vector{String} = String[]
+  tree_task::Union{Nothing,Task} = nothing
+  from_finder::Bool = false
 end
 
-"""
-Open the file finder. With `into`, the path of the page that shows, what you
-choose takes that page's place in its tab: see `new_tab!`.
-"""
-open_finder!(e; into="") = begin
+"The current directory that ⌘O searches and biases towards, or \"\" for a web page, root, or empty window"
+finder_dir(e) = begin
+  f = e.folder
+  (isempty(f) || f == "/" || in_browser(f) || !isdir(f)) && return ""
+  String(rstrip(f, '/'))
+end
+
+"True when ⌘O searches project directories too: in a real window, or a test that set HOME"
+finder_uses_projects(e) = state_of(e, FinderRecent).from_finder && (e.remember || !isempty(HOME[]))
+
+"Files and folders inside `dir`, breadth-first up to `depth` folders and `most` entries"
+scan_folder_tree(dir::AbstractString, hidden::Bool, skip; depth::Int=FINDER_TREE_DEPTH, most::Int=FINDER_TREE_MOST) = begin
+  out = String[]
+  queue = Tuple{String,Int}[(String(dir), 0)]
+  head = 1
+  while head <= length(queue) && length(out) < most
+    at, d = queue[head]
+    head += 1
+    names = try sort!(readdir(at), by=lowercase) catch; continue end
+    for name in names
+      length(out) >= most && break
+      (name == ".DS_Store" || name == ".git") && continue
+      !hidden && startswith(name, '.') && continue
+      name in Folders.NOT_SEARCHED && continue
+      path = joinpath(at, name)
+      !hidden && path in skip && continue
+      s = try lstat(path) catch; continue end
+      if isdir(s)
+        endswith(name, ".app") && continue
+        push!(out, path)
+        d + 1 < depth && push!(queue, (path, d + 1))
+      elseif isfile(s) || (islink(s) && (ispath(path) || web_link(path) !== nothing))
+        push!(out, path)
+      end
+    end
+  end
+  out
+end
+
+"Gather files and folders within the current directory for ⌘O search, falling back to a background thread if slow"
+start_finder_tree!(e, s::FinderRecent) = begin
+  dir = finder_dir(e)
+  if isempty(dir)
+    s.tree, s.tree_task = String[], nothing
+    return
+  end
+  home = home_folder()
+  if dir == home || dir == dirname(home)
+    s.tree, s.tree_task = copy(e.listed), nothing
+    return
+  end
+  hidden, skip = e.hidden, Folders.ignored()
+  t = Threads.@spawn scan_folder_tree(dir, hidden, skip)
+  timedwait(() -> istaskdone(t), FINDER_TREE_WAIT; pollint=0.001)
+  if istaskdone(t)
+    s.tree = try fetch(t) catch; copy(e.listed) end
+    s.tree_task = nothing
+  else
+    s.tree = copy(e.listed)
+    s.tree_task = t
+    Threads.@spawn (try wait(t) catch end; wake_page!())
+  end
+end
+
+"The files and folders scanned within the current directory, picking up a finished background scan"
+finder_tree(e) = begin
+  s = state_of(e, FinderRecent)
+  t = s.tree_task
+  if t !== nothing && istaskdone(t)
+    s.tree = try fetch(t) catch; s.tree end
+    s.tree_task = nothing
+  end
+  s.tree
+end
+
+"Open the file finder."
+open_finder!(e) = begin
   list_files!(e)
+  open_picker!(e, :finder, "Find a file, or type a path or a web address")
   s = state_of(e, FinderRecent)
   s.places = recent_places(e)
-  s.into = into
-  open_picker!(e, :finder, "Find a file, or type a path or a web address")
-end
-
-"""
-Do `f`, which shows what the file finder chose. When ⌘T showed a folder's
-page in a new tab, and that page still shows, what `f` shows takes its place
-in that tab, as it does in an empty new tab: see `new_tab!`. Otherwise it gets
-a tab of its own.
-"""
-finder_go!(f, e) = begin
-  into = state_of(e, FinderRecent).into
-  e.popup == :finder && !isempty(into) && e.buf.path == into ? in_tab!(f, e) : f()
+  s.from_finder = true
+  start_finder_tree!(e, s)
+  finder_uses_projects(e) && project_list(e)
+  nothing
 end
 
 "Open the project picker. A search for the projects starts on a second thread."
@@ -88,6 +164,11 @@ open_picker!(e, kind, words) = begin
   e.popup = kind
   e.picked = 1
   delete!(e.nodes, :project_list_cache)
+  delete!(e.nodes, :finder_matches_cache)
+  s = state_of(e, FinderRecent)
+  s.from_finder = false
+  s.tree = String[]
+  s.tree_task = nothing
   i = input(e)
   i.text = ""
   i.cursor = i.anchor = 0
@@ -144,14 +225,17 @@ end
 """
 Where the place that the finder's row for `place` opens is, as the row says it
 at its right: a file's folder, with ~ for the home folder. A web page's row
-says nothing there, since its name has its site in it. A page of the folder
-that you haven't opened says nothing too.
+says nothing there, since its name has its site in it. A direct entry of the
+current folder that you haven't opened says nothing too.
 """
-recent_where(e, place) =
-  isremote(place) || !(place in state_of(e, FinderRecent).places) ? "" : project_place(rstrip(place, '/'))
+recent_where(e, place) = begin
+  isremote(place) && return ""
+  p = rstrip(place, '/')
+  (place in state_of(e, FinderRecent).places || dirname(p) != finder_dir(e)) ? project_place(p) : ""
+end
 
 "Open the row for `path`: a page, a folder, a web page or a link to one, or a project in the window"
-picker_open!(e, path) = finder_go!(e) do
+picker_open!(e, path) = begin
   if e.popup == :projects || isdir(path)
     e.popup = :none
     focus(e)
@@ -174,81 +258,100 @@ end
 struct FinderMatches
   projects::Bool
   now::Tuple{String,String}
+  dir::String
   places::Vector{String}
   files::Vector{String}
+  tree::Vector{String}
+  proj::Vector{String}
   query::String
   rows::Vector{String}
 end
 
-# Match a local filename backwards, stopping at its last slash. This finds
-# the basename and checks the subsequence in one pass, without slicing it.
-# Folders, roots and URLs use the display name shown in the row.
-name_matches(path, query) = begin
-  file = startswith(path, '/') && !endswith(path, '/')
-  name = file ? path : recent_name(path)
-  at = lastindex(query)
-  for c in Iterators.reverse(name)
-    file && c == '/' && return false
-    lowercase(c) == query[at] || continue
-    at == 1 && return true
-    at = prevind(query, at)
+"True when `path` is a project directory: a favourite, a known git repository, or a folder with `.git`"
+is_project_dir(path, proj_set) =
+  !isremote(path) && (path in proj_set || (isdir(path) && ispath(joinpath(path, ".git"))))
+
+"Unique candidates that ⌘O searches when something is typed: recent places, folder files, current directory tree, and projects"
+finder_candidates(places, files, tree, proj, now) = begin
+  out = String[]
+  seen = Set{String}()
+  for p in places
+    (p in now || p in seen) && continue
+    push!(seen, p); push!(out, p)
   end
-  false
+  for list in (files, tree)
+    for p in list
+      p in seen && continue
+      push!(seen, p); push!(out, p)
+    end
+  end
+  for p in proj
+    (p in now || p in seen) && continue
+    push!(seen, p); push!(out, p)
+  end
+  out
 end
 
-"The places, or the projects, whose names have the letters typed, in order"
+"Rank `candidates` matching `query`, biasing towards project directories and anything within `dir`"
+finder_rank(candidates, query, dir, proj_set, recent_rank) = begin
+  scored = Tuple{Int,Int,Int,String}[]
+  for path in candidates
+    name = recent_name(path)
+    m = fuzzy_match(name, query)
+    m === nothing && continue
+    base, at = m
+    biased = is_project_dir(path, proj_set) || (!isempty(dir) && !isremote(path) && inside_path(path, dir))
+    score = base + (first(at) == 1 ? FINDER_PREFIX : 0) + (biased ? FINDER_BIAS : 0)
+    rank = get(recent_rank, path, typemax(Int))
+    push!(scored, (score, rank, length(name), path))
+  end
+  sort!(scored, by=x -> (-x[1], x[2], x[3]), alg=MergeSort)
+  String[x[4] for x in scored]
+end
+
+"The places, or the projects, whose names match what's typed, biased towards project directories and the current directory"
 matches(e) = begin
   txt = input(e).text
   projects = e.popup == :projects
   files = projects ? project_list(e) : finder_files(e)
   places = projects ? String[] : state_of(e, FinderRecent).places
+  tree = projects ? String[] : finder_tree(e)
+  proj = !projects && finder_uses_projects(e) ? project_list(e) : String[]
+  dir = projects ? "" : finder_dir(e)
   now = projects ? ("", "") : (e.buf.path, web_address(e.buf.path))
   hit = get(e.nodes, :finder_matches_cache, nothing)
-  same = hit isa FinderMatches && hit.projects == projects && hit.now == now &&
-         hit.places == places && hit.files == files
+  same = hit isa FinderMatches && hit.projects == projects && hit.now == now && hit.dir == dir &&
+         hit.places == places && hit.files == files && hit.tree == tree && hit.proj == proj
   same && hit.query == txt && return hit.rows
-  # Typing another letter can only narrow the previous results. A deletion
-  # or a change of source needs the original ordering again.
-  if same && startswith(txt, hit.query)
-    rows = copy(hit.rows)
-  else
+  q = fuzzy_query(txt)
+  narrow = same && startswith(txt, hit.query) && !isempty(fuzzy_query(hit.query))
+  if isempty(q)
     rows = projects ? copy(files) : finder_list(files, places, now)
+  elseif projects
+    candidates = narrow ? hit.rows : files
+    rows = finder_rank(candidates, q, "", Set{String}(), Dict{String,Int}())
+  else
+    candidates = narrow ? hit.rows : finder_candidates(places, files, tree, proj, now)
+    proj_set = isempty(proj) ? Set{String}() : Set(proj)
+    recent_rank = Dict{String,Int}(p => i for (i, p) in enumerate(places))
+    rows = finder_rank(candidates, q, dir, proj_set, recent_rank)
   end
-  if !isempty(txt)
-    q = lowercase(txt)
-    filter!(path -> name_matches(path, q), rows)
-  end
-  e.nodes[:finder_matches_cache] = FinderMatches(projects, now, same ? hit.places : copy(places),
-                                                same ? hit.files : copy(files), txt, rows)
+  e.nodes[:finder_matches_cache] = FinderMatches(projects, now, dir, same ? hit.places : copy(places),
+                                                same ? hit.files : copy(files), same ? hit.tree : copy(tree),
+                                                same ? hit.proj : copy(proj), txt, rows)
   rows
 end
 
 """
 The parts of `name`, each with true when its letters are ones that `typed`
-has. They're the letters that `matches` finds: the first of each, in order.
+has. They're the letters that `fuzzy_match` scores.
 """
 letter_runs(name::AbstractString, typed::AbstractString) = begin
   isempty(name) && return Tuple{String,Bool}[]
-  isempty(typed) && return [(String(name), false)]
-  want = collect(lowercase(typed))
-  nwant = length(want)
-  runs = Tuple{String,Bool}[]
-  buf = IOBuffer()
-  j = 1
-  cur = false
-  has_cur = false
-  for c in name
-    hit = j <= nwant && lowercase(c) == want[j]
-    hit && (j += 1)
-    if has_cur && hit != cur
-      push!(runs, (String(take!(buf)), cur))
-    end
-    write(buf, c)
-    cur = hit
-    has_cur = true
-  end
-  has_cur && push!(runs, (String(take!(buf)), cur))
-  runs
+  q = fuzzy_query(typed)
+  isempty(q) && return [(String(name), false)]
+  m = fuzzy_match(name, q)
+  m === nothing ? [(String(name), false)] : match_runs(name, m[2])
 end
 
 const FINDER_TOP = 90.0     # how far the finder's bar is from the top of the window
@@ -333,8 +436,8 @@ finder_key!(e, K) = begin
     # Then an address on the web that's typed in the file finder is asked for: see "a page from a web server"
     address = finder_address(e)
     !isempty(found) ? picker_open!(e, found[clamp(e.picked, 1, length(found))]) :
-    path !== nothing ? (ispath(path) && finder_go!(() -> (e.popup = :none; focus(e); show_path!(e, path)), e)) :
-    address !== nothing ? finder_go!(() -> (e.popup = :none; focus(e); get_page!(e, address)), e) :
+    path !== nothing ? (ispath(path) && (e.popup = :none; focus(e); show_path!(e, path))) :
+    address !== nothing ? (e.popup = :none; focus(e); get_page!(e, address)) :
     (e.popup = :none; focus(e))
   elseif K == Keys.down
     e.picked = min(e.picked + 1, max(1, length(found)))
@@ -386,8 +489,10 @@ finder(e) = begin
   c = omni(e)
   i = input(e)
   i.color, i.placeholder_color, i.font_size, i.font_family = c.ink, c.muted, 15px, omni_font()
-  # While the projects are searched for, the window looks again soon for what the search found
-  e.popup == :projects && Folders.searching() !== nothing && redraw_in!(e, 0.1)
+  # While the projects or current folder are searched, the window looks again soon for what the search found
+  searching = (e.popup == :projects && Folders.searching() !== nothing) ||
+              (e.popup == :finder && ((finder_uses_projects(e) && Folders.searching() !== nothing) || state_of(e, FinderRecent).tree_task !== nothing))
+  searching && redraw_in!(e, 0.1)
   found = finder_shown(e)
   prev_picks = get!(Vector{Tuple{Symbol,Int,String}}, e.nodes, :finder_picks)
   new_picks = Tuple{Symbol,Int,String}[(:pick, n, p) for (n, p) in enumerate(found)]

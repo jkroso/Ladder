@@ -409,34 +409,30 @@ end
   close(w)
 end
 
-@testset "⌘T always opens a new tab, on the folder of the file that shows, with the file finder over it" begin
+@testset "⌘T always opens a new tab, on the folder of the file that shows, without opening the file finder" begin
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md")
   key(w, Keys.t, cmd); frames(w)
-  # The folder's page shows, in a new tab at the bottom of the tabs, and the finder opens over it as ⌘O opens it
-  @test e.buf.path == f && e.nodes[(:folder_page, f)] isa K.FolderPage && e.popup == :finder
+  # The folder's page shows, in a new tab at the bottom of the tabs, without opening the finder
+  @test e.buf.path == f && e.nodes[(:folder_page, f)] isa K.FolderPage && e.popup == :none
   @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), f] && !K.new_tab(e)
   @test K.tab_tree(e).focused === tab(e, basename(f))
-  # The finder lists the folder's files
-  @test basename.(e.files) == ["a.md", "b.md", "c.md"] && K.input(e).placeholder == "Find a file, or type a path or a web address"
+  @test basename.(e.files) == ["a.md", "b.md", "c.md"]
   shot(w, "new-tab.png")
-  e.popup = :none; frames(w)
   # ⌘T on the folder's page opens another tab on the same folder
   first_tab = K.active_tab(e)
   key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && !K.new_tab(e) && e.popup == :finder
+  @test e.buf.path == f && !K.new_tab(e) && e.popup == :none
   @test K.tab_rows(e) == [joinpath(f, "a.md"), joinpath(f, "b.md"), f, f] && basename.(e.files) == ["a.md", "b.md", "c.md"]
   @test K.active_tab(e) === K.tabs(e)[4] !== first_tab
   # ⌘W on it shows the folder's first tab again
-  e.popup = :none
   key(w, Keys.w, cmd); frames(w)
   @test e.buf.path == f && K.active_tab(e) === first_tab && names(e) == ["a.md", "b.md", basename(f)]
-  # ⌘T on a file whose folder has a tab opens another on the folder too, and the file chosen takes its place
+  # ⌘T on a file whose folder has a tab opens another on the folder too
   K.choose_tab!(e, joinpath(f, "a.md")); frames(w)
   key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && e.popup == :finder && names(e) == ["a.md", "b.md", basename(f), basename(f)]
-  K.picker_open!(e, joinpath(f, "c.md")); frames(w)
-  @test names(e) == ["a.md", "b.md", basename(f), "c.md"] && K.tabs(e)[3] === first_tab
+  @test e.buf.path == f && e.popup == :none && names(e) == ["a.md", "b.md", basename(f), basename(f)]
+  @test K.tabs(e)[3] === first_tab && K.active_tab(e) === K.tabs(e)[4] !== first_tab
   close(w)
 end
 
@@ -444,7 +440,6 @@ end
   e, w, f = window("a.md", "b.md")
   K.open_folder!(e, f); frames(w)
   key(w, Keys.t, cmd); frames(w)
-  key(w, Keys.escape); frames(w)
   file, one, two = K.tabs(e)
   row(t) = only(item for item in K.tab_tree(e).children if item.firstchild.tab === t)
   @test K.tab_path(one) == K.tab_path(two) == f && K.active_tab(e) === two && K.tab_tree(e).focused === row(two)
@@ -495,9 +490,9 @@ end
     p = K.agent_pane(e)
     K.session!(p, e)
     p.session.busy = true
-    key(w, Keys.t, cmd); key(w, Keys.escape); frames(w)
+    key(w, Keys.t, cmd); frames(w)
     two = K.active_tab(e)
-    @test two !== one && !K.agent_mode(e) && K.tab_editor(p) === e
+    @test two !== one && !K.agent_mode(e) && e.popup == :none && K.tab_editor(p) === e
     mark(t) = [m.name for m in K.tab_marks(e, f, tab=t)]
     @test mark(one) == ["Working"] && isempty(mark(two))
     # The new tab shows a file, so the folder's page goes behind the window for the first tab's agent
@@ -540,37 +535,16 @@ end
   end
 end
 
-@testset "the file chosen in the finder that ⌘T opened on a folder takes the folder's place in the new tab" begin
+@testset "⌘O after ⌘T opens a file in a tab of its own on a folder, or in an empty new tab" begin
   e, w, f = window("a.md", "b.md", "c.md")
-  other = folder("x.md", "y.md")
   show!(e, w, f, "b.md")
-  # A file of another folder, chosen in the list
   key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && e.popup == :finder && names(e) == ["a.md", "b.md", basename(f)]
-  K.picker_open!(e, joinpath(other, "x.md")); frames(w)
-  @test e.buf.path == joinpath(other, "x.md") && e.popup == :none
-  @test names(e) == ["a.md", "b.md", "x.md"]
-  # A file of the same folder, chosen in the list with Return
-  K.choose_tab!(e, joinpath(f, "b.md")); frames(w)
-  key(w, Keys.t, cmd); frames(w)
-  e.picked = findfirst(==(joinpath(f, "c.md")), K.finder_shown(e))
-  key(w, Keys.enter); frames(w)
-  @test basename(e.buf.path) == "c.md" && names(e) == ["a.md", "b.md", "x.md", "c.md"]
-  # A path that's typed, with Return
-  key(w, Keys.t, cmd); frames(w)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", "x.md", "c.md", basename(f)]
-  K.input(e).text = joinpath(other, "y.md")
-  key(w, Keys.enter); frames(w)
-  @test basename(e.buf.path) == "y.md" && names(e) == ["a.md", "b.md", "x.md", "c.md", "y.md"]
-  # Once Esc closes that finder, the folder keeps its tab, and a file that ⌘O finds gets a tab of its own
-  K.choose_tab!(e, joinpath(f, "a.md")); frames(w)
-  key(w, Keys.t, cmd); frames(w)
-  key(w, Keys.escape); frames(w)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", "x.md", "c.md", "y.md", basename(f)]
-  write(joinpath(f, "d.md"), "# d.md\n")
+  @test e.buf.path == f && e.popup == :none && names(e) == ["a.md", "b.md", basename(f)]
+  # ⌘O opens the finder, and the file chosen gets a tab of its own, keeping the folder tab
   key(w, Keys.o, cmd); frames(w)
-  K.picker_open!(e, joinpath(f, "d.md")); frames(w)
-  @test names(e) == ["a.md", "b.md", "x.md", "c.md", "y.md", basename(f), "d.md"]
+  @test e.popup == :finder
+  K.picker_open!(e, joinpath(f, "c.md")); frames(w)
+  @test e.buf.path == joinpath(f, "c.md") && e.popup == :none && names(e) == ["a.md", "b.md", basename(f), "c.md"]
   close(w)
 end
 
@@ -586,18 +560,18 @@ end
   close(w)
 end
 
-@testset "⌘T in a window with no file opens an empty new tab with the finder, and ⌘W twice closes the window" begin
+@testset "⌘T in a window with no file opens an empty new tab, and ⌘W twice closes the window" begin
   e, w, f = window("a.md")
   key(w, Keys.w, cmd)   # the last file tab closes, and the folder shows in a tab
   @test names(e) == [basename(f)] && e.buf.path == f
   key(w, Keys.w, cmd)   # the folder tab closes, leaving no tabs
   @test isempty(K.tabs(e)) && K.nofile(e)
-  # With no page, there's no folder to open: the window shows no file, the finder is open, and New Tab is
-  # at the bottom of the tabs, shaded
+  # With no page, there's no folder to open: the window shows no file, and New Tab is
+  # at the bottom of the tabs, shaded, without opening the finder
   key(w, Keys.t, cmd)
-  @test K.nofile(e) && K.new_tab(e) && K.tab_rows(e) == [""] && e.popup == :finder
+  @test K.nofile(e) && K.new_tab(e) && K.tab_rows(e) == [""] && e.popup == :none
   @test K.tab_tree(e).focused === tab(e, "") && "New Tab" in texts(K.tab_tree(e))
-  e.popup = :none; frames(w)
+  frames(w)
   # The empty page says that ⌘W closes the tab, not the window
   @test texts(e.nodes[:page])[end] == "⌘W closes the tab"
   key(w, Keys.w, cmd)   # the new tab closes, and the window shows no file
@@ -607,7 +581,7 @@ end
   @test !(e in K.editors)
 end
 
-@testset "⌘T on a web page, or on the page of a site's folder like x.com's, opens an empty new tab with the finder" begin
+@testset "⌘T on a web page, or on the page of a site's folder like x.com's, opens an empty new tab" begin
   was = K.BROWSER_FOLDER[]
   browser = K.BROWSER_FOLDER[] = mktempdir(dir)
   site = mkpath(joinpath(browser, "example.com"))
@@ -618,8 +592,7 @@ end
     # The folder of a web page is the site's folder in ~/web, not a folder of your own, so no folder opens
     K.open!(e, page); frames(w)
     key(w, Keys.t, cmd); frames(w)
-    @test K.new_tab(e) && K.nofile(e) && e.popup == :finder && K.tab_rows(e)[end] == ""
-    e.popup = :none
+    @test K.new_tab(e) && K.nofile(e) && e.popup == :none && K.tab_rows(e)[end] == ""
     key(w, Keys.w, cmd); frames(w)
     @test !K.new_tab(e)
     # A site with a viewer of its own, like x.com, shows its pages as folders of the site's folder. Such a
@@ -627,8 +600,7 @@ end
     K.open!(e, site); frames(w)
     @test e.buf.path == site && K.has_tab(e, site)
     key(w, Keys.t, cmd); frames(w)
-    @test K.new_tab(e) && K.nofile(e) && e.popup == :finder && K.tab_rows(e)[end] == ""
-    e.popup = :none
+    @test K.new_tab(e) && K.nofile(e) && e.popup == :none && K.tab_rows(e)[end] == ""
   finally
     K.BROWSER_FOLDER[] = was
     close(w)
@@ -891,11 +863,16 @@ end
   # A plain number is typed, and shows no tab
   key(w, digit(1))
   @test basename(e.buf.path) == "b.md"
-  # They show from a new tab too, which ⌘T opened on the folder, as a fourth tab. The finder that ⌘T opened closes.
+  # They show from a new tab too, which ⌘T opened on the folder, as a fourth tab.
   key(w, Keys.t, cmd)
-  @test e.buf.path == f && names(e) == ["a.md", "b.md", "c.md", basename(f)] && e.popup == :finder
+  @test e.buf.path == f && names(e) == ["a.md", "b.md", "c.md", basename(f)] && e.popup == :none
   key(w, digit(1), cmd)
   @test basename(e.buf.path) == "a.md" && !K.new_tab(e) && e.popup == :none
+  # And they close the file finder when ⌘O is open
+  key(w, Keys.o, cmd)
+  @test e.popup == :finder
+  key(w, digit(2), cmd)
+  @test basename(e.buf.path) == "b.md" && e.popup == :none
   # The palette lists a tab's command only while the window has that tab
   @test K.works_here(e, Val(:tab_4)) && !K.works_here(e, Val(:tab_5))
   close(w)

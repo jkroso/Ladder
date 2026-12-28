@@ -100,7 +100,8 @@ end
   e, w = window()
   key(w, Keys.o, Keys.cmd)
   typed(w, "me")
-  @test names(e) == ["components", "welcome"]
+  # Contiguous "me" in welcome scores higher than split "m…e" in components
+  @test names(e) == ["welcome", "components"]
   typed(w, "zzz")
   @test isempty(rows(e)) && isempty(K.finder_shown(e))
   key(w, Keys.escape)
@@ -144,7 +145,7 @@ end
 end
 
 @testset "a name like x.com is a file first, and a site when no file has it" begin
-  page, table = joinpath(dir, "x.company.md"), joinpath(dir, "data.csv")
+  page, table, late = joinpath(dir, "x.company.md"), joinpath(dir, "data.csv"), joinpath(dir, "late.csv")
   write(page, "# Company\n")
   write(table, "a,b\n1,2\n")
   e, w = window()
@@ -155,10 +156,16 @@ end
     @test names(e) == ["x.company"]
     key(w, Keys.enter)
     @test e.popup == :none && e.buf.path == page
-    # A file of the folder that the list doesn't have, as it lists only pages, is next
+    # Any non-hidden file in the current directory is found in the list too
     key(w, Keys.o, Keys.cmd)
     typed(w, "data.csv")
-    @test isempty(rows(e)) && K.finder_path(e) == table && K.picker_none(e) == "Press Return to open $(K.tilde(table))"
+    @test K.finder_shown(e) == [table]
+    key(w, Keys.escape)
+    # A file of the folder that isn't in the list yet is still found by exact name via finder_path
+    key(w, Keys.o, Keys.cmd)
+    write(late, "a,b\n1,2\n")
+    typed(w, "late.csv")
+    @test isempty(rows(e)) && K.finder_path(e) == late && K.picker_none(e) == "Press Return to open $(K.tilde(late))"
     key(w, Keys.escape)
     # A name that nothing has is a site's
     key(w, Keys.o, Keys.cmd)
@@ -167,7 +174,7 @@ end
     @test K.picker_none(e) == "Press Return to open zz.io"
     key(w, Keys.escape)
   finally
-    rm(page); rm(table)
+    rm(page, force=true); rm(table, force=true); rm(late, force=true)
   end
 end
 
@@ -187,7 +194,7 @@ end
   typed(w, "zz.io")
   @test K.finder_shown(e) == ["https://zz.io/", post]
   key(w, Keys.escape)
-  # A page of the folder with the letters stays first, as notes.md can be an address too
+  # A page of the folder with the letters stays first, biased over a recent web page
   page = joinpath(dir, "zz.iota.md")
   write(page, "# Iota\n")
   try
@@ -195,7 +202,7 @@ end
     key(w, Keys.o, Keys.cmd)
     K.state_of(e, K.FinderRecent).places = [post]
     typed(w, "zz.io")
-    @test K.finder_shown(e) == [post, page]
+    @test K.finder_shown(e) == [page, post]
     key(w, Keys.escape)
   finally
     rm(page)
@@ -222,6 +229,9 @@ end
   K.BROWSER_FOLDER[] = mkpath(joinpath(dir, "Browser"))
   guide = joinpath(mkpath(joinpath(K.BROWSER_FOLDER[], "example.com")), "guide.md")
   write(guide, "# Guide\n")
+  K.HOME[] = mkpath(joinpath(dir, "empty_home"))
+  K.Folders.FILE[] = joinpath(dir, "empty_favourites")
+  K.Folders.forget_projects!()
   e, w = window()
   try
     # A window that doesn't write its settings, as a test's doesn't, keeps no places and lists none: only the pages of its folder
@@ -274,6 +284,9 @@ end
   finally
     e.remember = false
     K.BROWSER_FOLDER[] = ""
+    K.HOME[] = ""
+    K.Folders.FILE[] = ""
+    K.Folders.forget_projects!()
     rm(K.recent_file(), force=true)
   end
 end
@@ -361,7 +374,8 @@ end
     @test isempty(K.finder_rows(e))
     field.text = "CÉ月"
     @test K.finder_rows(e) == [c]
-    e.files[3] = joinpath(dir, "Other.md")
+    other = joinpath(dir, "Other.md")
+    e.files[3] = other
     @test isempty(K.finder_rows(e))
     field.text = "c"
     @test K.finder_rows(e) == [b, a]
@@ -369,10 +383,88 @@ end
     @test K.finder_rows(e) == [a, b]
     empty!(recent.places)
     reverse!(e.files)
-    @test K.finder_rows(e) == [b, a]
+    # Shorter name wins ties when filtering, and empty query reflects the reversed e.files order
+    @test K.finder_rows(e) == [a, b]
+    field.text = ""
+    @test K.finder_rows(e) == [other, b, a]
     key(w, Keys.escape)
     @test !haskey(e.nodes, :finder_matches_cache)
   finally
+    close(w)
+  end
+end
+
+@testset "⌘O search biases towards project directories and anything within the current directory" begin
+  home = mkpath(joinpath(dir, "bias_home"))
+  proj = repository(home, "Code/Beacon", "202611011200")
+  fav = mkpath(joinpath(home, "Workshop"))
+  work = mkpath(joinpath(home, "Work"))
+  cur_readme = joinpath(work, "README.md")
+  nested_dir = mkpath(joinpath(work, "src", "relays"))
+  nested_file = joinpath(nested_dir, "Relays.ino")
+  scattered = joinpath(work, "send_last_echo_end_pin.h")
+  elsewhere = mkpath(joinpath(home, "Elsewhere"))
+  other_readme = joinpath(elsewhere, "README.md")
+  other_beacon = joinpath(elsewhere, "Beacon.md")
+  other_sleep = joinpath(elsewhere, "Sleepers.md")
+  foreach(p -> write(p, "# test\n"), (cur_readme, nested_file, scattered, other_readme, other_beacon, other_sleep))
+
+  K.Folders.FILE[] = joinpath(dir, "bias_favourites")
+  K.Folders.favourite!(fav)
+  K.HOME[] = home
+  K.Folders.forget_projects!()
+  e = K.build_editor(cur_readme)
+  w = Window(e, size=(px(1000), px(700)))
+  frame(w); frame(w); K.focus(e)
+  try
+    # Warm up the project search so `proj` is discovered
+    K.project_list(e)
+    t = K.Folders.searching()
+    t === nothing || wait(t)
+
+    # 1. Project directory (git repo) beats a recently opened file with the same name outside the current dir
+    key(w, Keys.o, Keys.cmd)
+    K.state_of(e, K.FinderRecent).places = [other_beacon, other_readme, other_sleep]
+    typed(w, "beacon")
+    @test K.finder_shown(e) == [proj, other_beacon]
+    @test K.recent_where(e, proj) == K.project_place(proj)
+    key(w, Keys.escape)
+
+    # 2. Favourite project directory is searchable in ⌘O even when not in recent places
+    key(w, Keys.o, Keys.cmd)
+    typed(w, "workshop")
+    @test K.finder_shown(e) == [fav]
+    key(w, Keys.escape)
+
+    # 3. File inside the current directory beats a more recent file with the same name in another directory
+    key(w, Keys.o, Keys.cmd)
+    K.state_of(e, K.FinderRecent).places = [other_readme]
+    typed(w, "readme")
+    @test K.finder_shown(e) == [cur_readme, other_readme]
+    key(w, Keys.escape)
+
+    # 4. Nested folders and non-markdown files inside the current directory are found and biased over external recent files
+    key(w, Keys.o, Keys.cmd)
+    other_relays = joinpath(elsewhere, "Relays.ino")
+    write(other_relays, "// other\n")
+    K.state_of(e, K.FinderRecent).places = [other_relays]
+    typed(w, "relays")
+    shown = K.finder_shown(e)
+    @test nested_dir in shown && nested_file in shown
+    @test findfirst(==(nested_file), shown) < findfirst(==(other_relays), shown)
+    @test K.recent_where(e, nested_file) == K.project_place(nested_file)
+    key(w, Keys.escape)
+
+    # 5. A strong exact match outside the current dir still beats a weak scattered match inside the current dir
+    key(w, Keys.o, Keys.cmd)
+    K.state_of(e, K.FinderRecent).places = [other_sleep]
+    typed(w, "sleep")
+    @test first(K.finder_shown(e)) == other_sleep
+    key(w, Keys.escape)
+  finally
+    K.HOME[] = ""
+    K.Folders.FILE[] = ""
+    K.Folders.forget_projects!()
     close(w)
   end
 end
