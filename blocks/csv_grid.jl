@@ -63,7 +63,7 @@
 
 export sheet_view, cell_layer, SheetTools, GridButton, SheetColumns, ColumnTick, SheetTotal, SheetEdge, GUTTER_PAD, HEAD_EDGE_W,
        LEAST_COLUMN, SEARCH_W, TOTAL_WORDS, gutter_width, pick_cells, pick_rows, place_in, pick_said, total_kind, total_choices,
-       total_text, total_figure, grid_key!, grid_typed!, move_pick!, pick_all!, copy_cells!, cut_cells!, paste_cells!, clear_cells!, delete_cells!,
+       total_text, total_figure, marked_figure, grid_key!, grid_typed!, move_pick!, pick_all!, copy_cells!, cut_cells!, paste_cells!, clear_cells!, delete_cells!,
        fill_down!, put_cells!, delete_rows!, reset_view!, changed_view, show_or_hide!, pasted_block, columns_open, rows_menu,
        grid_window, cell_shows, framed!, in_part, PickedGrid, took_keys!, page_grid, SheetShift, shift_columns!, more_columns, column_starts, most_across
 
@@ -301,7 +301,7 @@ pick_said(s::FileSheet) = begin
     if 1 < nr * nc <= MOST_SUMMED && !(held isa Databases.Fetched && nr > FETCHED_SUMMED)
       held isa Databases.Fetched && show_rows!(held, rows)
       full, sum_, least, most, nums = 0, 0.0, Inf, -Inf, 0
-      marks = nothing
+      marks, cents = nothing, false
       for r in rows, c in cols
         text = held[r][c]
         isempty(strip(text)) && continue
@@ -311,13 +311,14 @@ pick_said(s::FileSheet) = begin
         x, before, after = got
         nums += 1
         sum_ += x
+        cents |= cents_written(text)
         least, most = min(least, x), max(most, x)
         marks = marks === nothing ? (before, after) : marks == (before, after) ? marks : ("", "")
       end
       push!(said, ("Count", commas(full)))
       if nums > 0
         before, after = something(marks, ("", ""))
-        sayit(x) = (x < 0 ? "−" : "") * before * total_figure(abs(x)) * after
+        sayit(x) = marked_figure(x, before, after, cents)
         push!(said, ("Sum", sayit(sum_)), ("Average", sayit(sum_ / nums)), ("Smallest", sayit(least)), ("Largest", sayit(most)))
       end
     end
@@ -351,6 +352,31 @@ total_figure(x::Real) = begin
     Charts.commas(string(whole)) * (isempty(part) ? "" : "." * part)
   end
   (x < 0 ? "−" : "") * text
+end
+
+"The codes of the currencies that a number can have after it, like USD"
+const MONEY_CODES = Set(string.(keys(Charts.Cash.symbols)))
+
+"True when what's written before a number and after it says that it's money: a sign like \$, A\$ or €, or a code like USD"
+ismoney(before, after) = occursin(r"\p{Sc}", before * after) || strip(first(split(after, '/'))) in MONEY_CODES
+
+"True when the number in the text `text` is written with a decimal point, as \$4.00 is and \$4 isn't"
+cents_written(text) = occursin(r"\d\.\d", text)
+
+"""
+A number as the totals and the toolbar write it, between the marks `before` and
+`after` that its cells have. It's as `total_figure` writes it, but money keeps
+its cents: \$67.20, and not \$67.2. With `cents`, some of the cells have a
+decimal point, so a whole sum of them has cents too, like \$9.00. The sum of
+prices that are all whole is whole.
+"""
+marked_figure(x::Real, before, after, cents::Bool) = begin
+  text = total_figure(abs(x))
+  if ismoney(before, after) && (x == 0 || 0.01 <= abs(x) < 1e15) && (cents || '.' in text)
+    whole, part = '.' in text ? split(text, '.') : (text, "")
+    text = whole * "." * rpad(part, 2, '0')
+  end
+  (x < 0 ? "−" : "") * before * text * after
 end
 
 # --- the toolbar ------------------------------------------------------------------------------
@@ -568,21 +594,24 @@ total_text(s::FileSheet, c::Int, what::Symbol) = begin
       end
       return twice(best === nothing ? "" : best[2])
     end
-    nums, sum_, least, most, marks = 0, 0.0, Inf, -Inf, nothing
+    nums, sum_, least, most, marks, cents = 0, 0.0, Inf, -Inf, nothing, false
     for t in cells
       got = Charts.number(t)
       got === nothing && continue
       x, before, after = got
       nums += 1
       sum_ += x
+      cents |= cents_written(t)
       least, most = min(least, x), max(most, x)
       marks = marks === nothing ? (before, after) : marks == (before, after) ? marks : ("", "")
     end
     nums == 0 && return twice("")
     x = what == :sum ? sum_ : what == :mean ? sum_ / nums : what == :least ? least : most
     before, after = something(marks, ("", ""))
-    sign = x < 0 ? "−" : ""
-    (sign * before * total_figure(abs(x)) * after, sign * before * Charts.short(abs(x), abs(x)) * after)
+    figure = marked_figure(x, before, after, cents)
+    # Under 10,000, the short way has no K to write, so money stays as it is, with its cents
+    ismoney(before, after) && abs(x) < 1e4 && return twice(figure)
+    (figure, (x < 0 ? "−" : "") * before * Charts.short(abs(x), abs(x)) * after)
   end
 end
 

@@ -254,6 +254,8 @@ end
   @test K.total_kind(s, 2) == :sum && K.total_kind(s, 1) == :none
   @test K.total_text(s, 2, :sum) == ("\$68.75", "\$68.75")
   @test K.total_text(s, 3, :mean)[1] == "33.2" && K.total_text(s, 3, :most)[1] == "100" && K.total_text(s, 4, :count)[1] == "4"
+  # Money keeps its cents, and a number that isn't money has no zero at its end
+  @test K.total_text(s, 2, :least)[1] == "\$3.00" && K.total_text(s, 2, :most)[1] == "\$40.00" && K.total_text(s, 2, :mean)[1] == "\$13.75"
   # A total counts the rows that show
   s.search = "pine"
   K.sheet_rows!(e, s)
@@ -311,4 +313,23 @@ const wide = file("wide.csv", join(("Column $c" for c in 1:10), ",") * "\n" *
   # Going left from there puts a whole column at the left
   click(chevron(-1)); frames()
   @test s.across in K.column_starts(s)
+end
+
+@testset "a sum of money keeps its cents" begin
+  written(x, before="\$", after=""; cents=true) = K.marked_figure(x, before, after, cents)
+  @test written(67.2) == "\$67.20" && written(1173.5) == "\$1,173.50" && written(9) == "\$9.00" && written(0) == "\$0.00"
+  @test written(-67.2) == "−\$67.20"
+  @test written(67.2, "€") == "€67.20" && written(67.2, "A\$") == "A\$67.20" && written(67.2, "", " USD") == "67.20 USD" && written(1.5, "", " AUD/kg") == "1.50 AUD/kg"
+  # Prices that are all whole have a whole sum, and an average of them has cents when it needs them
+  @test written(45; cents=false) == "\$45" && written(22.5; cents=false) == "\$22.50"
+  # Part of a cent stays, and so does a number that isn't money
+  @test written(0.00123) == "\$0.00123"
+  @test written(67.2, "", "") == "67.2" && written(67.2, "", "kg") == "67.2kg" && written(67.2, "", " RPM") == "67.2 RPM"
+
+  # In a table: the row of totals, and what the toolbar says of the cells that are selected
+  v = open_file(file("cents.csv", "Item,Price,Kilos\nA,\$37.65,1.5\nB,\$29.55,2\n"))
+  s = v.table
+  @test K.total_text(s, 2, :sum) == ("\$67.20", "\$67.20") && K.total_text(s, 3, :sum)[1] == "3.5"
+  s.pick = ((2, 2), (3, 2))
+  @test ("Sum", "\$67.20") in K.pick_said(s) && ("Average", "\$33.60") in K.pick_said(s)
 end
