@@ -2074,6 +2074,7 @@ if Engines.available()
     frame(w)
     asked = only(p for p in popups(w) if p.key == :close_ask).content
     shot("design-15-ask-close.png")
+    @test K.describe(asked).children[1].children[1].content == "Save the changes to this design?"
     # Cancel keeps the window and the changes
     click(asked.parts[:cancel])
     frame(w)

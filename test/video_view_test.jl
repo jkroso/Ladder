@@ -129,6 +129,9 @@ end
   @test v in K.unsaved_videos(e)
   @test K.unsaved()
   @test !K.closes!(e, w)
+  frames(1)
+  asked = only(p for p in popups(w) if p.key == :close_ask).content
+  @test K.describe(asked).children[1].children[1].content == "Save the changes to this video?"
   # Dismiss the close prompt popup created by closes!(e, w)
   close_popup!(w, :close_ask)
   frames(1)

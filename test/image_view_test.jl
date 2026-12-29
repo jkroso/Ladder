@@ -17,7 +17,7 @@
 @use "../image/agent" => ImageTools
 @use "../agent/for_agents" => Offer
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove onkey onmouse
-@use "github.com/jkroso/UI.jl" rect px
+@use "github.com/jkroso/UI.jl" rect px popups close_popup!
 @use "./drive" drive
 
 const TMP = mktempdir()
@@ -65,6 +65,13 @@ frames()
   @test Images.edited(v)
   @test length(K.unsaved_images(e)) == 1
   @test K.page_edited(e, K.page_object(e))
+  # The window asks before it closes
+  @test !K.closes!(e, w)
+  frames(1)
+  asked = only(p for p in popups(w) if p.key == :close_ask).content
+  @test K.describe(asked).children[1].children[1].content == "Save the changes to this image?"
+  close_popup!(w, :close_ask)
+  frames(1)
   @test Images.save!(v)
   @test !v.save_prompt
   @test !Images.edited(v)

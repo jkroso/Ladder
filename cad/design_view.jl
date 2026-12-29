@@ -732,11 +732,9 @@ describe(a::CloseAsk) = begin
       Text(words, size=12.5px, subfamily="Medium", color=strong ? t.on_accent : t.text, wrap=WrapMode.none))
     b
   end
-  what = (isempty(wv) && isempty(wi) && isempty(wp) && isempty(ws)) ? (length(waiting) == 1 ? "this design" : "these designs") :
-         (isempty(wd) && isempty(wi) && isempty(wp) && isempty(ws)) ? (length(waiting) == 1 ? "this video" : "these videos") :
-         (isempty(wd) && isempty(wv) && isempty(wp) && isempty(ws)) ? (length(waiting) == 1 ? "this image" : "these images") :
-         (isempty(wd) && isempty(wv) && isempty(wi) && isempty(wp)) ? (length(waiting) == 1 ? "this model" : "these models") :
-         (length(waiting) == 1 ? "this file" : "these files")
+  held = [kind for (kind, them) in ("design" => wd, "video" => wv, "image" => wi, "PDF" => wp) if !isempty(them)]
+  kind = length(held) == 1 ? only(held) : "file"
+  what = length(waiting) == 1 ? "this $kind" : "these $(kind)s"
   says = isempty(waiting) ? "Nothing is left to save." :
          "$names $(length(waiting) == 1 ? "has" : "have") changes that aren't saved. If you don't save them, Ladder loses them when this window closes."
   Column(width(grow=GrowType.Grow), padding(18px), child_gap=14px, radius(10px), background(t.surface), border(1px, :solid, t.line),
