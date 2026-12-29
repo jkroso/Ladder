@@ -6,6 +6,7 @@
 @use "./metal_surface" => MetalSurface
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/UI.jl" Box width height GrowType SemanticUI ConcreteRect describe draw
+@use "github.com/jkroso/UI.jl/Interface/objc" with_pool
 @use GeometryBasics: Vec
 @use Random: Xoshiro
 @use LinearAlgebra: cross, dot, norm, normalize
@@ -260,6 +261,15 @@ const last_shot_key = Ref{Any}(nothing)
 const last_resolved_key = Ref{Any}(nothing)
 const last_picture = Ref{Union{Nothing,Tuple{Tuple,Vector{UInt32}}}}(nothing)
 
+function __init__()
+  previous[] = nothing
+  previous_shot[] = nothing
+  last_shot_key[] = nothing
+  last_resolved_key[] = nothing
+  last_picture[] = nothing
+  nothing
+end
+
 scene_key(scene, w, h, samples) =
   (scene.camera, scene.shapes, scene.lights, scene.exposure, scene.bounces, scene.environment, scene.seed, w, h, samples)
 
@@ -329,10 +339,18 @@ end
 
 function draw_metal(ctx, x, y, wide, high, scene, w, h, nsamples)
   mctx = MetalSurface.active_context[]
-  use_export = mctx != C_NULL
+  use_export = mctx != C_NULL && ctx == MetalSurface.active_canvas[]
   gctx = use_export ? Ptr{Skia.gr_direct_context_t}(C_NULL) : MiniFBSkia.current_gpu_ctx[]
-  use_window = !use_export && gctx != C_NULL && MiniFBSkia.is_metal_context(gctx)
+  use_window = if !use_export && gctx != C_NULL && MiniFBSkia.is_metal_context(gctx)
+    surf = Skia.sk_canvas_get_surface(ctx)
+    surf != C_NULL && any(g -> g.backend === :metal && g.context == gctx && (g.surface == surf || g.retained == surf),
+                          values(MiniFBSkia.gpus))
+  else
+    false
+  end
   (use_export || use_window) || return false
+  Trace.shared_queue(Trace.tools().gpu) || return false
+  active_ctx = use_export ? mctx : gctx
   lock(drawing) do
     shot, key = trace_shot!(scene, w, h, nsamples)
     tex = if shot.texture != C_NULL && last_resolved_key[] == key
@@ -347,6 +365,11 @@ function draw_metal(ctx, x, y, wide, high, scene, w, h, nsamples)
       MiniFBSkia.wrap_metal_texture(gctx, tex, w, h; srgb=false, is_bgra=false)
     image == C_NULL && return false
     draw_image(ctx, image, x, y, wide, high, w, h)
+    # Flush & submit asynchronously on the shared FIFO queue before releasing the lock
+    # so another Scene sharing shot.texture in the same frame cannot overwrite it first.
+    with_pool() do
+      Skia.gr_direct_context_flush_and_submit(active_ctx, false)
+    end
     true
   end
 end

@@ -6,7 +6,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" with_pool
 @use "github.com/jkroso/MiniFB.jl/skia" metal_device metal_queue
 
-export active_context, wrap_texture
+export active_context, active_canvas, wrap_texture
 
 const LIBRARY = "libladder_skia_metal.dylib"
 const SKIA_VERSION = v"0.40.1+0"
@@ -47,6 +47,7 @@ const cached = Ref{Union{Nothing,Tuple{String,Ptr{Cvoid},Symbols}}}(nothing)
 const RESOLVE_LOCK = ReentrantLock()
 const SURFACE_LOCK = ReentrantLock()
 const active_context = Base.ScopedValues.ScopedValue(Ptr{Skia.gr_direct_context_t}(C_NULL))
+const active_canvas = Base.ScopedValues.ScopedValue(Ptr{Skia.sk_canvas_t}(C_NULL))
 
 function reset!()
   lock(RESOLVE_LOCK) do
@@ -135,7 +136,7 @@ function with_surface(f, raster, w, h, backend; path=library())
     try
       canvas = ccall(s.surface_canvas, Ptr{Skia.sk_canvas_t}, (Ptr{Cvoid},), handle)
       gpu_ctx = ccall(s.surface_context, Ptr{Skia.gr_direct_context_t}, (Ptr{Cvoid},), handle)
-      Base.ScopedValues.with(active_context => gpu_ctx) do
+      Base.ScopedValues.with(active_context => gpu_ctx, active_canvas => canvas) do
         Some(f(Surface(handle, canvas, s.surface_read, gpu_ctx)))
       end
     finally
@@ -186,7 +187,9 @@ function write_movie(draw, output, w, h, fps, count, grain, told, required; path
             with_pool() do
               ctx = ccall(s.movie_canvas, Ptr{Skia.sk_canvas_t}, (Ptr{Cvoid},Ptr{UInt8}), handle, message)
               ctx == C_NULL && error(reason())
-              draw(ctx, i)
+              Base.ScopedValues.with(active_canvas => ctx) do
+                draw(ctx, i)
+              end
               ccall(s.movie_append, Bool, (Ptr{Cvoid},Ptr{UInt8}), handle, message) || error(reason())
             end
             told === nothing || told((i+1)/count)

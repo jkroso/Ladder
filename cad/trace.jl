@@ -110,6 +110,8 @@ source(glass::Bool) = "#define GLASS $(Int(glass))\n" * SHADER
 const TOOLS = Ref{Union{Tools,Nothing}}(nothing)
 const MAKING = ReentrantLock()
 
+__init__() = (TOOLS[] = nothing; nothing)
+
 "The card and the compiled shader. The first call compiles it, which takes about a second."
 tools() = lock(MAKING) do
   TOOLS[] === nothing || return TOOLS[]
@@ -831,8 +833,9 @@ reset!(s::Shot, settings::Uniforms, lamps::Vector{Lamp}) = begin
   (Int(settings.width), Int(settings.height)) == s.size ||
     error("reset! requires matching size $(s.size), got ($(Int(settings.width)), $(Int(settings.height)))")
   if length(lamps) != s.lamps.length
+    new_lamps = row(tools().gpu, lamps)
     close!(s.lamps)
-    s.lamps = row(tools().gpu, lamps)
+    s.lamps = new_lamps
   elseif !isempty(lamps)
     copyto!(numbers(s.lamps), lamps)
   end

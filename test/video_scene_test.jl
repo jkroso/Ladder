@@ -9,6 +9,7 @@
 @use "../video/video_draw" pixels
 @use "../video/metal_surface" => MetalSurface
 @use "github.com/jkroso/Font.jl" ["units" px]
+@use "github.com/jkroso/UI.jl" Row width height GrowType
 @use "github.com/jkroso/Units.jl" s
 
 @testset "Radial shading on a plane" begin
@@ -190,6 +191,43 @@ end
         @test maximum(diffs) <= 2
         @test sum(diffs) / length(diffs) < 0.05
       end
+
+      # Multi-scene frame: two Scenes sharing the same shapes and (w, h) side-by-side on Metal
+      # must not overwrite the first scene's borrowed shot.texture before Skia flushes its draw.
+      cam_left = Camera(position=(-1.8, 1.0, 4.5), target=(0, 0.9, 0))
+      cam_right = Camera(position=(1.8, 2.2, 4.5), target=(0, 0.9, 0))
+      warm_lamp = AreaLight((-2, 4, 3), width=3, power=(180, 40, 20))
+      cool_lamp = AreaLight((2, 4, 3), width=3, power=(20, 60, 180))
+      side_by_side = Video((256px, 96px, 1s)) do t
+        Row(width(grow=GrowType.Grow), height(grow=GrowType.Grow),
+            Scene(cam_left, cyl, floor_s, warm_lamp, samples=8, environment=(0.04, 0.05, 0.06), seed=51),
+            Scene(cam_right, cyl, floor_s, cool_lamp, samples=8, environment=(0.04, 0.05, 0.06), seed=51))
+      end
+      cpu_pair = Drawing.with_surface(256, 96) do surf
+        Drawing.bytes!(zeros(UInt8, 4 * 256 * 96), surf, side_by_side[0s], 256, 96)
+      end
+      metal_pair = MetalSurface.with_surface(Drawing.with_surface, 256, 96, :metal) do surf
+        Drawing.bytes!(zeros(UInt8, 4 * 256 * 96), surf, side_by_side[0s], 256, 96)
+      end
+      left_half(buf) = [buf[4 * (y * 256 + x) + c] for y in 0:95, x in 0:127, c in 1:4]
+      right_half(buf) = [buf[4 * (y * 256 + x) + c] for y in 0:95, x in 128:255, c in 1:4]
+      @test left_half(metal_pair) != right_half(metal_pair)
+      pair_diffs = abs.(Int.(metal_pair) .- Int.(cpu_pair))
+      @test maximum(pair_diffs) <= 2
+      @test sum(pair_diffs) / length(pair_diffs) < 0.05
+
+      # Calling CPU raster pixels(frame) inside an active MetalSurface.with_surface callback
+      # must detect the canvas mismatch and fall back cleanly to CPU raster drawing.
+      solo = Video((128px, 96px, 1s)) do t
+        Scene(cam1, cyl, lamp1, samples=8, environment=(0.04, 0.05, 0.06), seed=77)
+      end
+      expected_px = pixels(solo[0s])
+      nested_px = MetalSurface.with_surface(Drawing.with_surface, 128, 96, :metal) do surf
+        @test MetalSurface.active_context[] != C_NULL
+        @test MetalSurface.active_canvas[] == surf.canvas
+        pixels(solo[0s])
+      end
+      @test nested_px == expected_px
     end
   end
 end
