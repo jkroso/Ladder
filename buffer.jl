@@ -31,7 +31,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
-       restore!, edit!, replace_text!, undo!, redo!, writes, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
+       restore!, edit!, replace_text!, undo!, redo!, writes, lines_of_file, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
        unchanged, change_since, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
        TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
@@ -887,14 +887,17 @@ undo!(b::Buffer) = b.fixed || isempty(b.undo) || (push!(b.redo, snapshot(b, b.re
 redo!(b::Buffer) = b.fixed || isempty(b.redo) || (push!(b.undo, snapshot(b, b.undo)); restore!(b, pop!(b.redo)))
 
 """
-True when the lines of `b` are what its file holds, so they can be written to
-it. The lines of a file that's only shown can be a part of the file, or its
-bytes. The lines of an email are the email as a page, which isn't what its file holds.
+True when the lines of `b` are what its file holds. The lines of a file that's
+only shown can be a part of the file, or its bytes. The lines of an email are
+the email as a page, which isn't what its file holds.
 A page from a web server is a file of the browser folder: ⌘S writes your changes
 there, and never to the server. See "the browser folder". What an agent said
 is in no file of its own: a session's file keeps it.
 """
-writes(b::Buffer) = !(isempty(b.path) || readonly(b) || b.fixed || pdf_text(b) || Eml.isemail(b.path) || isremote(b.path) || is_reply(b.path))
+lines_of_file(b::Buffer) = !(isempty(b.path) || readonly(b) || pdf_text(b) || Eml.isemail(b.path) || isremote(b.path) || is_reply(b.path))
+
+"True when the lines of `b` can be written to its file: they're what it holds, and nothing locks the page"
+writes(b::Buffer) = lines_of_file(b) && !b.fixed
 
 save!(b::Buffer) = begin
   bytes_page(b) && return save_bytes!(b)

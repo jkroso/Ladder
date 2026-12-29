@@ -89,8 +89,21 @@ end
       @test !K.dirty(e.buf)
       @test occursin("!", read(path, String))
 
-      # Close veto callback (`watch_close!`) allows closing when no unsaved designs/media
+      # Close veto callback (`watch_close!`) allows closing when nothing is unsaved
       @test MiniFB.allow_close(w) === true
+      # With autosave on, text that isn't saved goes to its file first
+      MiniFB.ontype(w, MiniFB.Typed('?', w))
+      @test K.dirty(e.buf)
+      @test MiniFB.allow_close(w) === true
+      @test !K.dirty(e.buf) && occursin("?", read(path, String))
+      # With it off, the red button and ⌘Q leave the window open, and it asks
+      e.autosave = false
+      MiniFB.ontype(w, MiniFB.Typed('~', w))
+      @test MiniFB.allow_close(w) === false
+      @test !occursin("~", read(path, String))
+      MiniFB.MacOS.handle_quit_request!()
+      @test !MiniFB.MacOS.should_close(w) && isopen(w)
+      close_popup!(w, :close_ask)
 
       # OS-agnostic cmd_keys, window_front, raise!, see_through!
       @test K.cmd_keys(w) in (:left, :right, :both)

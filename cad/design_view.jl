@@ -19,7 +19,8 @@
 # A window that closes ends the programs of its designs, and what they didn't
 # save is lost. So a window with a design that has changes asks before it
 # closes: Save, Don't Save or Cancel. It asks when its red button is clicked,
-# when ⌘W closes it, and when Ladder quits.
+# when ⌘W closes it, and when Ladder quits. It asks the same about a page of
+# text, a video, a picture and a PDF.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
@@ -39,6 +40,7 @@
 @use "../blocks/sketch_view" exports...
 @use "../files/file_view" exports...
 @use "../blocks/sheet_view" exports...
+@use "../blocks/schedule_view" save_page! save_pages! unsaved_pages
 @use "../code/run_code" exports...
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round
 @use "../code/levels_view" page_levels
@@ -636,19 +638,26 @@ close_designs!(e) = begin
   nothing
 end
 
-"A window that closes with designs that have changes, after the answer Don't Save"
+"A window that closes with changes that aren't saved, after the answer Don't Save"
 @def mutable struct CloseAnyway
   on::Bool = false   # the window closes with no more questions
 end
 
 """
-Can the window `w` of `e` close now? It can't while a design in it has changes
-that aren't saved: this asks about them, and the window closes when the
-answer is Save or Don't Save.
+Can the window `w` of `e` close now? It can't while a page, a design, a video,
+a picture or a PDF in it has changes that aren't saved: this asks about them,
+and the window closes when the answer is Save or Don't Save. With the setting
+that saves a page when you leave its window, the pages are saved here instead.
 """
 closes!(e, w) = begin
-  waiting = Any[unsaved_designs(e); unsaved_videos(e); unsaved_images(e); unsaved_pdfs(e)]
-  (isempty(waiting) || state_of(e, CloseAnyway).on) && return true
+  state_of(e, CloseAnyway).on && return true
+  write_blocks!(e)   # a block's own changes count as changes to the page
+  if e.autosave
+    # A page that can't be written is asked about, and Save then says why it can't
+    try save_pages!(e) catch end
+  end
+  waiting = Any[unsaved_pages(e); unsaved_designs(e); unsaved_videos(e); unsaved_images(e); unsaved_pdfs(e)]
+  isempty(waiting) && return true
   ask = CloseAsk(of=e, window=w)
   wide = 380px
   popup!(w, ask, anchor=((w.size[1] - wide) / 2, 120px, 0px, 0px), placement=:below, width=wide, key=:close_ask, theme=component_theme(e.zoom))
@@ -656,7 +665,7 @@ closes!(e, w) = begin
   false
 end
 
-"The question that a window asks before it closes with designs that have changes"
+"The question that a window asks before it closes with changes that aren't saved"
 @def mutable struct CloseAsk <: SemanticUI
   of::Any = nothing            # the window's editor
   window::Any = nothing
@@ -673,10 +682,24 @@ close_now!(a::CloseAsk) = begin
   nothing
 end
 
-"Write each design that has changes, then close the window. A design that can't be written keeps the window open, and the question says why."
+"Why the page `b` wasn't saved, in words, after the error `err` if there was one"
+not_saved(b, err=nothing) = begin
+  why = sealed(b) ? ": a signature in it locks it" : b.fixed ? ": its file is read-only" : err === nothing ? "" : ": $(trouble(err))"
+  "$(basename(b.path)) wasn't saved$why"
+end
+
+"Write each page and each design that has changes, then close the window. One that can't be written keeps the window open, and the question says why."
 save_and_close!(a::CloseAsk) = begin
   isempty(a.saving) || return
   a.problem = ""
+  for b in unsaved_pages(a.of)
+    try
+      save_page!(a.of, b)
+      dirty(b) && (a.problem = not_saved(b))
+    catch err
+      a.problem = not_saved(b, err)
+    end
+  end
   for v in unsaved_videos(a.of)
     try
       Videos.save!(v) || (a.problem = "$(basename(v.path)) wasn't saved")
@@ -712,17 +735,18 @@ end
 
 describe(a::CloseAsk) = begin
   t = component_theme(a.of.zoom)
+  wt = unsaved_pages(a.of)
   wd = unsaved_designs(a.of)
   wv = unsaved_videos(a.of)
   wi = unsaved_images(a.of)
   wp = unsaved_pdfs(a.of)
-  waiting = Any[wd; wv; wi; wp]
+  waiting = Any[wt; wd; wv; wi; wp]
   # A design that the window doesn't show now gets SolidCraft's answers here
   if !isempty(a.saving)
     foreach(v -> v.model === nothing || Designs.Designs.tick!(v.model), a.saving)
     redraw_in!(a, 0.03)
   end
-  names = join(("“" * basename(v.path) * "”" for v in waiting), " and ")
+  names = join(("“" * basename(v.path) * "”" for v in waiting), ", ", " and ")
   button(key, words, act; strong=false) = begin
     b = get!(() -> (n = Designs.Press(); setfield!(n, :parent, a); n), a.parts, key)
     b.act = e -> act()
@@ -732,7 +756,7 @@ describe(a::CloseAsk) = begin
       Text(words, size=12.5px, subfamily="Medium", color=strong ? t.on_accent : t.text, wrap=WrapMode.none))
     b
   end
-  held = [kind for (kind, them) in ("design" => wd, "video" => wv, "image" => wi, "PDF" => wp) if !isempty(them)]
+  held = [kind for (kind, them) in ("page" => wt, "design" => wd, "video" => wv, "image" => wi, "PDF" => wp) if !isempty(them)]
   kind = length(held) == 1 ? only(held) : "file"
   what = length(waiting) == 1 ? "this $kind" : "these $(kind)s"
   says = isempty(waiting) ? "Nothing is left to save." :

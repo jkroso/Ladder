@@ -209,7 +209,7 @@ With this on, the caret doesn't jump to its new place as you type or press an ar
 Checkbox(label="Save a page when I leave its window", checked=page_autosave(), onchange=box -> page_autosave!(box.checked))
 ```
 
-Ladder writes a page to its file when you press ⌘S. With this on, it also writes the pages of a window when you click another window or change to another app. A page that has no file yet stays as it is.
+Ladder writes a page to its file when you press ⌘S. With this on, it also writes the pages of a window when you click another window or change to another app, and when the window closes. With this off, a window with changes asks before it closes. A page that has no file yet stays as it is.
 
 ## Default app
 

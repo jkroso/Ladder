@@ -113,3 +113,108 @@ end
   close(w)
   @test isempty(K.editors)
 end
+
+# --- a window that closes with text that isn't saved ---------------------------------------
+
+"The question that the window `w` shows before it closes, or nothing"
+asked(w) = (ps = [p for p in popups(w) if p.key == :close_ask]; isempty(ps) ? nothing : only(ps).content)
+"The words at the top of the question, and the ones under them"
+question(w) = texts(K.describe(asked(w)))[1:2]
+"Type `text` at the start of the heading of the page that shows, after its #"
+type!(e, w, text) = (K.move!(e, (1, 0), false); foreach(c -> ontype(w, Typed(c, w)), text); frames(w))
+saved(path) = readline(path)
+"Press the button `name` of the question of `w`"
+answer!(w, name) = (asked(w).parts[name].act(nothing); frames(w))
+
+@testset "a window asks before it closes with text that isn't saved" begin
+  e, w, folder = window("a.md", "b.md")
+  a = joinpath(folder, "a.md")
+  @test K.closes!(e, w) && asked(w) === nothing      # with no changes, it closes
+  type!(e, w, "New ")
+  @test !K.closes!(e, w)
+  frames(w)
+  @test question(w)[1] == "Save the changes to this page?" && startswith(question(w)[2], "“a.md” has changes that aren't saved.")
+  shot(w, "close-ask-page.png")
+  # Cancel keeps the window and the changes
+  answer!(w, :cancel)
+  @test asked(w) === nothing && e in K.editors && K.dirty(e.buf) && saved(a) == "# a.md"
+  # Save writes the page, and the window closes
+  @test !K.closes!(e, w)
+  frames(w)
+  answer!(w, :save)
+  @test !(e in K.editors) && saved(a) == "# New a.md"
+end
+
+@testset "Don't Save closes the window and leaves the file as it was" begin
+  e, w, folder = window("a.md")
+  type!(e, w, "New ")
+  @test !K.closes!(e, w)
+  frames(w)
+  answer!(w, :lose)
+  @test !(e in K.editors) && saved(joinpath(folder, "a.md")) == "# a.md"
+end
+
+@testset "Return in the question saves, and types nothing in the page" begin
+  e, w, folder = window("a.md")
+  type!(e, w, "New ")
+  @test !K.closes!(e, w)
+  frames(w)
+  key(w, Keys.enter)
+  @test !(e in K.editors) && readlines(joinpath(folder, "a.md"))[1:2] == ["# New a.md", ""]
+end
+
+@testset "it asks about each page of the window, not only the one that shows" begin
+  e, w, folder = window("a.md", "b.md", "c.md")
+  a, b = joinpath(folder, "a.md"), joinpath(folder, "b.md")
+  type!(e, w, "New ")
+  K.open!(e, b); frames(w)
+  type!(e, w, "Other ")
+  K.open!(e, joinpath(folder, "c.md")); frames(w)    # this one has no changes
+  @test !K.closes!(e, w)
+  frames(w)
+  @test question(w)[1] == "Save the changes to these pages?"
+  @test occursin("“a.md”", question(w)[2]) && occursin("“b.md”", question(w)[2]) && !occursin("c.md", question(w)[2])
+  answer!(w, :save)
+  @test !(e in K.editors) && saved(a) == "# New a.md" && saved(b) == "# Other b.md"
+end
+
+@testset "a page that can't be written keeps the window open" begin
+  e, w, folder = window("a.md")
+  a = joinpath(folder, "a.md")
+  type!(e, w, "New ")
+  chmod(a, 0o444)
+  try
+    for autosave in (false, true)
+      e.autosave = autosave
+      @test !K.closes!(e, w)
+      frames(w)
+      answer!(w, :save)
+      @test e in K.editors && K.dirty(e.buf) && asked(w).problem == "a.md wasn't saved: its file is read-only"
+      autosave || shot(w, "close-ask-readonly.png")
+      answer!(w, :cancel)
+    end
+  finally
+    chmod(a, 0o644)
+  end
+  e.autosave = false
+  close(w)
+end
+
+@testset "with autosave on, a window saves its pages as it closes, and asks nothing" begin
+  e, w, folder = window("a.md", "b.md")
+  a, b = joinpath(folder, "a.md"), joinpath(folder, "b.md")
+  e.autosave = true
+  type!(e, w, "New ")
+  K.open!(e, b); frames(w)
+  type!(e, w, "Other ")
+  @test K.closes!(e, w) && asked(w) === nothing
+  @test saved(a) == "# New a.md" && saved(b) == "# Other b.md"
+  close(w)
+end
+
+@testset "a page that ⌘S has nowhere to write isn't asked about" begin
+  e, w, _ = window("a.md")
+  K.show_no_file!(e); frames(w)
+  @test K.closes!(e, w)
+  close(w)
+end

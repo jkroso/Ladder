@@ -20,8 +20,9 @@ export PAGE_AREA_W, autosave!, left!
 # Ladder writes a page to its file when you press ⌘S, and at no other time.
 # A setting changes that: with it on, a window writes its pages when it stops
 # being the front window. That's when you click another window, change to
-# another app, or hide Ladder. A page with no file has nowhere to go, so it
-# stays as it is.
+# another app, or hide Ladder. It writes them when it closes too, and with the
+# setting off it asks then: see `closes!` in cad/design_view.jl. A page with no
+# file has nowhere to go, so it stays as it is.
 
 "Turn on or off whether a page is written to its file when its window stops being the front window"
 autosave!(e, on::Bool) = (e.autosave = on; save_settings!(e); rerun!(e, :autosave); e)
@@ -34,10 +35,7 @@ page of the window that has changes is written to its file.
 """
 left!(e) = begin
   e.autosave || return e
-  write_blocks!(e)   # a block's own changes count as changes to the page
-  # A page from a web server keeps its changes in the window. Bytes that you changed in a file's bytes are written too.
-  dirty(e.buf) && (writes(e.buf) || bytes_page(e.buf)) && save_page!(e)
-  foreach(b -> b === e.buf || !dirty(b) || save!(b), values(e.buffers))
+  save_pages!(e)
   redraw_in!(e, 0)   # the top bar no longer says that the page has changes
   e
 end

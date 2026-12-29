@@ -45,7 +45,7 @@
 export TASK_H, TASK_BAR, DATES_H, DAY_MOST, DAY_LEAST, DAY_FIT, TASK_BAR_EDGE, KNOB, KNOB_GAP,
        NAMES_W, NAMES_FULL, DETAILS_H, DAY_ZERO, SCHEDULE_ICONS, ScheduleView, ChartArea, TaskName,
        TaskDetails, DayButton, schedule_input, chart, page_todos, schedule_view, replan!, tasks!,
-       task_place, chart_h, save_page!, daynum, numday, day_x, x_day, bar_box, task_bar, task_runs,
+       task_place, chart_h, save_page!, save_pages!, unsaved_pages, daynum, numday, day_x, x_day, bar_box, task_bar, task_runs,
        time_bar, row_bars, knob_place, knob, time_at, time_words, link_points, away, under, hot_row,
        task_days, task_words, zoom_days!, arrow, day_naming, day_name, draw_days, task_hue, run_done, draw_bar, hot_time,
        draw_bars, draw_links, zoom_x, names_w, page_schedule, todo_line, task_over, task_of,
@@ -232,6 +232,28 @@ save_page!(e) = begin
   save!(e.buf)
   # A page that a part of this one shows, and that was changed there, is saved with it
   foreach(b -> dirty(b) && save!(b), shown_buffers(e))
+end
+"Write the page `b` of the window of `e` to its file, whether it shows now or not"
+save_page!(e, b) = b === e.buf ? save_page!(e) : save!(b)
+
+"""
+The pages of the window of `e` with changes that aren't in their files: the one
+that shows, the others that the window keeps, and the pages that a part of
+this one shows. A page whose file became read-only after you changed it is one
+of them. The changes of a page with nowhere to go, like one from a web server,
+stay in the window, so it isn't.
+"""
+unsaved_pages(e) = begin
+  pages = unique(objectid, Any[e.buf; collect(values(e.buffers)); shown_buffers(e)])
+  # A file's bytes that you changed are written too
+  filter(b -> dirty(b) && (lines_of_file(b) || bytes_page(b)), pages)
+end
+
+"Write each page of the window of `e` that has changes to its file"
+save_pages!(e) = begin
+  write_blocks!(e)   # a block's own changes count as changes to the page
+  foreach(b -> save_page!(e, b), unsaved_pages(e))
+  e
 end
 
 # --- where things are ------------------------------------------------------------------------

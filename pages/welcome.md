@@ -2088,4 +2088,6 @@ Press ⌘, to open [the settings](settings/settings.md) in a tab: the colours, t
 
 The Ladder app updates itself. It gets a newer version while you work, and the new version takes the place of this one when you quit. A box at the end of the settings turns that off.
 
+A window with changes that aren't saved asks about them before it closes: Save, Don't Save or Cancel. It asks when you click its red button, when ⌘W closes it, and when you press ⌘Q to quit Ladder. When the settings say to save a page as you leave its window, it saves the pages and doesn't ask. It still asks about a design, a video, a picture or a PDF.
+
 When you open Ladder again, it opens where you were when you quit: the file or the folder that the front window showed, with the caret and the scroll where they were, and with the tabs that it had open. If you closed the file and its folder with ⌘W, it opens that folder. The first time, it opens your [startup page](settings/startup.md). It opens that page too if the file or the folder is gone, or if Ladder stopped before you quit it.
