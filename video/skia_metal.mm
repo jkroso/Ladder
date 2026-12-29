@@ -3,51 +3,131 @@
 #import <Metal/Metal.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
-#include <memory>
 #include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include "include/core/SkAlphaType.h"
 #include "include/core/SkColorSpace.h"
-#include "include/gpu/ganesh/GrBackendSurface.h"
-#include "include/gpu/ganesh/mtl/GrMtlBackendSurface.h"
+#include "include/core/SkColorType.h"
+#include "include/core/SkImage.h"
 #include "include/core/SkSurface.h"
+#include "include/gpu/ganesh/GrBackendSemaphore.h"
+#include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
+#include "include/gpu/ganesh/SkImageGanesh.h"
 #include "include/gpu/ganesh/SkSurfaceGanesh.h"
 #include "include/gpu/ganesh/mtl/GrMtlBackendContext.h"
+#include "include/gpu/ganesh/mtl/GrMtlBackendSemaphore.h"
+#include "include/gpu/ganesh/mtl/GrMtlBackendSurface.h"
 #include "include/gpu/ganesh/mtl/GrMtlDirectContext.h"
 
-static sk_sp<GrDirectContext> makeContext(id<MTLDevice> device) {
-  id<MTLCommandQueue> queue = [device newCommandQueue];
-  if (!queue) return nullptr;
-  GrMtlBackendContext backend;
-  backend.fDevice.retain((__bridge const void *)device);
-  backend.fQueue.retain((__bridge const void *)queue);
-  return GrDirectContexts::MakeMetal(backend);
+namespace {
+
+// Persistent process-wide Metal + Skia context so repeated exports reuse
+// compiled Skia Metal pipelines instead of recompiling shaders on every export.
+// Intentionally leaked to avoid static teardown ordering races with Metal/ObjC.
+struct LadderMetalRuntime {
+  std::recursive_mutex mu;
+  id<MTLDevice> device = nil;
+  id<MTLCommandQueue> queue = nil;
+  sk_sp<GrDirectContext> context;
+
+  bool ensure(void *shared_device, void *shared_queue) {
+    if (context) return true;
+    if (shared_device && shared_queue) {
+      device = (__bridge id<MTLDevice>)shared_device;
+      queue = (__bridge id<MTLCommandQueue>)shared_queue;
+    } else {
+      device = MTLCreateSystemDefaultDevice();
+      if (!device) return false;
+      queue = [device newCommandQueue];
+    }
+    if (!device || !queue) {
+      device = nil;
+      queue = nil;
+      return false;
+    }
+    GrMtlBackendContext backend;
+    backend.fDevice.retain((__bridge const void *)device);
+    backend.fQueue.retain((__bridge const void *)queue);
+    context = GrDirectContexts::MakeMetal(backend);
+    if (!context) {
+      device = nil;
+      queue = nil;
+      return false;
+    }
+    return true;
+  }
+};
+
+LadderMetalRuntime &runtime() {
+  static LadderMetalRuntime *rt = new LadderMetalRuntime();
+  return *rt;
 }
 
+// Keep Objective-C exceptions and autoreleased objects inside the bridge.
+bool failure(char *error, NSString *message) {
+  snprintf(error, 1024, "%s", message.UTF8String);
+  return false;
+}
+
+template<typename Action>
+auto movieCall(char *error, Action action) -> decltype(action()) {
+  @autoreleasepool {
+    @try {
+      return action();
+    } @catch (NSException *exception) {
+      failure(error, exception.reason ?: exception.name);
+      return {};
+    }
+  }
+}
+
+}  // namespace
+
 struct FilmSurface {
-  sk_sp<GrDirectContext> context;
+  // Keep lock declared before surface so ~SkSurface() runs while rt.mu is held.
+  std::unique_lock<std::recursive_mutex> lock;
+  GrDirectContext *context = nullptr;
   sk_sp<SkSurface> surface;
   SkImageInfo output;
 };
 
-extern "C" FilmSurface *ladder_metal_create(int width, int height) {
+extern "C" GrDirectContext *ladder_metal_context() {
   @autoreleasepool {
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-    auto context = makeContext(device);
-    if (!context) return nullptr;
-    auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
-    auto surface = SkSurfaces::RenderTarget(context.get(), skgpu::Budgeted::kNo,
-                                           info, 1, kTopLeft_GrSurfaceOrigin, nullptr);
-    if (!surface) return nullptr;
-    return new FilmSurface{std::move(context), std::move(surface), info};
+    auto &rt = runtime();
+    std::lock_guard<std::recursive_mutex> guard(rt.mu);
+    return rt.context.get();
   }
 }
 
+extern "C" FilmSurface *ladder_metal_create(int width, int height,
+                                            void *shared_device, void *shared_queue) {
+  @autoreleasepool {
+    if (width <= 0 || height <= 0) return nullptr;
+    auto &rt = runtime();
+    std::unique_lock<std::recursive_mutex> lock(rt.mu);
+    if (!rt.ensure(shared_device, shared_queue)) return nullptr;
+    auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    auto surface = SkSurfaces::RenderTarget(rt.context.get(), skgpu::Budgeted::kNo,
+                                            info, 1, kTopLeft_GrSurfaceOrigin, nullptr);
+    if (!surface) return nullptr;
+    return new FilmSurface{std::move(lock), rt.context.get(), std::move(surface), info};
+  }
+}
+
+extern "C" GrDirectContext *ladder_metal_surface_context(FilmSurface *film) {
+  return film ? film->context : nullptr;
+}
+
 extern "C" SkCanvas *ladder_metal_canvas(FilmSurface *film) {
-  return film->surface->getCanvas();
+  return (film && film->surface) ? film->surface->getCanvas() : nullptr;
 }
 
 extern "C" bool ladder_metal_read(FilmSurface *film, void *rgba, size_t bytes) {
   @autoreleasepool {
+    if (!film || !film->surface || !rgba) return false;
     const auto &info = film->output;
     if (bytes < info.computeMinByteSize()) return false;
     return film->surface->readPixels(info, rgba, info.minRowBytes(), 0, 0);
@@ -60,77 +140,180 @@ extern "C" void ladder_metal_destroy(FilmSurface *film) {
   }
 }
 
-// One writer per export. The Skia render target aliases the writer's pixel
-// buffer. Keep both alive until Metal finishes, then let AVFoundation own it.
-struct Movie {
-  id<MTLDevice> device;
-  sk_sp<GrDirectContext> context;
-  AVAssetWriter *writer;
-  AVAssetWriterInput *input;
-  AVAssetWriterInputPixelBufferAdaptor *adaptor;
-  MTLTextureDescriptor *descriptor;
+extern "C" SkImage *ladder_metal_wrap_texture(
+    GrDirectContext *ctx, void *mtl_texture, int w, int h, bool srgb, bool is_bgra) {
+  @autoreleasepool {
+    if (!ctx || !mtl_texture || w <= 0 || h <= 0) return nullptr;
+    std::lock_guard<std::recursive_mutex> guard(runtime().mu);
+    GrMtlTextureInfo info;
+    info.fTexture.retain(mtl_texture);
+    auto backend_tex = GrBackendTextures::MakeMtl(w, h, skgpu::Mipmapped::kNo, info);
+    if (!backend_tex.isValid()) return nullptr;
+    SkColorType ct = is_bgra ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType;
+    sk_sp<SkColorSpace> cs = srgb ? SkColorSpace::MakeSRGB() : nullptr;
+    auto img = SkImages::BorrowTextureFrom(
+        ctx, backend_tex, kTopLeft_GrSurfaceOrigin, ct, kPremul_SkAlphaType, std::move(cs));
+    return img.release();
+  }
+}
+
+struct FrameSlot {
   sk_cfp<CVPixelBufferRef> pixels;
-  sk_cfp<CMVideoFormatDescriptionRef> format;
   sk_sp<SkSurface> surface;
+  id<MTLCommandBuffer> fence = nil;
+  int64_t pts = 0;
+  bool in_flight = false;
+};
+
+// One writer per export. Two pixel-buffer slots pipeline GPU rendering of
+// frame i with AVFoundation encoding/completion of frame i-1.
+struct Movie {
+  // Keep lock declared first so surfaces and slots tear down while rt.mu is held.
+  std::unique_lock<std::recursive_mutex> lock;
+  id<MTLDevice> device = nil;
+  id<MTLCommandQueue> queue = nil;
+  GrDirectContext *context = nullptr;
+  AVAssetWriter *writer = nil;
+  AVAssetWriterInput *input = nil;
+  AVAssetWriterInputPixelBufferAdaptor *adaptor = nil;
+  MTLTextureDescriptor *descriptor = nil;
+  sk_cfp<CMVideoFormatDescriptionRef> format;
+  FrameSlot slots[2];
+  int current = 0;
+  int pending = -1;
   int64_t time = 0;
-  int32_t step, scale;
+  int32_t step = 0, scale = 0;
 
   ~Movie() {
-    if (writer.status == AVAssetWriterStatusWriting) [writer cancelWriting];
+    bool had_open_surface = false;
+    for (auto &slot : slots) {
+      if (slot.surface) {
+        had_open_surface = true;
+        slot.surface.reset();
+      }
+    }
+    if (had_open_surface && context) {
+      context->flush();
+      context->submit(GrSyncCpu::kYes);
+    }
+    for (auto &slot : slots) {
+      if (slot.in_flight && slot.fence) {
+        [slot.fence waitUntilCompleted];
+      }
+      slot.fence = nil;
+      slot.in_flight = false;
+      slot.pixels.reset();
+    }
+    if (context) {
+      context->checkAsyncWorkCompletion();
+    }
+    if (writer && writer.status == AVAssetWriterStatusWriting) {
+      [writer cancelWriting];
+    }
   }
 
-  bool prepare() {
+  bool prepare(int idx) {
+    FrameSlot &slot = slots[idx];
     CVPixelBufferPoolRef pool = adaptor.pixelBufferPool;
     CVPixelBufferRef buffer = nullptr;
     if (!pool || CVPixelBufferPoolCreatePixelBuffer(nullptr, pool, &buffer) != kCVReturnSuccess)
       return false;
-    pixels.reset(buffer);
+    slot.pixels.reset(buffer);
     if (!format.get()) {
       CMVideoFormatDescriptionRef desc = nullptr;
-      if (CMVideoFormatDescriptionCreateForImageBuffer(nullptr, buffer, &desc) != noErr) return false;
+      if (CMVideoFormatDescriptionCreateForImageBuffer(nullptr, buffer, &desc) != noErr) {
+        slot.pixels.reset();
+        return false;
+      }
       format.reset(desc);
     }
     IOSurfaceRef shared = CVPixelBufferGetIOSurface(buffer);
-    if (!shared) return false;
+    if (!shared) {
+      slot.pixels.reset();
+      return false;
+    }
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor iosurface:shared plane:0];
-    if (!texture) return false;
+    if (!texture) {
+      slot.pixels.reset();
+      return false;
+    }
     GrMtlTextureInfo info;
     info.fTexture.retain((__bridge const void *)texture);
     auto target = GrBackendRenderTargets::MakeMtl(descriptor.width, descriptor.height, info);
-    surface = SkSurfaces::WrapBackendRenderTarget(context.get(), target, kTopLeft_GrSurfaceOrigin,
-                                                  kBGRA_8888_SkColorType, nullptr, nullptr);
-    return surface != nullptr;
+    slot.surface = SkSurfaces::WrapBackendRenderTarget(context, target, kTopLeft_GrSurfaceOrigin,
+                                                       kBGRA_8888_SkColorType, nullptr, nullptr);
+    if (!slot.surface) {
+      slot.pixels.reset();
+      return false;
+    }
+    return true;
+  }
+
+  bool drainSlot(int idx, char *error) {
+    FrameSlot &slot = slots[idx];
+    if (!slot.in_flight) return true;
+    if (slot.fence) {
+      [slot.fence waitUntilCompleted];
+      NSError *gpu_error = slot.fence.error;
+      MTLCommandBufferStatus status = slot.fence.status;
+      slot.fence = nil;
+      if (context) context->checkAsyncWorkCompletion();
+      if (gpu_error || status == MTLCommandBufferStatusError) {
+        slot.pixels.reset();
+        slot.in_flight = false;
+        return failure(error, gpu_error.localizedDescription ?: @"Metal rendering failed");
+      }
+    }
+    // Offline encoding can apply backpressure. Never drop a frame.
+    double deadline = NSProcessInfo.processInfo.systemUptime + 30;
+    while (!input.readyForMoreMediaData) {
+      if (writer.status != AVAssetWriterStatusWriting || NSProcessInfo.processInfo.systemUptime > deadline) {
+        slot.pixels.reset();
+        slot.in_flight = false;
+        return failure(error, writer.error.localizedDescription ?: @"Movie writer stalled");
+      }
+      [NSThread sleepForTimeInterval:0.001];
+    }
+    // A bare pixel buffer carries no duration. In particular the writer
+    // cannot infer a single-frame movie's duration from the next timestamp.
+    CMSampleTimingInfo timing = {CMTimeMake(step, scale), CMTimeMake(slot.pts, scale),
+                                 kCMTimeInvalid};
+    CMSampleBufferRef sample = nullptr;
+    if (CMSampleBufferCreateReadyWithImageBuffer(nullptr, slot.pixels.get(), format.get(),
+                                                 &timing, &sample) != noErr) {
+      slot.pixels.reset();
+      slot.in_flight = false;
+      return failure(error, @"Cannot timestamp the video frame");
+    }
+    sk_cfp<CMSampleBufferRef> frame(sample);
+    bool ok = [input appendSampleBuffer:frame.get()];
+    slot.pixels.reset();
+    slot.in_flight = false;
+    if (!ok) {
+      return failure(error, writer.error.localizedDescription ?: @"Cannot append the video frame");
+    }
+    return true;
   }
 };
 
-// Keep Objective-C exceptions and autoreleased objects inside the bridge.
-static bool failure(char *error, NSString *message) {
-  snprintf(error, 1024, "%s", message.UTF8String);
-  return false;
-}
-
-template<typename Action>
-static auto movieCall(char *error, Action action) -> decltype(action()) {
-  @autoreleasepool {
-    @try {
-      return action();
-    } @catch (NSException *exception) {
-      failure(error, exception.reason ?: exception.name);
-      return {};
-    }
-  }
-}
-
 extern "C" Movie *ladder_movie_create(const char *path, int w, int h, int scale, int step,
-                                      bool grain, char *error) {
+                                      bool grain, void *shared_device, void *shared_queue,
+                                      char *error) {
   return movieCall(error, [&]() -> Movie * {
+    if (!path || w <= 0 || h <= 0 || scale <= 0 || step <= 0) {
+      failure(error, @"Invalid movie parameters");
+      return nullptr;
+    }
+    auto &rt = runtime();
     auto m = std::make_unique<Movie>();
-    m->device = MTLCreateSystemDefaultDevice();
-    m->context = makeContext(m->device);
-    if (!m->context) {
+    m->lock = std::unique_lock<std::recursive_mutex>(rt.mu);
+    if (!rt.ensure(shared_device, shared_queue)) {
       failure(error, @"Metal is unavailable");
       return nullptr;
     }
+    m->device = rt.device;
+    m->queue = rt.queue;
+    m->context = rt.context.get();
     NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
     NSString *ext = url.pathExtension.lowercaseString;
     AVFileType type = [ext isEqualToString:@"mov"] ? AVFileTypeQuickTimeMovie :
@@ -185,7 +368,7 @@ extern "C" Movie *ladder_movie_create(const char *path, int w, int h, int scale,
     m->descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     m->descriptor.storageMode = MTLStorageModeShared;
     // Probe the entire path before any page drawing can have side effects.
-    if (!m->prepare()) {
+    if (!m->prepare(0)) {
       failure(error, @"Cannot render into the writer's Metal pixel buffer");
       return nullptr;
     }
@@ -193,47 +376,68 @@ extern "C" Movie *ladder_movie_create(const char *path, int w, int h, int scale,
   });
 }
 
+extern "C" GrDirectContext *ladder_movie_context(Movie *m) {
+  return m ? m->context : nullptr;
+}
+
 extern "C" SkCanvas *ladder_movie_canvas(Movie *m, char *error) {
   return movieCall(error, [&]() -> SkCanvas * {
-    if (!m->surface && !m->prepare()) {
+    FrameSlot &slot = m->slots[m->current];
+    if (!slot.surface && !m->prepare(m->current)) {
       failure(error, @"Cannot acquire a Metal video frame");
       return nullptr;
     }
-    return m->surface->getCanvas();
+    return slot.surface->getCanvas();
   });
 }
 
 extern "C" bool ladder_movie_append(Movie *m, char *error) {
   return movieCall(error, [&] {
-    m->context->flush();
-    if (!m->context->submit(GrSyncCpu::kYes)) return failure(error, @"Metal submission failed");
-    m->surface.reset();
-    // Offline encoding can apply backpressure. Never drop a frame.
-    double deadline = NSProcessInfo.processInfo.systemUptime + 30;
-    while (!m->input.readyForMoreMediaData) {
-      if (m->writer.status != AVAssetWriterStatusWriting || NSProcessInfo.processInfo.systemUptime > deadline)
-        return failure(error, m->writer.error.localizedDescription ?: @"Movie writer stalled");
-      [NSThread sleepForTimeInterval:0.001];
+    int cur = m->current;
+    FrameSlot &slot = m->slots[cur];
+    GrBackendSemaphore sem;
+    GrFlushInfo flush_info;
+    flush_info.fNumSemaphores = 1;
+    flush_info.fSignalSemaphores = &sem;
+    GrSemaphoresSubmitted sem_submitted = m->context->flush(flush_info);
+    id<MTLEvent> event = nil;
+    uint64_t event_value = 0;
+    if (sem_submitted == GrSemaphoresSubmitted::kYes && sem.isInitialized()) {
+      event = (__bridge_transfer id<MTLEvent>)GrBackendSemaphores::GetMtlHandle(sem);
+      event_value = GrBackendSemaphores::GetMtlValue(sem);
     }
-    // A bare pixel buffer carries no duration. In particular the writer
-    // cannot infer a single-frame movie's duration from the next timestamp.
-    CMSampleTimingInfo timing = {CMTimeMake(m->step, m->scale), CMTimeMake(m->time, m->scale),
-                                 kCMTimeInvalid};
-    CMSampleBufferRef sample = nullptr;
-    if (CMSampleBufferCreateReadyWithImageBuffer(nullptr, m->pixels.get(), m->format.get(),
-                                                 &timing, &sample) != noErr)
-      return failure(error, @"Cannot timestamp the video frame");
-    sk_cfp<CMSampleBufferRef> frame(sample);
-    if (![m->input appendSampleBuffer:frame.get()])
-      return failure(error, m->writer.error.localizedDescription ?: @"Cannot append the video frame");
-    m->pixels.reset();
+    if (!m->context->submit(GrSyncCpu::kNo))
+      return failure(error, @"Metal submission failed");
+    slot.surface.reset();
+    id<MTLCommandBuffer> fence = [m->queue commandBuffer];
+    if (!fence) {
+      m->context->submit(GrSyncCpu::kYes);
+      return failure(error, @"Cannot create Metal fence command buffer");
+    }
+    if (event) {
+      [fence encodeWaitForEvent:event value:event_value];
+    }
+    [fence commit];
+    slot.fence = fence;
+    slot.pts = m->time;
+    slot.in_flight = true;
     m->time += m->step;
+    if (m->pending >= 0) {
+      if (!m->drainSlot(m->pending, error)) return false;
+      m->pending = -1;
+    }
+    m->pending = cur;
+    m->current = 1 - cur;
     return true;
   });
 }
 
 extern "C" bool ladder_movie_finish(Movie *m, char *error) {
   return movieCall(error, [&] {
+    if (m->pending >= 0) {
+      if (!m->drainSlot(m->pending, error)) return false;
+      m->pending = -1;
+    }
     [m->writer endSessionAtSourceTime:CMTimeMake(m->time, m->scale)];
     [m->input markAsFinished];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);

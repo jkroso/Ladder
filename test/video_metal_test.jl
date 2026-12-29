@@ -1,12 +1,17 @@
 # julia --project=. video/build_metal.jl
 # KIP_FROZEN=1 julia --project=. test/video_metal_test.jl
 @use Test: @test, @testset, @test_throws, @test_skip
+@use Skia
 @use "../video/metal_surface" => Metal
 @use "../video/video_draw" => Drawing
 @use "../video/video" Video
 @use "../video/plane" Plane RadialGradient Dot
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/Units.jl" s
+@use "github.com/jkroso/UI.jl" Box width height background
+@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg send with_pool
+@use "github.com/jkroso/MiniFB.jl/skia" metal_device
+@use Colors: RGB
 
 @testset "Video export backend selection" begin
   raster = Drawing.with_surface
@@ -93,6 +98,209 @@ end
         end
         write(movie,film,fps=4,scale=1,backend=:metal,encoder=:ffmpeg)
         @test filesize(movie) > 0
+      end
+    end
+
+    @testset "Cached context reuse and active_context" begin
+      @test Metal.active_context[] == C_NULL
+      ctx1 = Metal.with_surface(Drawing.with_surface, 32, 16, :metal) do surface
+        @test surface.context != C_NULL
+        @test Metal.active_context[] == surface.context
+        surface.context
+      end
+      @test Metal.active_context[] == C_NULL
+      ctx2 = Metal.with_surface(Drawing.with_surface, 64, 32, :metal) do surface
+        @test Metal.active_context[] == surface.context
+        surface.context
+      end
+      @test ctx1 != C_NULL
+      @test ctx1 == ctx2
+      @test Metal.context() == ctx1
+
+      mktempdir() do dir
+        seen_movie_ctxs = Ptr{Skia.gr_direct_context_t}[]
+        for k in 1:2
+          ok = Metal.write_movie(joinpath(dir, "ctx_$k.mp4"), 32, 16, 2, 2, false, nothing, true) do canvas, i
+            push!(seen_movie_ctxs, Metal.active_context[])
+            Skia.sk_canvas_clear(canvas, 0xff224466)
+          end
+          @test ok
+        end
+        @test length(seen_movie_ctxs) == 4
+        @test all(==(ctx1), seen_movie_ctxs)
+        @test Metal.active_context[] == C_NULL
+      end
+    end
+
+    @testset "2-slot pipelined AVFoundation export (1, 2, and 6 frames)" begin
+      palette = [
+        (0xe0, 0x20, 0x20),
+        (0x20, 0xd0, 0x20),
+        (0x20, 0x40, 0xe0),
+        (0xe0, 0xd0, 0x20),
+        (0x20, 0xd0, 0xd0),
+        (0xd0, 0x20, 0xd0),
+      ]
+      mktempdir() do dir
+        for n in (1, 2, 6)
+          out = joinpath(dir, "pipe_$n.mp4")
+          ok = Metal.write_movie(out, 64, 64, 2, n, false, nothing, true) do canvas, i
+            r, g, b = palette[i + 1]
+            color = (UInt32(0xff) << 24) | (UInt32(r) << 16) | (UInt32(g) << 8) | UInt32(b)
+            Skia.sk_canvas_clear(canvas, color)
+          end
+          @test ok && filesize(out) > 0
+          if Sys.which("ffprobe") !== nothing
+            probe(file, field) = strip(read(`ffprobe -v error -select_streams v:0
+              -show_entries stream=$field -of default=nw=1:nk=1 $file`, String))
+            @test probe(out, "nb_frames") == string(n)
+            @test isapprox(parse(Float64, probe(out, "duration")), n / 2; atol=1e-3)
+          end
+          if Sys.which("ffmpeg") !== nothing
+            raw = read(`ffmpeg -v error -i $out -pix_fmt rgb24 -f rawvideo -`)
+            @test length(raw) == n * 64 * 64 * 3
+            for i in 1:n
+              r, g, b = palette[i]
+              k = 3 * ((i - 1) * 64 * 64 + 32 * 64 + 32)
+              @test maximum(abs, Int.(raw[k+1:k+3]) .- [r, g, b]) < 20
+            end
+          end
+        end
+      end
+    end
+
+    @testset "Mid-export callback error cleanup (frame 1 and frame 2 in-flight)" begin
+      mktempdir() do dir
+        target = joinpath(dir, "keep.mp4")
+        sentinel = Vector{UInt8}(codeunits("original-movie-bytes"))
+        write(target, sentinel)
+
+        # Throw on frame 0 (before first append)
+        @test_throws ErrorException Metal.write_movie(target, 64, 64, 4, 4, false, nothing, true) do canvas, i
+          Skia.sk_canvas_clear(canvas, 0xffff0000)
+          error("fail on frame 0")
+        end
+        @test read(target) == sentinel
+        @test readdir(dir) == ["keep.mp4"]
+        @test Metal.active_context[] == C_NULL
+
+        # Throw on frame 1 (while slot 0 is in flight on the GPU)
+        @test_throws ErrorException Metal.write_movie(target, 64, 64, 4, 4, false, nothing, true) do canvas, i
+          Skia.sk_canvas_clear(canvas, i == 0 ? 0xffff0000 : 0xff00ff00)
+          i == 1 && error("fail on frame 1 while slot 0 in flight")
+        end
+        @test read(target) == sentinel
+        @test readdir(dir) == ["keep.mp4"]
+        @test Metal.active_context[] == C_NULL
+
+        # Throw inside progress callback after frame 0 (slot 0 in flight, slot 1 not yet prepared)
+        @test_throws ErrorException Metal.write_movie(target, 64, 64, 4, 4, false, _ -> error("fail in told"), true) do canvas, i
+          Skia.sk_canvas_clear(canvas, 0xff0000ff)
+        end
+        @test read(target) == sentinel
+        @test readdir(dir) == ["keep.mp4"]
+        @test Metal.active_context[] == C_NULL
+
+        # Verify a subsequent export works cleanly right after mid-flight errors
+        ok = Metal.write_movie(target, 64, 64, 4, 3, false, nothing, true) do canvas, i
+          Skia.sk_canvas_clear(canvas, 0xff10a0f0)
+        end
+        @test ok && filesize(target) > length(sentinel)
+      end
+    end
+
+    @testset "wrap_texture zero-copy MTLTexture on active Metal context" begin
+      dev = metal_device()
+      if dev == C_NULL
+        dev = ccall((:MTLCreateSystemDefaultDevice, "/System/Library/Frameworks/Metal.framework/Metal"), Ptr{Cvoid}, ())
+      end
+      @test dev != C_NULL
+      w, h = 16, 16
+      tex = with_pool() do
+        # MTLPixelFormatRGBA8Unorm = 70
+        desc = ccall((:objc_msgSend, libobjc), Ptr{Cvoid},
+                     (Ptr{Cvoid}, Ptr{Cvoid}, UInt, UInt, UInt, Bool),
+                     cls("MTLTextureDescriptor"),
+                     sel("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+                     UInt(70), UInt(w), UInt(h), false)
+        send(desc, "setUsage:", UInt(1))        # MTLTextureUsageShaderRead
+        send(desc, "setStorageMode:", UInt(0))  # MTLStorageModeShared
+        t = msg(dev, "newTextureWithDescriptor:", desc)
+        t == C_NULL && error("Failed to allocate test MTLTexture")
+        rgba = Vector{UInt8}(undef, 4 * w * h)
+        for p in 0:(w*h - 1)
+          rgba[4p + 1] = 0x20
+          rgba[4p + 2] = 0xd0
+          rgba[4p + 3] = 0x90
+          rgba[4p + 4] = 0xff
+        end
+        region = (UInt(0), UInt(0), UInt(0), UInt(w), UInt(h), UInt(1))
+        GC.@preserve rgba ccall((:objc_msgSend, libobjc), Cvoid,
+                                (Ptr{Cvoid}, Ptr{Cvoid}, NTuple{6,UInt}, UInt, Ptr{UInt8}, UInt),
+                                t, sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
+                                region, UInt(0), pointer(rgba), UInt(4w))
+        t
+      end
+      try
+        # Wrap inside with_surface and read back exact pixels
+        out_bytes = Metal.with_surface(Drawing.with_surface, w, h, :metal) do surface
+          img = Metal.wrap_texture(Metal.active_context[], tex, w, h; srgb=false, is_bgra=false)
+          @test img != C_NULL
+          try
+            Metal.draw!(surface, zeros(UInt8, 4 * w * h)) do canvas
+              from = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
+              to = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
+              sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
+                                                       Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
+              paint = Skia.sk_paint_new()
+              Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
+              try
+                Skia.sk_canvas_draw_image_rect(canvas, img, from, to, sampling, paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+              finally
+                Skia.sk_paint_delete(paint)
+              end
+            end
+          finally
+            Skia.sk_image_unref(img)
+          end
+        end
+        mid = 4 * (8 * w + 8)
+        @test out_bytes[mid+1:mid+4] == UInt8[0x20, 0xd0, 0x90, 0xff]
+
+        # Wrap inside write_movie (2 frames) and verify encoded video pixels
+        mktempdir() do dir
+          out = joinpath(dir, "wrapped.mp4")
+          ok = Metal.write_movie(out, w, h, 2, 2, false, nothing, true) do canvas, i
+            img = Metal.wrap_texture(Metal.active_context[], tex, w, h; srgb=false, is_bgra=false)
+            @test img != C_NULL
+            try
+              from = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
+              to = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
+              sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
+                                                       Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
+              paint = Skia.sk_paint_new()
+              Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
+              try
+                Skia.sk_canvas_draw_image_rect(canvas, img, from, to, sampling, paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+              finally
+                Skia.sk_paint_delete(paint)
+              end
+            finally
+              Skia.sk_image_unref(img)
+            end
+          end
+          @test ok && filesize(out) > 0
+          if Sys.which("ffmpeg") !== nothing
+            raw = read(`ffmpeg -v error -i $out -pix_fmt rgb24 -f rawvideo -`)
+            @test length(raw) == 2 * w * h * 3
+            for i in 1:2
+              k = 3 * ((i - 1) * w * h + 8 * w + 8)
+              @test maximum(abs, Int.(raw[k+1:k+3]) .- [0x20, 0xd0, 0x90]) < 20
+            end
+          end
+        end
+      finally
+        msg(tex, "release")
       end
     end
   end
