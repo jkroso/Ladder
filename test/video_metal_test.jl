@@ -299,6 +299,58 @@ end
             end
           end
         end
+
+        @testset "Multi-threaded Threads.@spawn migration with write_movie and wrap_texture" begin
+          mktempdir() do dir
+            tasks = map(1:4) do t
+              Threads.@spawn begin
+                out = joinpath(dir, "spawn_$t.mp4")
+                ok = Metal.write_movie(out, w, h, 2, 3, false, _ -> yield(), true) do canvas, i
+                  yield()
+                  img = Metal.wrap_texture(Metal.active_context[], tex, w, h; srgb=false, is_bgra=false)
+                  img != C_NULL || error("wrap_texture returned NULL on spawned task $t frame $i")
+                  try
+                    from = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
+                    to = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
+                    sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
+                                                             Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
+                    paint = Skia.sk_paint_new()
+                    Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
+                    try
+                      Skia.sk_canvas_draw_image_rect(canvas, img, from, to, sampling, paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+                    finally
+                      Skia.sk_paint_delete(paint)
+                    end
+                  finally
+                    Skia.sk_image_unref(img)
+                  end
+                  yield()
+                end
+                ok && filesize(out) > 0
+              end
+            end
+            @test all(fetch, tasks)
+            surf_task = Threads.@spawn begin
+              Metal.with_surface(Drawing.with_surface, w, h, :metal) do surface
+                yield()
+                img = Metal.wrap_texture(Metal.active_context[], tex, w, h; srgb=false, is_bgra=false)
+                img != C_NULL || error("wrap_texture returned NULL in spawned with_surface")
+                try
+                  bytes = Metal.draw!(surface, zeros(UInt8, 4 * w * h)) do canvas
+                    yield()
+                    Skia.sk_canvas_clear(canvas, 0xff20d090)
+                  end
+                  yield()
+                  bytes[1:4] == UInt8[0x20, 0xd0, 0x90, 0xff]
+                finally
+                  Skia.sk_image_unref(img)
+                end
+              end
+            end
+            @test fetch(surf_task)
+            @test Metal.active_context[] == C_NULL
+          end
+        end
       finally
         msg(tex, "release")
       end

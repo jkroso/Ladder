@@ -68,7 +68,8 @@ LadderMetalRuntime &runtime() {
 
 // Keep Objective-C exceptions and autoreleased objects inside the bridge.
 bool failure(char *error, NSString *message) {
-  snprintf(error, 1024, "%s", message.UTF8String);
+  const char *utf8 = message ? message.UTF8String : nullptr;
+  snprintf(error, 1024, "%s", utf8 ? utf8 : "Unknown error");
   return false;
 }
 
@@ -87,8 +88,6 @@ auto movieCall(char *error, Action action) -> decltype(action()) {
 }  // namespace
 
 struct FilmSurface {
-  // Keep lock declared before surface so ~SkSurface() runs while rt.mu is held.
-  std::unique_lock<std::recursive_mutex> lock;
   GrDirectContext *context = nullptr;
   sk_sp<SkSurface> surface;
   SkImageInfo output;
@@ -107,26 +106,29 @@ extern "C" FilmSurface *ladder_metal_create(int width, int height,
   @autoreleasepool {
     if (width <= 0 || height <= 0) return nullptr;
     auto &rt = runtime();
-    std::unique_lock<std::recursive_mutex> lock(rt.mu);
+    std::lock_guard<std::recursive_mutex> guard(rt.mu);
     if (!rt.ensure(shared_device, shared_queue)) return nullptr;
     auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
     auto surface = SkSurfaces::RenderTarget(rt.context.get(), skgpu::Budgeted::kNo,
                                             info, 1, kTopLeft_GrSurfaceOrigin, nullptr);
     if (!surface) return nullptr;
-    return new FilmSurface{std::move(lock), rt.context.get(), std::move(surface), info};
+    return new FilmSurface{rt.context.get(), std::move(surface), info};
   }
 }
 
 extern "C" GrDirectContext *ladder_metal_surface_context(FilmSurface *film) {
+  std::lock_guard<std::recursive_mutex> guard(runtime().mu);
   return film ? film->context : nullptr;
 }
 
 extern "C" SkCanvas *ladder_metal_canvas(FilmSurface *film) {
+  std::lock_guard<std::recursive_mutex> guard(runtime().mu);
   return (film && film->surface) ? film->surface->getCanvas() : nullptr;
 }
 
 extern "C" bool ladder_metal_read(FilmSurface *film, void *rgba, size_t bytes) {
   @autoreleasepool {
+    std::lock_guard<std::recursive_mutex> guard(runtime().mu);
     if (!film || !film->surface || !rgba) return false;
     const auto &info = film->output;
     if (bytes < info.computeMinByteSize()) return false;
@@ -136,6 +138,7 @@ extern "C" bool ladder_metal_read(FilmSurface *film, void *rgba, size_t bytes) {
 
 extern "C" void ladder_metal_destroy(FilmSurface *film) {
   @autoreleasepool {
+    std::lock_guard<std::recursive_mutex> guard(runtime().mu);
     delete film;
   }
 }
@@ -168,8 +171,6 @@ struct FrameSlot {
 // One writer per export. Two pixel-buffer slots pipeline GPU rendering of
 // frame i with AVFoundation encoding/completion of frame i-1.
 struct Movie {
-  // Keep lock declared first so surfaces and slots tear down while rt.mu is held.
-  std::unique_lock<std::recursive_mutex> lock;
   id<MTLDevice> device = nil;
   id<MTLCommandQueue> queue = nil;
   GrDirectContext *context = nullptr;
@@ -305,8 +306,8 @@ extern "C" Movie *ladder_movie_create(const char *path, int w, int h, int scale,
       return nullptr;
     }
     auto &rt = runtime();
+    std::lock_guard<std::recursive_mutex> guard(rt.mu);
     auto m = std::make_unique<Movie>();
-    m->lock = std::unique_lock<std::recursive_mutex>(rt.mu);
     if (!rt.ensure(shared_device, shared_queue)) {
       failure(error, @"Metal is unavailable");
       return nullptr;
@@ -377,11 +378,13 @@ extern "C" Movie *ladder_movie_create(const char *path, int w, int h, int scale,
 }
 
 extern "C" GrDirectContext *ladder_movie_context(Movie *m) {
+  std::lock_guard<std::recursive_mutex> guard(runtime().mu);
   return m ? m->context : nullptr;
 }
 
 extern "C" SkCanvas *ladder_movie_canvas(Movie *m, char *error) {
   return movieCall(error, [&]() -> SkCanvas * {
+    std::lock_guard<std::recursive_mutex> guard(runtime().mu);
     FrameSlot &slot = m->slots[m->current];
     if (!slot.surface && !m->prepare(m->current)) {
       failure(error, @"Cannot acquire a Metal video frame");
@@ -393,6 +396,7 @@ extern "C" SkCanvas *ladder_movie_canvas(Movie *m, char *error) {
 
 extern "C" bool ladder_movie_append(Movie *m, char *error) {
   return movieCall(error, [&] {
+    std::lock_guard<std::recursive_mutex> guard(runtime().mu);
     int cur = m->current;
     FrameSlot &slot = m->slots[cur];
     GrBackendSemaphore sem;
@@ -402,9 +406,13 @@ extern "C" bool ladder_movie_append(Movie *m, char *error) {
     GrSemaphoresSubmitted sem_submitted = m->context->flush(flush_info);
     id<MTLEvent> event = nil;
     uint64_t event_value = 0;
-    if (sem_submitted == GrSemaphoresSubmitted::kYes && sem.isInitialized()) {
-      event = (__bridge_transfer id<MTLEvent>)GrBackendSemaphores::GetMtlHandle(sem);
-      event_value = GrBackendSemaphores::GetMtlValue(sem);
+    if (sem.isInitialized()) {
+      id<MTLEvent> transferred =
+          (__bridge_transfer id<MTLEvent>)GrBackendSemaphores::GetMtlHandle(sem);
+      if (sem_submitted == GrSemaphoresSubmitted::kYes) {
+        event = transferred;
+        event_value = GrBackendSemaphores::GetMtlValue(sem);
+      }
     }
     if (!m->context->submit(GrSyncCpu::kNo))
       return failure(error, @"Metal submission failed");
@@ -434,6 +442,7 @@ extern "C" bool ladder_movie_append(Movie *m, char *error) {
 
 extern "C" bool ladder_movie_finish(Movie *m, char *error) {
   return movieCall(error, [&] {
+    std::lock_guard<std::recursive_mutex> guard(runtime().mu);
     if (m->pending >= 0) {
       if (!m->drainSlot(m->pending, error)) return false;
       m->pending = -1;
@@ -449,5 +458,8 @@ extern "C" bool ladder_movie_finish(Movie *m, char *error) {
 }
 
 extern "C" void ladder_movie_destroy(Movie *m) {
-  @autoreleasepool { delete m; }
+  @autoreleasepool {
+    std::lock_guard<std::recursive_mutex> guard(runtime().mu);
+    delete m;
+  }
 }
