@@ -57,6 +57,9 @@ include("extensions.jl")
 @use "../blocks/math" => MathsMod
 @use "../video/view" => VideoViewMod
 @use "../video/playback" => VideoPlaybackMod
+@use "../video/metal_surface" => VideoMetalSurfaceMod
+@use "../video/scene" => VideoSceneMod
+@use "../video/plane" => VideoPlaneMod
 @use "../image/render" => ImageRenderMod
 @use "../image/view" => ImageViewMod
 @use "../files/database" => DatabaseMod
@@ -81,6 +84,7 @@ include("extensions.jl")
 @use "../folders/git_page" => GitPageMod
 @use "../agent/kinds" => AgentKindsMod
 @use "../cad/gl" => CadGlMod
+@use "../cad/stage_metal" => CadStageMetalMod
 @use "../cad/ink" => CadInkMod
 @use "../cad/view" => CadViewMod
 @use "../cad/engine" => Engines
@@ -1790,8 +1794,12 @@ scrub_for_image!() = begin
   scrub_names!(ToastsMod, (:TOASTS,))
   scrub_names!(WebScriptMod, (:ON_POST_FRAME,))
   scrub_names!(WebLiveMod, (:NO_IFRAMES, :LIVE_FRAMES, :FRAME_TO_PARENT, :FRAME_TO_CHILD, :STALE_EL, :STYLE_SNAP))
-  scrub_names!(MiniFB, (:windows, :waiting, :drawn, :took))
-  scrub_names!(MiniFBSkia, (:buffers, :room, :gpus, :no_gpu, :no_gpu_reason))
+  scrub_names!(MiniFB, (:windows, :waiting, :drawn, :took, :metal_windows))
+  isdefined(MiniFB, :MetalBridge) && MiniFB.MetalBridge.reset!()
+  scrub_names!(MiniFBSkia, (:buffers, :room, :cpu_valid, :gpus, :no_gpu, :no_gpu_reason))
+  isdefined(MiniFBSkia, :metal_cache_initialized) && (MiniFBSkia.metal_cache_initialized[] = false)
+  isdefined(MiniFBSkia, :current_gpu_ctx) && (MiniFBSkia.current_gpu_ctx[] = C_NULL)
+  isdefined(MiniFBSkia, :MetalBridge) && MiniFBSkia.MetalBridge.reset!()
   isdefined(MiniFBSkia, :clear_gpu_cache_fns!) && MiniFBSkia.clear_gpu_cache_fns!()
   scrub_names!(WebStyle, (:EXPAND_CACHE, :PROP_VALUE_CACHES, :USED_VARS_CACHE, :INLINE_USED_VARS, :INHERIT_NON_INH,
                           :LAST_CLEAN_ROOTS, :UNPAINTED_RUNS, :SHEET_CACHE, :SINGLE_SHEET_CACHE, :STARTING_INDEX_CACHE,
@@ -1820,8 +1828,25 @@ scrub_for_image!() = begin
   scrub_names!(MathsMod, (:set_formulas,))
   scrub_names!(VideoViewMod, (:FILMSTRIPS, :THUMBNAILS, :TOASTS))
   VideoPlaybackMod.__init__()
+  VideoMetalSurfaceMod.reset!()
+  lock(VideoSceneMod.drawing) do
+    if VideoSceneMod.previous_shot[] !== nothing
+      CadTraceMod.close!(VideoSceneMod.previous_shot[][4])
+      VideoSceneMod.previous_shot[] = nothing
+    end
+    if VideoSceneMod.previous[] !== nothing
+      CadTraceMod.close!(last(VideoSceneMod.previous[]))
+      VideoSceneMod.previous[] = nothing
+    end
+    VideoSceneMod.last_shot_key[] = nothing
+    VideoSceneMod.last_resolved_key[] = nothing
+    VideoSceneMod.last_picture[] = nothing
+  end
+  VideoPlaneMod.clear_grain_cache!()
   ImageRenderMod.__init__()
   scrub_names!(ImageViewMod, (:_FINALIZED_IMAGE_VIEWS, :_PANEL_ANIMS, :_LAYERS_COLLAPSED_W))
+  ImageViewMod._drain_retired_gpu_images!()
+  lock(() -> empty!(ImageViewMod._RETIRED_GPU_IMAGES), ImageViewMod._RETIRED_GPU_LOCK)
   scrub_names!(DatabaseMod, (:SEEN, :SHAPES))
   scrub_names!(DatabaseViewMod, (:ER_CODES, :DB_UNDO, :DB_REDO))
   scrub_names!(TakeoffViewMod, (:plan_lines,))
@@ -1850,6 +1875,8 @@ scrub_for_image!() = begin
   scrub_names!(AgentKindsMod, (:AGENT_MODELS, :MODELS_ASKING, :MODELS_ASKED))
   CalcAsyncMod.CALC_ASYNC[] = nothing
   scrub_names!(CadGlMod, (:GONE, :GONE_STAGES, :GONE_FBOS, :PLACES))
+  lock(() -> scrub!(CadStageMetalMod.PIPELINES), CadStageMetalMod.PIPELINES_LOCK)
+  lock(() -> (CadTraceMod.TOOLS[] = nothing), CadTraceMod.MAKING)
   CadRenderMod.expire_parts!(0.0)
   CadInkMod.__init__()
   scrub_names!(CadViewMod, (:SHOWN_NAMES,))
@@ -1870,6 +1897,8 @@ scrub_for_image!() = begin
   STARTUP[] = ("", 0.0)
   GC.gc(true)
   GC.gc(true)
+  ImageViewMod._drain_retired_gpu_images!()
+  lock(() -> empty!(ImageViewMod._RETIRED_GPU_IMAGES), ImageViewMod._RETIRED_GPU_LOCK)
   nothing
 end
 
