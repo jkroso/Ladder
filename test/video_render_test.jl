@@ -5,6 +5,7 @@
 
 @use Test: @test, @testset, @test_throws
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove onkey onmouse onscroll onfiledrop
+@use "github.com/jkroso/MiniFB.jl/skia" metal_available
 @use "github.com/jkroso/Font.jl/units" px
 @use "github.com/jkroso/UI.jl" rect frame MouseScroll focus
 @use GeometryBasics: Vec2
@@ -308,6 +309,13 @@ end
   end
 end
 
+struct TestTurnedProvider
+  img::Ptr{Compose.Skia.sk_image_t}
+  turn::Int
+end
+(p::TestTurnedProvider)(clip::Cuts.Clip, _src_t::Real) = p.img
+Compose.frame_turn(p::TestTurnedProvider, ::Cuts.Clip) = p.turn
+
 @testset "Compose: Skia offscreen rendering and overlays" begin
   ffmpeg = Media.find_bin("ffmpeg")
 
@@ -544,6 +552,102 @@ end
       @test length(wrapped_cjk) > 1
       @test join(wrapped_cjk) == cjk
       @test all(line -> Compose._measure_text(font.raw, line) <= 120.0, wrapped_cjk)
+
+      # 5. Zero-copy canvas rotation parity for 0°/90°/180°/270° and Metal vs CPU render_frame / render_overlay_png
+      # Build an asymmetric 160x80 RGBA image with 4 distinct quadrant colours:
+      # TL = red, TR = green, BL = blue, BR = yellow
+      iw, ih = 160, 80
+      quad_rgba = Vector{UInt8}(undef, 4 * iw * ih)
+      for y in 0:(ih - 1), x in 0:(iw - 1)
+        r, g, b = if y < ih ÷ 2 && x < iw ÷ 2
+          (0xff, 0x00, 0x00)
+        elseif y < ih ÷ 2
+          (0x00, 0xff, 0x00)
+        elseif x < iw ÷ 2
+          (0x00, 0x00, 0xff)
+        else
+          (0xff, 0xff, 0x00)
+        end
+        k = 4 * (y * iw + x)
+        quad_rgba[k + 1] = r
+        quad_rgba[k + 2] = g
+        quad_rgba[k + 3] = b
+        quad_rgba[k + 4] = 0xff
+      end
+      info = Ref(Compose.Skia.sk_image_info_t(
+        C_NULL, Compose.Skia.SK_COLOR_TYPE_RGBA_8888, Compose.Skia.SK_ALPHA_TYPE_OPAQUE, Int32(iw), Int32(ih),
+      ))
+      qdata = GC.@preserve quad_rgba Compose.Skia.sk_data_new_with_copy(pointer(quad_rgba), Csize_t(length(quad_rgba)))
+      qimg = Compose.Skia.sk_image_new_raster_data(info, qdata, Csize_t(4 * iw))
+      Compose.Skia.sk_data_unref(qdata)
+      @test qimg != C_NULL
+      try
+        rot_cut = Cuts.Cut(width=160, height=160, bg="#000000", clips=[
+          Cuts.Clip(id="rot", kind=:video, track="v1", src="synthetic.mp4", at=0.0, dur=2.0, fit="contain"),
+        ])
+        expected_quads = Dict(
+          0   => ((20, 60) => (0xff, 0x00, 0x00), (140, 60) => (0x00, 0xff, 0x00),
+                  (20, 100) => (0x00, 0x00, 0xff), (140, 100) => (0xff, 0xff, 0x00),
+                  (80, 10) => (0x00, 0x00, 0x00)),
+          90  => ((60, 20) => (0x00, 0x00, 0xff), (100, 20) => (0xff, 0x00, 0x00),
+                  (60, 140) => (0xff, 0xff, 0x00), (100, 140) => (0x00, 0xff, 0x00),
+                  (10, 80) => (0x00, 0x00, 0x00)),
+          180 => ((20, 60) => (0xff, 0xff, 0x00), (140, 60) => (0x00, 0x00, 0xff),
+                  (20, 100) => (0x00, 0xff, 0x00), (140, 100) => (0xff, 0x00, 0x00),
+                  (80, 10) => (0x00, 0x00, 0x00)),
+          270 => ((60, 20) => (0x00, 0xff, 0x00), (100, 20) => (0xff, 0xff, 0x00),
+                  (60, 140) => (0xff, 0x00, 0x00), (100, 140) => (0x00, 0x00, 0xff),
+                  (10, 80) => (0x00, 0x00, 0x00)),
+        )
+        for turn in (0, 90, 180, 270)
+          fp = TestTurnedProvider(qimg, turn)
+          cpu_rot = Compose.render_frame(rot_cut, 0.5, joinpath(dir, "rot_$(turn)_cpu.png");
+                                         base_dir=dir, frame_provider=fp, backend=:cpu)
+          auto_rot = Compose.render_frame(rot_cut, 0.5, joinpath(dir, "rot_$(turn)_auto.png");
+                                          base_dir=dir, frame_provider=fp)
+          for ((px, py), (er, eg, eb)) in expected_quads[turn]
+            c_px = Compose.read_png_pixel(cpu_rot, px, py)
+            a_px = Compose.read_png_pixel(auto_rot, px, py)
+            @test abs(Int(c_px[1]) - Int(er)) <= 2 && abs(Int(c_px[2]) - Int(eg)) <= 2 && abs(Int(c_px[3]) - Int(eb)) <= 2
+            @test abs(Int(a_px[1]) - Int(er)) <= 2 && abs(Int(a_px[2]) - Int(eg)) <= 2 && abs(Int(a_px[3]) - Int(eb)) <= 2
+          end
+          wc, hc, bc = Compose.read_png_rgba(cpu_rot)
+          wa, ha, ba = Compose.read_png_rgba(auto_rot)
+          @test (wc, hc) == (wa, ha) == (160, 160)
+          @test maximum(abs.(Int.(ba) .- Int.(bc))) <= 2
+        end
+        # PoolFrameProvider propagates ClipPlayer.turn to Compose.frame_turn without rotating the image
+        pool = Playback.ClipPool()
+        cp = Playback.ClipPlayer(joinpath(dir, "nonexistent.mp4"); has_video=true)
+        cp.turn = 90
+        pool.players["rot"] = cp
+        pfp = Playback.frame_provider(pool, rot_cut, Playback.TimelineClock())
+        @test Compose.frame_turn(pfp, rot_cut.clips[1]) == 90
+        Playback.close!(pool)
+      finally
+        Compose.Skia.sk_image_unref(qimg)
+      end
+
+      if metal_available()
+        # Explicit Metal vs CPU parity for both render_frame and transparent render_overlay_png
+        rf_cpu = Compose.render_frame(stack_cut, 0.5, joinpath(dir, "stack_cpu.png"); base_dir=dir, backend=:cpu)
+        rf_mtl = Compose.render_frame(stack_cut, 0.5, joinpath(dir, "stack_mtl.png"); base_dir=dir, backend=:metal)
+        @test read(rf_mtl, 4) == UInt8[0x89, 0x50, 0x4e, 0x47]
+        w1, h1, b1 = Compose.read_png_rgba(rf_cpu)
+        w2, h2, b2 = Compose.read_png_rgba(rf_mtl)
+        @test (w1, h1) == (w2, h2) == (160, 90)
+        @test maximum(abs.(Int.(b2) .- Int.(b1))) <= 2
+
+        ov_cpu = Compose.render_overlay_png(t_off, cut, joinpath(dir, "ov_cpu.png"); backend=:cpu)
+        ov_mtl = Compose.render_overlay_png(t_off, cut, joinpath(dir, "ov_mtl.png"); backend=:metal)
+        @test read(ov_mtl, 4) == UInt8[0x89, 0x50, 0x4e, 0x47]
+        ow1, oh1, ob1 = Compose.read_png_rgba(ov_cpu)
+        ow2, oh2, ob2 = Compose.read_png_rgba(ov_mtl)
+        @test (ow1, oh1) == (ow2, oh2)
+        @test Compose.read_png_pixel(ov_mtl, 240, 50)[4] == 0xff
+        @test Compose.read_png_pixel(ov_mtl, 160, 90)[4] == 0x00
+        @test sum(abs, Int.(ob2) .- Int.(ob1)) / length(ob1) < 1.0
+      end
     end
   end
 end

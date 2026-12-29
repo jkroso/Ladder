@@ -7,6 +7,8 @@
 @use Skia
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/UI.jl/Interface/fonts" skia_font weight_name
+@use "github.com/jkroso/UI.jl/Interface/objc" with_pool
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "./cut" => Cuts
 @use "./media" => Media
 
@@ -887,21 +889,58 @@ function _write_bytes_atomic(path::AbstractString, bytes::Vector{UInt8})::String
   target
 end
 
-"Snapshot `surface`, encode it as PNG, and write it atomically to `out_png`."
-function _save_surface_png(surface::Ptr{Skia.sk_surface_t}, out_png::AbstractString)::String
+"Snapshot `surface` and encode it as PNG bytes."
+function _encode_surface_png(surface::Ptr{Skia.sk_surface_t},
+                             gpu_ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
   img = Skia.sk_surface_make_image_snapshot(surface)
   img == C_NULL && error("Failed to snapshot Skia surface")
-  encoded = C_NULL
+  encoded = Ptr{Skia.sk_data_t}(C_NULL)
   try
-    encoded = Skia.sk_encode_png(C_NULL, img, Int32(6))
+    encoded = Skia.sk_encode_png(gpu_ctx, img, Int32(6))
     encoded == C_NULL && error("Failed to encode Skia surface to PNG")
     ptr = Ptr{UInt8}(Skia.sk_data_get_data(encoded))
     sz = Int(Skia.sk_data_get_size(encoded))
-    bytes = copy(unsafe_wrap(Array, ptr, sz))
-    return _write_bytes_atomic(out_png, bytes)
+    return copy(unsafe_wrap(Array, ptr, sz))
   finally
     encoded != C_NULL && Skia.sk_data_unref(encoded)
     Skia.sk_image_unref(img)
+  end
+end
+
+"Snapshot `surface`, encode it as PNG, and write it atomically to `out_png`."
+function _save_surface_png(surface::Ptr{Skia.sk_surface_t}, out_png::AbstractString;
+                           gpu_ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::String
+  _write_bytes_atomic(out_png, _encode_surface_png(surface, gpu_ctx))
+end
+
+"Run `f(surface, canvas, gpu_ctx)` on a warm Metal offscreen surface when available, falling back to CPU raster."
+function with_compose_surface(f, w::Int, h::Int; backend::Symbol=:auto)
+  backend in (:auto, :metal, :cpu) || throw(ArgumentError("Use backend=:auto, :metal or :cpu"))
+  if backend != :cpu && MiniFBSkia.metal_available()
+    ran = Ref(false)
+    res = MiniFBSkia.with_metal_surface(w, h; srgb=false) do off
+      ran[] = true
+      ctx = MiniFBSkia.metal_offscreen_context()
+      with_pool() do
+        f(off.surface, off.canvas, ctx)
+      end
+    end
+    ran[] && return res
+    backend == :metal && error("Failed to allocate Metal offscreen surface ($(w)x$(h))")
+  elseif backend == :metal
+    error("Metal offscreen surface is unavailable")
+  end
+
+  info = Ref(Skia.sk_image_info_t(
+    C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL,
+    Int32(w), Int32(h),
+  ))
+  surface = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+  surface == C_NULL && error("Failed to allocate Skia raster surface ($(w)x$(h))")
+  try
+    return f(surface, Skia.sk_surface_get_canvas(surface), Ptr{Skia.gr_direct_context_t}(C_NULL))
+  finally
+    Skia.sk_surface_unref(surface)
   end
 end
 
@@ -911,43 +950,57 @@ Skia surface and write a PNG file to `out_png`, returning `abspath(out_png)`.
 When `frame_provider` is `nothing`, video frames are decoded headlessly via `ffmpeg`.
 """
 function render_frame(cut::Cuts.Cut, t::Real, out_png::AbstractString;
-                      base_dir::AbstractString="", frame_provider=nothing)::String
+                      base_dir::AbstractString="", frame_provider=nothing,
+                      backend::Symbol=:auto)::String
   (cut.width > 0 && cut.height > 0) || error("Invalid cut dimensions: $(cut.width)x$(cut.height)")
-
-  info = Ref(Skia.sk_image_info_t(
-    C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL,
-    Int32(cut.width), Int32(cut.height),
-  ))
-  surface = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
-  surface == C_NULL && error("Failed to allocate Skia raster surface ($(cut.width)x$(cut.height))")
 
   cache = ImageCache()
   owned_frames = Ptr{Skia.sk_image_t}[]
-
-  provider = if frame_provider !== nothing
-    frame_provider
-  else
-    function(clip::Cuts.Clip, src_t::Real)
-      isempty(clip.src) && return Ptr{Skia.sk_image_t}(C_NULL)
-      p = Media.resolve_path(clip.src, base_dir)
-      img = ffmpeg_frame_image(p, src_t)
-      img != C_NULL && push!(owned_frames, img)
-      img
-    end
-  end
+  predecoded = Dict{UInt,Ptr{Skia.sk_image_t}}()
+  tf = Float64(t)
 
   try
-    canvas = Skia.sk_surface_get_canvas(surface)
-    Skia.sk_canvas_clear(canvas, 0x00000000)
-    draw_composition!(canvas, cut, t, (0.0, 0.0, Float64(cut.width), Float64(cut.height));
-                      frame_provider=provider, image_cache=cache, base_dir=base_dir, clear_bg=true)
-    return _save_surface_png(surface, out_png)
+    # Decode external video/image files before acquiring the Metal offscreen surface
+    # so subprocess/file I/O never yields while holding the native offscreen lock.
+    if isfinite(tf)
+      for clip in cut.clips
+        (!clip.on || clip.kind == :audio || Cuts.is_audio_track(clip.track)) && continue
+        (clip.dur <= 0.0 || !(clip.at <= tf && tf < clip.at + clip.dur)) && continue
+        raw_alpha = clip.opacity * fade_alpha(clip, tf)
+        (!isfinite(raw_alpha) || raw_alpha <= 1e-4) && continue
+        if clip.kind == :video && frame_provider === nothing && !isempty(clip.src)
+          p = Media.resolve_path(clip.src, base_dir)
+          src_t = clip.in_pt + (tf - clip.at) * clip.speed
+          img = ffmpeg_frame_image(p, src_t)
+          if img != C_NULL
+            push!(owned_frames, img)
+            predecoded[objectid(clip)] = img
+          end
+        elseif clip.kind == :image && !isempty(clip.src)
+          p = Media.resolve_path(clip.src, base_dir)
+          load_image!(cache, p)
+        end
+      end
+    end
+
+    provider = if frame_provider !== nothing
+      frame_provider
+    else
+      (clip::Cuts.Clip, _src_t::Real) -> get(predecoded, objectid(clip), Ptr{Skia.sk_image_t}(C_NULL))
+    end
+
+    bytes = with_compose_surface(cut.width, cut.height; backend=backend) do surface, canvas, gpu_ctx
+      Skia.sk_canvas_clear(canvas, 0x00000000)
+      draw_composition!(canvas, cut, t, (0.0, 0.0, Float64(cut.width), Float64(cut.height));
+                        frame_provider=provider, image_cache=cache, base_dir=base_dir, clear_bg=true)
+      _encode_surface_png(surface, gpu_ctx)
+    end
+    return _write_bytes_atomic(out_png, bytes)
   finally
     for img in owned_frames
       img != C_NULL && Skia.sk_image_unref(img)
     end
     clear!(cache)
-    Skia.sk_surface_unref(surface)
   end
 end
 
@@ -957,18 +1010,11 @@ Render a single `:text` clip or a `:captions` `CaptionCue` onto a transparent
 `abspath(out_png)`. Used by FFmpeg export for pixel-identical text/caption overlays.
 """
 function render_overlay_png(clip::Cuts.Clip, cut::Cuts.Cut, out_png::AbstractString;
-                            cue::Union{Nothing,Cuts.CaptionCue}=nothing)::String
+                            cue::Union{Nothing,Cuts.CaptionCue}=nothing,
+                            backend::Symbol=:auto)::String
   (cut.width > 0 && cut.height > 0) || error("Invalid cut dimensions: $(cut.width)x$(cut.height)")
 
-  info = Ref(Skia.sk_image_info_t(
-    C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL,
-    Int32(cut.width), Int32(cut.height),
-  ))
-  surface = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
-  surface == C_NULL && error("Failed to allocate Skia raster surface ($(cut.width)x$(cut.height))")
-
-  try
-    canvas = Skia.sk_surface_get_canvas(surface)
+  bytes = with_compose_surface(cut.width, cut.height; backend=backend) do surface, canvas, gpu_ctx
     Skia.sk_canvas_clear(canvas, 0x00000000)
     if clip.kind == :text
       draw_text_clip!(canvas, clip, cut)
@@ -978,10 +1024,9 @@ function render_overlay_png(clip::Cuts.Clip, cut::Cuts.Cut, out_png::AbstractStr
         draw_caption_clip!(canvas, clip, cut, target_cue.start; cue=target_cue)
       end
     end
-    return _save_surface_png(surface, out_png)
-  finally
-    Skia.sk_surface_unref(surface)
+    _encode_surface_png(surface, gpu_ctx)
   end
+  _write_bytes_atomic(out_png, bytes)
 end
 
 """

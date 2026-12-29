@@ -216,18 +216,20 @@ end
       @test maximum(pair_diffs) <= 2
       @test sum(pair_diffs) / length(pair_diffs) < 0.05
 
-      # Calling CPU raster pixels(frame) inside an active MetalSurface.with_surface callback
-      # must detect the canvas mismatch and fall back cleanly to CPU raster drawing.
+      # Calling pixels(frame) (both Metal and CPU fallback) inside an active MetalSurface.with_surface
+      # callback must work cleanly, and CPU raster inside Metal must detect the canvas mismatch.
       solo = Video((128px, 96px, 1s)) do t
         Scene(cam1, cyl, lamp1, samples=8, environment=(0.04, 0.05, 0.06), seed=77)
       end
       expected_px = pixels(solo[0s])
-      nested_px = MetalSurface.with_surface(Drawing.with_surface, 128, 96, :metal) do surf
+      expected_cpu_px = pixels(solo[0s]; backend=:cpu)
+      nested_px, nested_cpu_px = MetalSurface.with_surface(Drawing.with_surface, 128, 96, :metal) do surf
         @test MetalSurface.active_context[] != C_NULL
         @test MetalSurface.active_canvas[] == surf.canvas
-        pixels(solo[0s])
+        (pixels(solo[0s]), pixels(solo[0s]; backend=:cpu))
       end
       @test nested_px == expected_px
+      @test nested_cpu_px == expected_cpu_px
     end
   end
 end

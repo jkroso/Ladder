@@ -6,14 +6,16 @@
 @use "../video/video_draw" => Drawing
 @use "../video/video" Video
 @use "../video/plane" Plane RadialGradient Dot
+@use "../video/plane" => Planes
+@use "../video/compose" => Compose
 @use "../video/scene" Scene Camera Floor AreaLight Lathe Material
 @use "../video/scene" => Scenes
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/Units.jl" s
 @use "github.com/jkroso/UI.jl" Box width height background
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg send with_pool
-@use "github.com/jkroso/MiniFB.jl/skia" metal_device
-@use Colors: RGB
+@use "github.com/jkroso/MiniFB.jl/skia" metal_device metal_available
+@use Colors: RGB, red, green, blue
 
 @testset "Video export backend selection" begin
   raster = Drawing.with_surface
@@ -438,6 +440,60 @@ end
       finally
         msg(tex, "release")
       end
+    end
+  end
+end
+
+@testset "RadialGradient grain caching, Metal pixels, and still PNG export" begin
+  Planes.clear_grain_cache!()
+  @test isempty(Planes.GRAIN_IMAGES)
+
+  # Separate RadialGradient instances and repeated frames share one cached sk_image_t per grain level
+  g1 = RadialGradient((0, 0), 1, "#202020", "#202020", grain=0.08)
+  g2 = RadialGradient((0, 0), 1, "#394366", "#101529", grain=0.08)
+  g3 = RadialGradient((0, 0), 1, "#394366", "#101529", grain=0.16)
+  @test g1.grain == 0.08 && g2.grain == 0.08 && g3.grain == 0.16
+
+  film = Video((160px, 90px, 1s)) do t
+    Plane(width=160px, x=(0, 160), y=(0, 90),
+      RadialGradient((80, 45), 80, "#394366", "#101529", grain=0.08),
+      Dot((t < 0.5s ? 30 : 130, 45), r=12, colour="#ff5500", glow=false))
+  end
+
+  p_cpu = Drawing.pixels(film[0s]; backend=:cpu)
+  img_after_f0 = Planes.grain_image(0.08)
+  @test img_after_f0 != C_NULL
+  p_auto = Drawing.pixels(film[0s])
+  @test Planes.grain_image(0.08) == img_after_f0
+  _ = Drawing.pixels(film[0.6s])
+  @test Planes.grain_image(0.08) == img_after_f0
+  img_other = Planes.grain_image(0.16)
+  @test img_other != C_NULL && img_other != img_after_f0
+
+  # Metal pixels(frame) matches CPU raster output (exact interior colour + tiny AA mean diff)
+  @test size(p_auto) == size(p_cpu)
+  @test p_auto[46, 31] == p_cpu[46, 31]
+  mean_ch_diff = sum(abs(red(a) - red(b)) + abs(green(a) - green(b)) + abs(blue(a) - blue(b))
+                     for (a, b) in zip(p_auto, p_cpu)) / (3 * length(p_auto))
+  @test mean_ch_diff < 1 / 255
+
+  # Still PNG export via warm Metal offscreen surface matches CPU PNG export
+  if metal_available()
+    mktempdir() do dir
+      cpu_png = write(joinpath(dir, "still_cpu.png"), film[0s]; scale=1, backend=:cpu)
+      metal_png = write(joinpath(dir, "still_metal.png"), film[0s]; scale=1, backend=:metal)
+      auto_png = write(joinpath(dir, "still_auto.png"), film[0s]; scale=1)
+      @test read(metal_png, 4) == UInt8[0x89, 0x50, 0x4e, 0x47]
+      @test read(auto_png, 4) == UInt8[0x89, 0x50, 0x4e, 0x47]
+      wc, hc, bc = Compose.read_png_rgba(cpu_png)
+      wm, hm, bm = Compose.read_png_rgba(metal_png)
+      wa, ha, ba = Compose.read_png_rgba(auto_png)
+      @test (wc, hc) == (wm, hm) == (wa, ha) == (160, 90)
+      @test bm == ba
+      @test Compose.read_png_pixel(metal_png, 30, 45) == (0xff, 0x55, 0x00, 0xff)
+      diffs = abs.(Int.(bm) .- Int.(bc))
+      @test sum(diffs) / length(diffs) < 0.5
+      @test all(==(0xff), bm[4:4:end])
     end
   end
 end

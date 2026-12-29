@@ -279,43 +279,6 @@ function _turned(item::Object)::Int
   0
 end
 
-"Rotate a decoded `Skia.sk_image_t` clockwise by `turn` degrees (90, 180, or 270); takes ownership of `img`."
-function _rotate_image_upright(img::Ptr{Skia.sk_image_t}, turn::Int)::Ptr{Skia.sk_image_t}
-  (img == C_NULL || turn == 0) && return img
-  w = Int(Skia.sk_image_get_width(img))
-  h = Int(Skia.sk_image_get_height(img))
-  (w <= 0 || h <= 0) && return img
-
-  ow, oh = (turn == 90 || turn == 270) ? (h, w) : (w, h)
-  info = Ref(Skia.sk_image_info_t(
-    C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, Int32(ow), Int32(oh),
-  ))
-  surface = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
-  surface == C_NULL && return img
-
-  paint = Skia.sk_paint_new()
-  try
-    canvas = Skia.sk_surface_get_canvas(surface)
-    Skia.sk_canvas_save(canvas)
-    Skia.sk_canvas_translate(canvas, Float32(ow * 0.5), Float32(oh * 0.5))
-    Skia.sk_canvas_rotate_radians(canvas, Float32(turn * (pi / 180.0)))
-    Skia.sk_canvas_translate(canvas, Float32(-w * 0.5), Float32(-h * 0.5))
-    src_rect = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
-    dst_rect = Ref(Skia.sk_rect_t(0f0, 0f0, Float32(w), Float32(h)))
-    Skia.sk_canvas_draw_image_rect(canvas, img, src_rect, dst_rect, Ref(Compose.SAMPLING), paint, Skia.SRC_RECT_CONSTRAINT_FAST)
-    Skia.sk_canvas_restore(canvas)
-    out = Skia.sk_surface_make_image_snapshot(surface)
-    if out != C_NULL
-      Skia.sk_image_unref(img)
-      return out
-    end
-    return img
-  finally
-    Skia.sk_paint_delete(paint)
-    Skia.sk_surface_unref(surface)
-  end
-end
-
 """
 Dedicated macOS `AVPlayer` + `AVPlayerItemVideoOutput` wrapper for a single timeline clip.
 Degrades cleanly to a no-op stub on non-Apple platforms.

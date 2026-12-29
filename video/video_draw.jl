@@ -15,6 +15,8 @@
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/Units.jl" Time s QuantityRange
 @use "github.com/jkroso/UI.jl" Box width height Alignment describe draw GeometricUI
+@use "github.com/jkroso/UI.jl/Interface/objc" with_pool
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use Colors: RGBA
 @use "./video" Video Frame part seconds frame_count looked reach
 @use "./metal_surface" => MetalSurface
@@ -99,9 +101,11 @@ with_surface(f, w::Int, h::Int) = begin
 end
 
 "The pixels of the frame `f`, a row of the matrix for each row of the picture, with `scale` pixels to a px"
-pixels(f::Frame; scale::Real=1) = begin
+pixels(f::Frame; scale::Real=1, backend::Symbol=:auto) = begin
   w, h = pixel_size(f, scale)
-  raw = with_surface(surface -> bytes!(Vector{UInt8}(undef, 4w * h), surface, f, w, h), w, h)
+  raw = MetalSurface.with_surface(with_surface, w, h, backend) do surface
+    bytes!(Vector{UInt8}(undef, 4w * h), surface, f, w, h)
+  end
   [RGBA{Float32}(raw[4((r - 1) * w + c) - 3] / 255, raw[4((r - 1) * w + c) - 2] / 255, raw[4((r - 1) * w + c) - 1] / 255, raw[4((r - 1) * w + c)] / 255) for r in 1:h, c in 1:w]
 end
 
@@ -166,19 +170,49 @@ Base.getindex(v::Video, xs::Places, y::px, ts::Places) = along(v, xs, y, ts)
 
 # --- files -------------------------------------------------------------------------------
 
-"Write the frame `f` to `path` as a PNG picture, with `scale` pixels to a px"
-Base.write(path::AbstractString, f::Frame; scale::Real=2) = begin
-  endswith(lowercase(path), ".png") || error("A frame is written as a PNG picture, so give the file a name that ends in .png")
-  w, h = pixel_size(f, scale)
-  with_surface(w, h) do surface
-    ctx = Skia.sk_surface_get_canvas(surface)
-    paint_frame(ctx, f, w, h)
-    image = Skia.sk_surface_make_image_snapshot(surface)
-    encoded = Skia.sk_encode_png(C_NULL, image, Int32(6))
-    write(path, unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(encoded)), Skia.sk_data_get_size(encoded)))
-    Skia.sk_data_unref(encoded)
+function surface_png_bytes(surface::Ptr{Skia.sk_surface_t},
+                           gpu_ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
+  image = Skia.sk_surface_make_image_snapshot(surface)
+  image == C_NULL && error("Skia couldn't snapshot the frame")
+  encoded = Ptr{Skia.sk_data_t}(C_NULL)
+  try
+    encoded = Skia.sk_encode_png(gpu_ctx, image, Int32(6))
+    encoded == C_NULL && error("Skia couldn't encode the frame as PNG")
+    return copy(unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(encoded)), Skia.sk_data_get_size(encoded)))
+  finally
+    encoded != C_NULL && Skia.sk_data_unref(encoded)
     Skia.sk_image_unref(image)
   end
+end
+
+function encode_frame_png(f::Frame, w::Int, h::Int; backend::Symbol=:auto)::Vector{UInt8}
+  backend in (:auto, :metal, :cpu) || throw(ArgumentError("Use backend=:auto, :metal or :cpu"))
+  if backend != :cpu && MiniFBSkia.metal_available()
+    ran = Ref(false)
+    res = MiniFBSkia.with_metal_surface(w, h; srgb=false) do off
+      ran[] = true
+      ctx = MiniFBSkia.metal_offscreen_context()
+      with_pool() do
+        paint_frame(off.canvas, f, w, h)
+        surface_png_bytes(off.surface, ctx)
+      end
+    end
+    ran[] && return res
+    backend == :metal && error("Skia couldn't make a Metal surface of $w by $h pixels")
+  elseif backend == :metal
+    error("Metal offscreen surface is unavailable")
+  end
+  with_surface(w, h) do surface
+    paint_frame(Skia.sk_surface_get_canvas(surface), f, w, h)
+    surface_png_bytes(surface)
+  end
+end
+
+"Write the frame `f` to `path` as a PNG picture, with `scale` pixels to a px"
+Base.write(path::AbstractString, f::Frame; scale::Real=2, backend::Symbol=:auto) = begin
+  endswith(lowercase(path), ".png") || error("A frame is written as a PNG picture, so give the file a name that ends in .png")
+  w, h = pixel_size(f, scale)
+  write(path, encode_frame_png(f, w, h; backend))
   path
 end
 

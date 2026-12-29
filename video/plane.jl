@@ -190,36 +190,69 @@ abstract type Part end
 
 put(ctx, s::Spot, ::Nothing) = nothing
 
+const GRAIN_LOCK = ReentrantLock()
+const GRAIN_IMAGES = Dict{Float64,Ptr{Skia.sk_image_t}}()
+const GRAIN_CACHE_MAX = 32
+
+function clear_grain_cache!()
+  lock(GRAIN_LOCK) do
+    for img in values(GRAIN_IMAGES)
+      img != C_NULL && Skia.sk_image_unref(img)
+    end
+    empty!(GRAIN_IMAGES)
+  end
+  nothing
+end
+
+__init__() = (empty!(GRAIN_IMAGES); nothing)
+
+function grain_image_locked(level::Float64)::Ptr{Skia.sk_image_t}
+  cached = get(GRAIN_IMAGES, level, Ptr{Skia.sk_image_t}(C_NULL))
+  cached != C_NULL && return cached
+  # Overlay blends symmetrically around mid-grey. Seed the tile once so
+  # rebuilding a backdrop each frame doesn't make its texture flicker.
+  rng = Xoshiro(17)
+  tile = [round(UInt8, 127.5 + 127.5 * level * (rand(rng) - rand(rng))) for _ in 1:256^2]
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_GRAY_8, Skia.SK_ALPHA_TYPE_OPAQUE, 256, 256))
+  data = GC.@preserve tile Skia.sk_data_new_with_copy(pointer(tile), Csize_t(sizeof(tile)))
+  data == C_NULL && error("Skia couldn't copy the grain tile")
+  image = Skia.sk_image_new_raster_data(info, data, Csize_t(256))
+  Skia.sk_data_unref(data)
+  image == C_NULL && error("Skia couldn't make the grain tile")
+  if length(GRAIN_IMAGES) >= GRAIN_CACHE_MAX
+    for old in values(GRAIN_IMAGES)
+      old != C_NULL && Skia.sk_image_unref(old)
+    end
+    empty!(GRAIN_IMAGES)
+  end
+  GRAIN_IMAGES[level] = image
+  image
+end
+
+grain_image(level::Real) = lock(() -> grain_image_locked(Float64(level)), GRAIN_LOCK)
+
 "Fill the plane from centre to radius. A little grain softens banding on opaque backgrounds."
 struct RadialGradient <: Part
   centre::Tuple{Float64,Float64}
   radius::Float64
   colours::Vector{UInt32}
-  grain::Vector{UInt8}
+  grain::Float64
   function RadialGradient(centre, radius, colours...; opacity=1, grain=0)
     radius > 0 && length(colours) >= 2 || throw(ArgumentError("A radial gradient needs a positive radius and at least two colours"))
     0 <= grain <= 1 || throw(ArgumentError("Grain must be between 0 and 1"))
     stops = UInt32[sk_color(shade(c, opacity)) for c in colours]
     grain > 0 && any(c -> c >> 24 != 255, stops) && throw(ArgumentError("Grain requires opaque gradient colours"))
-    # Overlay blends symmetrically around mid-grey. Seed the tile once so
-    # rebuilding a backdrop each frame doesn't make its texture flicker.
-    grain == 0 && return new(centre, radius, stops, UInt8[])
-    rng = Xoshiro(17)
-    tile = [round(UInt8, 127.5 + 127.5grain*(rand(rng)-rand(rng))) for _ in 1:256^2]
-    new(centre, radius, stops, tile)
+    new(centre, radius, stops, Float64(grain))
   end
 end
 
-function textured(shader, tile)
-  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_GRAY_8, Skia.SK_ALPHA_TYPE_OPAQUE, 256, 256))
-  data = GC.@preserve tile Skia.sk_data_new_with_copy(pointer(tile), Csize_t(sizeof(tile)))
-  image = Skia.sk_image_new_raster_data(info, data, Csize_t(256))
-  Skia.sk_data_unref(data)
-  image == C_NULL && error("Skia couldn't make the grain tile")
+function textured(shader, level::Float64)
   repeat = Skia.sk_tile_mode_t(1)
   sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0,0), Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
-  noise = Skia.sk_image_make_shader(image, repeat, repeat, sampling, C_NULL)
-  Skia.sk_image_unref(image)
+  noise = lock(GRAIN_LOCK) do
+    image = grain_image_locked(level)
+    Skia.sk_image_make_shader(image, repeat, repeat, sampling, C_NULL)
+  end
   noise == C_NULL && error("Skia couldn't tile the grain")
   result = Skia.sk_shader_new_blend(Skia.SK_BLEND_MODE_OVERLAY, shader, noise)
   Skia.sk_shader_unref(noise)
@@ -238,7 +271,7 @@ function put(ctx, s::Spot, g::RadialGradient)
   paint = Skia.sk_paint_new()
   Skia.sk_canvas_save(ctx)
   try
-    if !isempty(g.grain)
+    if g.grain > 0
       blended = textured(shader, g.grain)
       Skia.sk_shader_unref(shader)
       shader = blended
