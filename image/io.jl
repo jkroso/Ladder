@@ -504,26 +504,28 @@ function _encode_via_macos(png_bytes::Vector{UInt8}, uti::AbstractString; qualit
 end
 
 "Encode a `Ptr{Skia.sk_image_t}` into bytes for `format` (`png`, `jpg`, `webp`, `heic`, `tiff`, `bmp`)."
-function encode_skimage(img::Ptr{Skia.sk_image_t}, format::AbstractString="png"; quality::Integer=90)::Vector{UInt8}
+function encode_skimage(img::Ptr{Skia.sk_image_t}, format::AbstractString="png";
+                        quality::Integer=90,
+                        ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
   img == C_NULL && error("Cannot encode null SkImage.")
   fmt = lstrip(lowercase(strip(String(format))), '.')
   q = clamp(Int(quality), 1, 100)
   if fmt == "png"
-    return _skdata_to_bytes(Skia.sk_encode_png(C_NULL, img, Int32(6)))
+    return _skdata_to_bytes(Skia.sk_encode_png(ctx, img, Int32(6)))
   elseif fmt == "jpg" || fmt == "jpeg"
-    return _skdata_to_bytes(Skia.sk_encode_jpeg(C_NULL, img, Int32(q)))
+    return _skdata_to_bytes(Skia.sk_encode_jpeg(ctx, img, Int32(q)))
   elseif fmt == "webp"
-    return _skdata_to_bytes(Skia.sk_encode_webp(C_NULL, img, Float32(q), q < 100))
+    return _skdata_to_bytes(Skia.sk_encode_webp(ctx, img, Float32(q), q < 100))
   elseif fmt == "heic" || fmt == "heif"
-    png = _skdata_to_bytes(Skia.sk_encode_png(C_NULL, img, Int32(1)))
+    png = _skdata_to_bytes(Skia.sk_encode_png(ctx, img, Int32(1)))
     out = _encode_via_macos(png, "public.heic"; quality=q)
     !isempty(out) && return out
     error("macOS HEIC encoding is unavailable on this machine.")
   elseif fmt == "tif" || fmt == "tiff"
-    png = _skdata_to_bytes(Skia.sk_encode_png(C_NULL, img, Int32(1)))
+    png = _skdata_to_bytes(Skia.sk_encode_png(ctx, img, Int32(1)))
     return _encode_via_macos(png, "public.tiff"; quality=q)
   elseif fmt == "bmp"
-    png = _skdata_to_bytes(Skia.sk_encode_png(C_NULL, img, Int32(1)))
+    png = _skdata_to_bytes(Skia.sk_encode_png(ctx, img, Int32(1)))
     return _encode_via_macos(png, "com.microsoft.bmp"; quality=q)
   else
     error("Unsupported export format '$format' (supported: png, jpg, webp, heic, tiff, bmp).")
@@ -571,12 +573,13 @@ function read_rgba_pixel(img::Ptr{Skia.sk_image_t}, x::Integer, y::Integer)::Uni
   (UInt8(v & 0xff), UInt8((v >> 8) & 0xff), UInt8((v >> 16) & 0xff), UInt8((v >> 24) & 0xff))
 end
 
-"Construct a `Skia.sk_image_t` from raw RGBA8888 unpremultiplied bytes (caller unrefs)."
-function skimage_from_rgba(buf::Vector{UInt8}, w::Integer, h::Integer)::Ptr{Skia.sk_image_t}
+"Construct a `Skia.sk_image_t` from raw RGBA8888 bytes (caller unrefs)."
+function skimage_from_rgba(buf::Vector{UInt8}, w::Integer, h::Integer; premul::Bool=false)::Ptr{Skia.sk_image_t}
   ww, hh = Int(w), Int(h)
   length(buf) == 4 * ww * hh || error("RGBA buffer length mismatch.")
+  at = premul ? Skia.SK_ALPHA_TYPE_PREMUL : Skia.SK_ALPHA_TYPE_UNPREMUL
   info = Ref(Skia.sk_image_info_t(
-    C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_UNPREMUL,
+    C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, at,
     Int32(ww), Int32(hh),
   ))
   data = GC.@preserve buf Skia.sk_data_new_with_copy(pointer(buf), Csize_t(length(buf)))

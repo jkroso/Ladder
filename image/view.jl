@@ -13,6 +13,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress KeyRelease MouseMove Typed onkey onmouse onscroll ontype onfiledrop flt
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode Image Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI WrapMode describe reuse! window_of focus theme handled draw rect cursor redraw_in! MouseScroll Pinch onpinch with_clip ishovered show_tooltip! hide_tooltip! drag_window! skia_font Icon click_starts! click_ends!
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue, alpha
@@ -805,13 +806,32 @@ function _ensure_finalizer!(v::ImageView)
   nothing
 end
 
-function _ensure_preview!(v::ImageView; before::Bool=false)::Ptr{Skia.sk_image_t}
+function _is_metal_window_canvas(canvas::Ptr{Skia.sk_canvas_t})::Bool
+  gctx = MiniFBSkia.current_gpu_ctx[]
+  (gctx != C_NULL && MiniFBSkia.is_metal_context(gctx)) || return false
+  gctx == MiniFBSkia.metal_window_context() || return false
+  surf = Skia.sk_canvas_get_surface(canvas)
+  surf != C_NULL && any(g -> g.backend === :metal && g.context == gctx && (g.surface == surf || g.retained == surf),
+                        values(MiniFBSkia.gpus))
+end
+
+_preview_is_gpu(v::ImageView)::Bool = v.preview_key !== nothing && v.preview_key[4] === true
+
+function _ensure_preview!(v::ImageView; before::Bool=false, gpu::Union{Nothing,Bool}=nothing)::Ptr{Skia.sk_image_t}
   doc = ensure_loaded!(v)
   doc === nothing && return Ptr{Skia.sk_image_t}(C_NULL)
   _ensure_finalizer!(v)
   apply_crop = v.tool !== :crop
-  key = (doc.version, apply_crop, v.path)
   if before
+    gpu_mode = if gpu !== nothing
+      gpu
+    elseif v.before_key !== nothing && v.before_img != C_NULL &&
+           v.before_key[1] == doc.version && v.before_key[2] == apply_crop && v.before_key[3] == v.path
+      v.before_key[4]
+    else
+      false
+    end
+    key = (doc.version, apply_crop, v.path, gpu_mode)
     if v.before_key == key && v.before_img != C_NULL
       return v.before_img
     end
@@ -820,10 +840,19 @@ function _ensure_preview!(v::ImageView; before::Bool=false)::Ptr{Skia.sk_image_t
     v.before_key = nothing
     old != C_NULL && Skia.sk_image_unref(old)
     v.before_img = Render.render_art_to_skimage(doc.art; base_dir=base_dir(v), image_cache=v.img_cache,
-                                                apply_crop=apply_crop, skip_edits=true)
+                                                apply_crop=apply_crop, skip_edits=true, keep_gpu=gpu_mode)
     v.before_key = key
     return v.before_img
   else
+    gpu_mode = if gpu !== nothing
+      gpu
+    elseif v.preview_key !== nothing && v.preview_img != C_NULL &&
+           v.preview_key[1] == doc.version && v.preview_key[2] == apply_crop && v.preview_key[3] == v.path
+      v.preview_key[4]
+    else
+      false
+    end
+    key = (doc.version, apply_crop, v.path, gpu_mode)
     if v.preview_key == key && v.preview_img != C_NULL
       return v.preview_img
     end
@@ -832,7 +861,7 @@ function _ensure_preview!(v::ImageView; before::Bool=false)::Ptr{Skia.sk_image_t
     v.preview_key = nothing
     old != C_NULL && Skia.sk_image_unref(old)
     v.preview_img = Render.render_art_to_skimage(doc.art; base_dir=base_dir(v), image_cache=v.img_cache,
-                                                 apply_crop=apply_crop, skip_edits=false)
+                                                 apply_crop=apply_crop, skip_edits=false, keep_gpu=gpu_mode)
     v.preview_key = key
     return v.preview_img
   end
@@ -847,7 +876,7 @@ function _ensure_rgba_cache!(v::ImageView)
   end
   img = _ensure_preview!(v; before=false)
   img == C_NULL && return (UInt8[], 0, 0)
-  buf, w, h = ImageIO.read_rgba_bytes(img)
+  buf, w, h = Render.read_skimage_rgba(img; use_window_ctx=_preview_is_gpu(v))
   v.rgba_buf = buf
   v.rgba_size = (w, h)
   v.rgba_key = key
@@ -868,7 +897,7 @@ function _ensure_histogram!(v::ImageView)
   # Downscale the already-rendered preview when available (cropped view) instead of re-compositing all layers at full res
   rgba = if v.tool !== :crop
     img = _ensure_preview!(v; before=false)
-    img == C_NULL ? UInt8[] : Render.downscale_rgba(img, 256)[1]
+    img == C_NULL ? UInt8[] : Render.downscale_rgba(img, 256; use_window_ctx=_preview_is_gpu(v))[1]
   else
     Render.render_art_rgba(doc.art; base_dir=base_dir(v), image_cache=v.img_cache, max_side=256)[1]
   end
@@ -1534,7 +1563,8 @@ function draw(canvas, _size, box::ConcreteRect, s::CanvasStage)
     Render.draw_checkerboard!(canvas, (ix, iy, dw, dh); cell=10.0)
 
     # Draw composite (and optional Before / Split compare)
-    main_img = _ensure_preview!(v; before=v.peek_before)
+    gpu_mode = _is_metal_window_canvas(canvas)
+    main_img = _ensure_preview!(v; before=v.peek_before, gpu=gpu_mode)
     if main_img != C_NULL
       paint = Skia.sk_paint_new()
       try
@@ -1559,7 +1589,7 @@ function draw(canvas, _size, box::ConcreteRect, s::CanvasStage)
     end
 
     if v.compare_split && !v.peek_before
-      before_img = _ensure_preview!(v; before=true)
+      before_img = _ensure_preview!(v; before=true, gpu=gpu_mode)
       split_x = ix + dw * clamp(v.split_pos, 0.05, 0.95)
       if before_img != C_NULL
         Skia.sk_canvas_save(canvas)
@@ -1951,7 +1981,7 @@ function onkey(s::CanvasStage, e::KeyPress{Keys.mouse_left})
       if rw > 0 && rh > 0
         sx_px = clamp(round(Int, cx - (doc.art.crop === nothing ? 0.0 : doc.art.crop[1])), 0, rw - 1)
         sy_px = clamp(round(Int, cy - (doc.art.crop === nothing ? 0.0 : doc.art.crop[2])), 0, rh - 1)
-        px4 = ImageIO.read_rgba_pixel(img, sx_px, sy_px)
+        px4 = Render.read_skimage_pixel(img, sx_px, sy_px; use_window_ctx=_preview_is_gpu(v))
         if px4 !== nothing
           r, g, b, _ = px4
           hex = Filters.rgba_to_hex(px4)
@@ -1979,7 +2009,7 @@ function onmouse(s::CanvasStage, e::MouseMove)
     if v.tool === :eyedropper
       img = _ensure_preview!(v; before=false)
       if img != C_NULL
-        px4 = ImageIO.read_rgba_pixel(img, v.hover_xy[1], v.hover_xy[2])
+        px4 = Render.read_skimage_pixel(img, v.hover_xy[1], v.hover_xy[2]; use_window_ctx=_preview_is_gpu(v))
         if px4 !== nothing
           v.hover_hex = Filters.rgba_to_hex(px4)
         end

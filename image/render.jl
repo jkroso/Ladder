@@ -5,8 +5,10 @@
 # using the exact same rendering path for preview and export.
 
 @use Skia
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/UI.jl/Interface/fonts" skia_font weight_name
+@use "github.com/jkroso/UI.jl/Interface/objc" with_pool
 @use "./doc" => Docs
 @use "./io" => ImageIO
 @use "./filters" => Filters
@@ -16,6 +18,13 @@ const SAMPLING_LINEAR = Skia.sk_sampling_options_t(
   Skia.sk_cubic_resampler_t(0f0, 0f0),
   Skia.SK_FILTER_MODE_LINEAR,
   Skia.SK_MIPMAP_MODE_LINEAR,
+)
+
+const SAMPLING_NEAREST = Skia.sk_sampling_options_t(
+  Int32(0), false,
+  Skia.sk_cubic_resampler_t(0f0, 0f0),
+  Skia.SK_FILTER_MODE_NEAREST,
+  Skia.SK_MIPMAP_MODE_NONE,
 )
 
 const DEFAULT_FONT = "Helvetica Neue"
@@ -32,6 +41,53 @@ function _make_raster_surface(w::Int, h::Int)::Ptr{Skia.sk_surface_t}
   surf = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
   surf == C_NULL && error("Failed to allocate Skia raster surface ($(ww)x$(hh))")
   surf
+end
+
+"""
+Run `f(surface, canvas, gpu_ctx, off)` on a Metal GPU surface when available,
+falling back cleanly to a CPU raster surface (`gpu_ctx == C_NULL`, `off === nothing`).
+"""
+function with_art_surface(f, w::Int, h::Int; backend::Symbol=:auto, use_window_ctx::Bool=false)
+  backend in (:auto, :metal, :cpu) || throw(ArgumentError("Use backend=:auto, :metal or :cpu"))
+  ww = max(1, w)
+  hh = max(1, h)
+  if backend != :cpu && MiniFBSkia.metal_available()
+    ran = Ref(false)
+    res = MiniFBSkia.with_metal_surface(ww, hh; srgb=false, use_window_ctx=use_window_ctx) do off
+      ran[] = true
+      ctx = use_window_ctx ? MiniFBSkia.metal_window_context() : MiniFBSkia.metal_offscreen_context()
+      with_pool() do
+        f(off.surface, off.canvas, ctx, off)
+      end
+    end
+    ran[] && return res
+    backend == :metal && error("Failed to allocate Metal offscreen surface ($(ww)x$(hh))")
+  elseif backend == :metal
+    error("Metal offscreen surface is unavailable")
+  end
+
+  surf = _make_raster_surface(ww, hh)
+  try
+    return f(surf, Skia.sk_surface_get_canvas(surf), Ptr{Skia.gr_direct_context_t}(C_NULL), nothing)
+  finally
+    Skia.sk_surface_unref(surf)
+  end
+end
+
+function _read_surface_rgba(surface::Ptr{Skia.sk_surface_t}, off, w::Int, h::Int)::Tuple{Vector{UInt8},Int,Int}
+  if off !== nothing
+    buf = Vector{UInt8}(undef, 4 * w * h)
+    ok = MiniFBSkia.metal_offscreen_read!(off, buf; premul=false)
+    ok || error("Failed to read RGBA pixels from Metal offscreen surface ($(w)x$(h)).")
+    return (buf, w, h)
+  end
+  snap = Skia.sk_surface_make_image_snapshot(surface)
+  snap == C_NULL && error("Failed to snapshot Skia raster surface ($(w)x$(h)).")
+  try
+    return ImageIO.read_rgba_bytes(snap)
+  finally
+    Skia.sk_image_unref(snap)
+  end
 end
 
 _skrect(x::Real, y::Real, w::Real, h::Real) =
@@ -292,25 +348,22 @@ function _draw_image_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer, cw::In
 end
 
 function _draw_adjust_layer!(surface::Ptr{Skia.sk_surface_t}, canvas::Ptr{Skia.sk_canvas_t},
-                             l::Docs.Layer, cw::Int, ch::Int)
+                             l::Docs.Layer, cw::Int, ch::Int, off=nothing)
   adj = l.adjust
   Docs.is_default(adj) && return nothing
 
-  # Snapshot current composite below this adjustment layer
-  snap = Skia.sk_surface_make_image_snapshot(surface)
-  snap == C_NULL && return nothing
-  working = snap
-
+  # Snapshot current composite below this adjustment layer (or read RGBA for non-linear tone LUT)
+  working = Ptr{Skia.sk_image_t}(C_NULL)
   try
     # 1. Optional non-linear highlights / shadows / vibrance LUT pass
     if Filters.needs_tone_pass(adj)
-      rgba, w, h = ImageIO.read_rgba_bytes(working)
+      rgba, w, h = _read_surface_rgba(surface, off, cw, ch)
       Filters.apply_tone_pass!(rgba, adj)
-      toned = ImageIO.skimage_from_rgba(rgba, w, h)
-      if toned != C_NULL
-        working !== snap && Skia.sk_image_unref(working)
-        working = toned
-      end
+      working = ImageIO.skimage_from_rgba(rgba, w, h)
+      working == C_NULL && return nothing
+    else
+      working = Skia.sk_surface_make_image_snapshot(surface)
+      working == C_NULL && return nothing
     end
 
     # 2. Draw filtered snapshot back with color matrix + sharpen convolution
@@ -371,14 +424,13 @@ function _draw_adjust_layer!(surface::Ptr{Skia.sk_surface_t}, canvas::Ptr{Skia.s
       end
     end
   finally
-    working !== snap && Skia.sk_image_unref(working)
-    Skia.sk_image_unref(snap)
+    working != C_NULL && Skia.sk_image_unref(working)
   end
   nothing
 end
 
 function _draw_effect_layer!(surface::Ptr{Skia.sk_surface_t}, canvas::Ptr{Skia.sk_canvas_t},
-                             l::Docs.Layer, cw::Int, ch::Int)
+                             l::Docs.Layer, cw::Int, ch::Int, off=nothing)
   ek = lowercase(l.effect_kind)
   if ek == "solid"
     paint = Skia.sk_paint_new()
@@ -393,10 +445,10 @@ function _draw_effect_layer!(surface::Ptr{Skia.sk_surface_t}, canvas::Ptr{Skia.s
     return nothing
   end
 
-  snap = Skia.sk_surface_make_image_snapshot(surface)
-  snap == C_NULL && return nothing
-  try
-    if ek == "blur"
+  if ek == "blur"
+    snap = Skia.sk_surface_make_image_snapshot(surface)
+    snap == C_NULL && return nothing
+    try
       sigma = Float32(max(0.5, l.effect_amount * 0.5))
       paint = Skia.sk_paint_new()
       blur = Skia.sk_imagefilter_new_blur(sigma, sigma, Skia.SK_TILE_MODE_CLAMP, C_NULL, C_NULL)
@@ -408,23 +460,23 @@ function _draw_effect_layer!(surface::Ptr{Skia.sk_surface_t}, canvas::Ptr{Skia.s
         blur != C_NULL && Skia.sk_imagefilter_unref(blur)
         Skia.sk_paint_delete(paint)
       end
-    elseif ek == "pixelate"
-      rgba, w, h = ImageIO.read_rgba_bytes(snap)
-      Filters.pixelate_rgba!(rgba, w, h, max(2, round(Int, l.effect_amount)))
-      pix_img = ImageIO.skimage_from_rgba(rgba, w, h)
-      if pix_img != C_NULL
-        paint = Skia.sk_paint_new()
-        try
-          Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
-          _draw_img_rect!(canvas, pix_img, _skrect(0, 0, cw, ch), paint)
-        finally
-          Skia.sk_paint_delete(paint)
-          Skia.sk_image_unref(pix_img)
-        end
+    finally
+      Skia.sk_image_unref(snap)
+    end
+  elseif ek == "pixelate"
+    rgba, w, h = _read_surface_rgba(surface, off, cw, ch)
+    Filters.pixelate_rgba!(rgba, w, h, max(2, round(Int, l.effect_amount)))
+    pix_img = ImageIO.skimage_from_rgba(rgba, w, h)
+    if pix_img != C_NULL
+      paint = Skia.sk_paint_new()
+      try
+        Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
+        _draw_img_rect!(canvas, pix_img, _skrect(0, 0, cw, ch), paint)
+      finally
+        Skia.sk_paint_delete(paint)
+        Skia.sk_image_unref(pix_img)
       end
     end
-  finally
-    Skia.sk_image_unref(snap)
   end
   nothing
 end
@@ -697,7 +749,7 @@ end
 
 function _draw_single_layer!(surface::Ptr{Skia.sk_surface_t}, canvas::Ptr{Skia.sk_canvas_t},
                              l::Docs.Layer, cw::Int, ch::Int,
-                             cache::ImageIO.ImageCache, base_dir::AbstractString)
+                             cache::ImageIO.ImageCache, base_dir::AbstractString, off=nothing)
   l.on || return nothing
   op = clamp(l.opacity, 0.0, 1.0)
   op <= 1e-4 && return nothing
@@ -727,9 +779,9 @@ function _draw_single_layer!(surface::Ptr{Skia.sk_surface_t}, canvas::Ptr{Skia.s
     elseif l.kind === :image
       _draw_image_layer!(canvas, l, cw, ch, cache, base_dir)
     elseif l.kind === :adjust
-      _draw_adjust_layer!(surface, canvas, l, cw, ch)
+      _draw_adjust_layer!(surface, canvas, l, cw, ch, off)
     elseif l.kind === :effect
-      _draw_effect_layer!(surface, canvas, l, cw, ch)
+      _draw_effect_layer!(surface, canvas, l, cw, ch, off)
     elseif l.kind === :shape
       _draw_shape_layer!(canvas, l)
     elseif l.kind === :text
@@ -772,116 +824,202 @@ end
 # --- full composition & export entry points ------------------------------------------
 
 """
-Render `art` into an owned offscreen `Ptr{Skia.sk_image_t}` (caller must unref).
-- `apply_crop=true` applies `art.crop`, `art.rotate`, and `art.flip_h`/`art.flip_v`.
-- `skip_edits=true` renders only the bottom base `:image` layer (for Before/After compare).
-- `max_side > 0` downscales proportionally so `max(w, h) <= max_side`.
+Composite `art` (and optional crop/rotate/flip/downscale pass) onto a single
+Metal or CPU Skia surface and invoke `f(surface, gpu_ctx, off, w, h)` while the
+surface and context remain live.
 """
-function render_art_to_skimage(art::Docs.Art;
-                               base_dir::AbstractString="",
-                               image_cache::Union{Nothing,ImageIO.ImageCache}=nothing,
-                               apply_crop::Bool=true,
-                               skip_edits::Bool=false,
-                               max_side::Int=0)::Ptr{Skia.sk_image_t}
+function _render_art_on_surface(f, art::Docs.Art;
+                                base_dir::AbstractString="",
+                                image_cache::Union{Nothing,ImageIO.ImageCache}=nothing,
+                                apply_crop::Bool=true,
+                                skip_edits::Bool=false,
+                                max_side::Int=0,
+                                backend::Symbol=:auto,
+                                use_window_ctx::Bool=false)
   cw = max(1, art.width)
   ch = max(1, art.height)
   owned_cache = image_cache === nothing
   cache = owned_cache ? ImageIO.ImageCache() : image_cache
 
-  base_surf = _make_raster_surface(cw, ch)
-  base_img = Ptr{Skia.sk_image_t}(C_NULL)
-  try
-    canvas = Skia.sk_surface_get_canvas(base_surf)
-    bg_col = Filters.rgba_to_skcolor(Filters.parse_hex_rgba(art.bg, (0x00, 0x00, 0x00, 0x00)))
-    Skia.sk_canvas_clear(canvas, bg_col)
-
-    if skip_edits
-      # Before view: draw only the first visible image layer without masks/shadows
-      idx = findfirst(l -> l.kind === :image, art.layers)
-      if idx !== nothing
-        orig = Docs.clone_layer(art.layers[idx])
-        orig.on = true
-        orig.mask = Docs.Mask()
-        orig.shadow = Docs.DropShadow()
-        orig.radius = 0.0
-        _draw_single_layer!(base_surf, canvas, orig, cw, ch, cache, base_dir)
-      end
-    else
-      for l in art.layers
-        _draw_single_layer!(base_surf, canvas, l, cw, ch, cache, base_dir)
-      end
-    end
-
-    base_img = Skia.sk_surface_make_image_snapshot(base_surf)
-    base_img == C_NULL && error("Failed to snapshot rendered Art surface.")
-  finally
-    Skia.sk_surface_unref(base_surf)
-    owned_cache && ImageIO.clear!(cache)
-  end
-
-  # Determine crop, transform, and optional downscaling
   has_xform = apply_crop && (art.crop !== nothing || abs(art.rotate) > 1e-6 || art.flip_h || art.flip_v)
   ow, oh = apply_crop ? Docs.output_size(art) : (cw, ch)
   scale = (max_side > 0 && max(ow, oh) > max_side) ? (max_side / max(ow, oh)) : 1.0
   fw = max(1, round(Int, ow * scale))
   fh = max(1, round(Int, oh * scale))
 
-  if !has_xform && scale >= 0.9999
-    return base_img
-  end
-
-  out_surf = _make_raster_surface(fw, fh)
   try
-    oc = Skia.sk_surface_get_canvas(out_surf)
-    bg_col = Filters.rgba_to_skcolor(Filters.parse_hex_rgba(art.bg, (0x00, 0x00, 0x00, 0x00)))
-    Skia.sk_canvas_clear(oc, bg_col)
+    return with_art_surface(cw, ch; backend=backend, use_window_ctx=use_window_ctx) do base_surf, canvas, gpu_ctx, base_off
+      bg_col = Filters.rgba_to_skcolor(Filters.parse_hex_rgba(art.bg, (0x00, 0x00, 0x00, 0x00)))
+      Skia.sk_canvas_clear(canvas, bg_col)
 
-    Skia.sk_canvas_save(oc)
-    cx, cy, r_w, r_h = if apply_crop && art.crop !== nothing
-      art.crop
-    else
-      (0.0, 0.0, Float64(cw), Float64(ch))
+      if skip_edits
+        # Before view: draw only the first visible image layer without masks/shadows
+        idx = findfirst(l -> l.kind === :image, art.layers)
+        if idx !== nothing
+          orig = Docs.clone_layer(art.layers[idx])
+          orig.on = true
+          orig.mask = Docs.Mask()
+          orig.shadow = Docs.DropShadow()
+          orig.radius = 0.0
+          _draw_single_layer!(base_surf, canvas, orig, cw, ch, cache, base_dir, base_off)
+        end
+      else
+        for l in art.layers
+          _draw_single_layer!(base_surf, canvas, l, cw, ch, cache, base_dir, base_off)
+        end
+      end
+
+      if !has_xform && scale >= 0.9999
+        return f(base_surf, gpu_ctx, base_off, cw, ch)
+      end
+
+      base_img = Skia.sk_surface_make_image_snapshot(base_surf)
+      base_img == C_NULL && error("Failed to snapshot rendered Art surface.")
+      # Keep second pass on the exact same backend & Metal GrDirectContext (GPU-to-GPU)
+      out_backend = base_off === nothing ? :cpu : :metal
+      try
+        return with_art_surface(fw, fh; backend=out_backend, use_window_ctx=use_window_ctx) do out_surf, oc, out_gpu_ctx, out_off
+          Skia.sk_canvas_clear(oc, bg_col)
+          Skia.sk_canvas_save(oc)
+          cx, cy, r_w, r_h = if apply_crop && art.crop !== nothing
+            art.crop
+          else
+            (0.0, 0.0, Float64(cw), Float64(ch))
+          end
+
+          # Map cropped region into output surface center with rotation & flip
+          Skia.sk_canvas_translate(oc, Float32(fw * 0.5), Float32(fh * 0.5))
+          Skia.sk_canvas_scale(oc, Float32(scale), Float32(scale))
+          if apply_crop
+            (art.flip_h || art.flip_v) && Skia.sk_canvas_scale(oc, art.flip_h ? -1.0f0 : 1.0f0, art.flip_v ? -1.0f0 : 1.0f0)
+            abs(art.rotate) > 1e-6 && Skia.sk_canvas_rotate_radians(oc, Float32(deg2rad(art.rotate)))
+          end
+
+          paint = Skia.sk_paint_new()
+          try
+            Skia.sk_paint_set_antialias(paint, true)
+            _draw_img_rect!(oc, base_img, _skrect(-r_w * 0.5, -r_h * 0.5, r_w, r_h), paint;
+                            src_rect=_skrect(cx, cy, r_w, r_h))
+          finally
+            Skia.sk_paint_delete(paint)
+          end
+          Skia.sk_canvas_restore(oc)
+          return f(out_surf, out_gpu_ctx, out_off, fw, fh)
+        end
+      finally
+        Skia.sk_image_unref(base_img)
+      end
     end
+  finally
+    owned_cache && ImageIO.clear!(cache)
+  end
+end
 
-    # Map cropped region into output surface center with rotation & flip
-    Skia.sk_canvas_translate(oc, Float32(fw * 0.5), Float32(fh * 0.5))
-    Skia.sk_canvas_scale(oc, Float32(scale), Float32(scale))
-    if apply_crop
-      (art.flip_h || art.flip_v) && Skia.sk_canvas_scale(oc, art.flip_h ? -1.0f0 : 1.0f0, art.flip_v ? -1.0f0 : 1.0f0)
-      abs(art.rotate) > 1e-6 && Skia.sk_canvas_rotate_radians(oc, Float32(deg2rad(art.rotate)))
+"""
+Render `art` into an owned `Ptr{Skia.sk_image_t}` (caller must unref).
+- `apply_crop=true` applies `art.crop`, `art.rotate`, and `art.flip_h`/`art.flip_v`.
+- `skip_edits=true` renders only the bottom base `:image` layer (for Before/After compare).
+- `max_side > 0` downscales proportionally so `max(w, h) <= max_side`.
+- `keep_gpu=true` returns a Metal GPU-resident `SkImage` on the window context (main thread only)
+  when Metal is available; `keep_gpu=false` (default) materializes a portable raster `SkImage`.
+"""
+function render_art_to_skimage(art::Docs.Art;
+                               base_dir::AbstractString="",
+                               image_cache::Union{Nothing,ImageIO.ImageCache}=nothing,
+                               apply_crop::Bool=true,
+                               skip_edits::Bool=false,
+                               max_side::Int=0,
+                               backend::Symbol=:auto,
+                               keep_gpu::Bool=false,
+                               use_window_ctx::Bool=keep_gpu)::Ptr{Skia.sk_image_t}
+  _render_art_on_surface(art; base_dir, image_cache, apply_crop, skip_edits, max_side,
+                         backend, use_window_ctx) do surf, _, off, w, h
+    if off !== nothing && !keep_gpu
+      buf = Vector{UInt8}(undef, 4 * w * h)
+      ok = MiniFBSkia.metal_offscreen_read!(off, buf; premul=true)
+      ok || error("Failed to read RGBA pixels from Metal offscreen surface ($(w)x$(h)).")
+      img = ImageIO.skimage_from_rgba(buf, w, h; premul=true)
+      img == C_NULL && error("Failed to construct raster SkImage from Metal render ($(w)x$(h)).")
+      return img
     end
+    img = Skia.sk_surface_make_image_snapshot(surf)
+    img == C_NULL && error("Failed to snapshot rendered Art surface.")
+    return img
+  end
+end
 
+"Read unpremultiplied RGBA8888 bytes `(rgba, w, h)` from either a raster or Metal GPU `SkImage`."
+function read_skimage_rgba(img::Ptr{Skia.sk_image_t}; use_window_ctx::Bool=false)::Tuple{Vector{UInt8},Int,Int}
+  img == C_NULL && return (UInt8[], 0, 0)
+  use_window_ctx || return ImageIO.read_rgba_bytes(img)
+  iw = Int(Skia.sk_image_get_width(img))
+  ih = Int(Skia.sk_image_get_height(img))
+  (iw > 0 && ih > 0) || return (UInt8[], 0, 0)
+  with_art_surface(iw, ih; backend=:metal, use_window_ctx=true) do surf, c, _, off
+    Skia.sk_canvas_clear(c, UInt32(0))
     paint = Skia.sk_paint_new()
     try
-      Skia.sk_paint_set_antialias(paint, true)
-      _draw_img_rect!(oc, base_img, _skrect(-r_w * 0.5, -r_h * 0.5, r_w, r_h), paint;
-                      src_rect=_skrect(cx, cy, r_w, r_h))
+      Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
+      sr = Ref(_skrect(0, 0, iw, ih))
+      dr = Ref(_skrect(0, 0, iw, ih))
+      samp = Ref(SAMPLING_NEAREST)
+      GC.@preserve sr dr samp Skia.sk_canvas_draw_image_rect(
+        c, img, pointer_from_objref(sr), pointer_from_objref(dr),
+        pointer_from_objref(samp), paint, Skia.SRC_RECT_CONSTRAINT_FAST,
+      )
     finally
       Skia.sk_paint_delete(paint)
     end
-    Skia.sk_canvas_restore(oc)
-    return Skia.sk_surface_make_image_snapshot(out_surf)
-  finally
-    Skia.sk_image_unref(base_img)
-    Skia.sk_surface_unref(out_surf)
+    _read_surface_rgba(surf, off, iw, ih)
+  end
+end
+
+"Read a single unpremultiplied RGBA8888 pixel `(r, g, b, a)` at 0-based `(x, y)` from either a raster or Metal GPU `SkImage`."
+function read_skimage_pixel(img::Ptr{Skia.sk_image_t}, x::Integer, y::Integer;
+                            use_window_ctx::Bool=false)::Union{Nothing,NTuple{4,UInt8}}
+  img == C_NULL && return nothing
+  use_window_ctx || return ImageIO.read_rgba_pixel(img, x, y)
+  w = Int(Skia.sk_image_get_width(img))
+  h = Int(Skia.sk_image_get_height(img))
+  (w > 0 && h > 0) || return nothing
+  px_x = clamp(Int(x), 0, w - 1)
+  px_y = clamp(Int(y), 0, h - 1)
+  with_art_surface(1, 1; backend=:metal, use_window_ctx=true) do _, c, _, off
+    Skia.sk_canvas_clear(c, UInt32(0))
+    paint = Skia.sk_paint_new()
+    try
+      Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
+      sr = Ref(_skrect(px_x, px_y, 1, 1))
+      dr = Ref(_skrect(0, 0, 1, 1))
+      samp = Ref(SAMPLING_NEAREST)
+      GC.@preserve sr dr samp Skia.sk_canvas_draw_image_rect(
+        c, img, pointer_from_objref(sr), pointer_from_objref(dr),
+        pointer_from_objref(samp), paint, Skia.SRC_RECT_CONSTRAINT_STRICT,
+      )
+    finally
+      Skia.sk_paint_delete(paint)
+    end
+    buf = Vector{UInt8}(undef, 4)
+    ok = MiniFBSkia.metal_offscreen_read!(off, buf; premul=false)
+    ok ? (buf[1], buf[2], buf[3], buf[4]) : nothing
   end
 end
 
 "Downscale an already-rendered `Skia.sk_image_t` to at most `max_side` and return unpremultiplied `(rgba, w, h)`."
-function downscale_rgba(img::Ptr{Skia.sk_image_t}, max_side::Int=256)::Tuple{Vector{UInt8},Int,Int}
+function downscale_rgba(img::Ptr{Skia.sk_image_t}, max_side::Int=256;
+                        backend::Symbol=:auto, use_window_ctx::Bool=false)::Tuple{Vector{UInt8},Int,Int}
   img == C_NULL && return (UInt8[], 0, 0)
   iw = Int(Skia.sk_image_get_width(img))
   ih = Int(Skia.sk_image_get_height(img))
   (iw > 0 && ih > 0) || return (UInt8[], 0, 0)
   if max_side <= 0 || max(iw, ih) <= max_side
-    return ImageIO.read_rgba_bytes(img)
+    return read_skimage_rgba(img; use_window_ctx=use_window_ctx)
   end
   scale = max_side / max(iw, ih)
   fw = max(1, round(Int, iw * scale))
   fh = max(1, round(Int, ih * scale))
-  surf = _make_raster_surface(fw, fh)
-  try
-    c = Skia.sk_surface_get_canvas(surf)
+  eff_backend = use_window_ctx ? :metal : backend
+  with_art_surface(fw, fh; backend=eff_backend, use_window_ctx=use_window_ctx) do surf, c, _, off
     Skia.sk_canvas_clear(c, UInt32(0))
     paint = Skia.sk_paint_new()
     try
@@ -891,15 +1029,7 @@ function downscale_rgba(img::Ptr{Skia.sk_image_t}, max_side::Int=256)::Tuple{Vec
     finally
       Skia.sk_paint_delete(paint)
     end
-    small = Skia.sk_surface_make_image_snapshot(surf)
-    small == C_NULL && return (UInt8[], 0, 0)
-    try
-      return ImageIO.read_rgba_bytes(small)
-    finally
-      Skia.sk_image_unref(small)
-    end
-  finally
-    Skia.sk_surface_unref(surf)
+    _read_surface_rgba(surf, off, fw, fh)
   end
 end
 
@@ -909,12 +1039,11 @@ function render_art_rgba(art::Docs.Art;
                          image_cache::Union{Nothing,ImageIO.ImageCache}=nothing,
                          apply_crop::Bool=true,
                          skip_edits::Bool=false,
-                         max_side::Int=0)::Tuple{Vector{UInt8},Int,Int}
-  img = render_art_to_skimage(art; base_dir, image_cache, apply_crop, skip_edits, max_side)
-  try
-    return ImageIO.read_rgba_bytes(img)
-  finally
-    Skia.sk_image_unref(img)
+                         max_side::Int=0,
+                         backend::Symbol=:auto)::Tuple{Vector{UInt8},Int,Int}
+  _render_art_on_surface(art; base_dir, image_cache, apply_crop, skip_edits, max_side,
+                         backend, use_window_ctx=false) do surf, _, off, w, h
+    _read_surface_rgba(surf, off, w, h)
   end
 end
 
@@ -924,12 +1053,17 @@ function encode_art_bytes(art::Docs.Art;
                           quality::Integer=90,
                           base_dir::AbstractString="",
                           image_cache::Union{Nothing,ImageIO.ImageCache}=nothing,
-                          max_side::Int=0)::Vector{UInt8}
-  img = render_art_to_skimage(art; base_dir, image_cache, apply_crop=true, max_side=max_side)
-  try
-    return ImageIO.encode_skimage(img, format; quality=quality)
-  finally
-    Skia.sk_image_unref(img)
+                          max_side::Int=0,
+                          backend::Symbol=:auto)::Vector{UInt8}
+  _render_art_on_surface(art; base_dir, image_cache, apply_crop=true, max_side=max_side,
+                         backend, use_window_ctx=false) do surf, gpu_ctx, _, _, _
+    img = Skia.sk_surface_make_image_snapshot(surf)
+    img == C_NULL && error("Failed to snapshot rendered Art surface.")
+    try
+      return ImageIO.encode_skimage(img, format; quality=quality, ctx=gpu_ctx)
+    finally
+      Skia.sk_image_unref(img)
+    end
   end
 end
 
@@ -939,9 +1073,10 @@ function export_art(art::Docs.Art, out_path::AbstractString;
                     quality::Integer=90,
                     base_dir::AbstractString="",
                     image_cache::Union{Nothing,ImageIO.ImageCache}=nothing,
-                    max_side::Int=0)::String
+                    max_side::Int=0,
+                    backend::Symbol=:auto)::String
   fmt = isempty(strip(format)) ? lstrip(lowercase(splitext(String(out_path))[2]), '.') : String(format)
   isempty(fmt) && (fmt = "png")
-  bytes = encode_art_bytes(art; format=fmt, quality=quality, base_dir=base_dir, image_cache=image_cache, max_side=max_side)
+  bytes = encode_art_bytes(art; format=fmt, quality=quality, base_dir=base_dir, image_cache=image_cache, max_side=max_side, backend=backend)
   ImageIO.write_bytes_atomic(out_path, bytes)
 end
