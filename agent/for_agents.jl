@@ -40,8 +40,10 @@
 #     bodies(d)                     # and one of that design's own functions
 #
 # A block of the page that offers `tools` is a part as it is. A file that a
-# `view` block shows is a part when its kind has a method of `part`, which
-# gives the thing that an agent works with for the file.
+# `view` block shows is a part when what the block shows of it offers `tools`,
+# as a circuit's board does, or when its kind has a method of `part`, which
+# gives the thing that an agent works with for the file. An agent changes any
+# other file that a `view` block shows with its own tools.
 
 """
 A function that a thing offers an agent. `use` shows how it's called, like
@@ -56,7 +58,7 @@ end
 
 "What `x` is and how an agent works with it, in a few sentences, or \"\" when Ladder has nothing to say of it"
 about(x) = ""
-about(::Nothing) = "The window shows text, or nothing that Ladder can say more of. Read and change its file with your own tools. A part of a page can bring functions of its own, like a 3D design that a `view` block shows: when the page has such a part, `guide(shown)` lists it, with its functions." *
+about(::Nothing) = "The window shows text, or nothing that Ladder can say more of. Read and change its file with your own tools. A part of a page can bring functions of its own, like a 3D design that a `view` block shows: when the page has such a part, `guide(shown)` lists it, with its functions. A file that a `view` block shows and that isn't listed so has no functions here: change that file too with your own tools, and the page shows the change." *
                    (SKILL[] === nothing ? "" : " The file `$(SKILL[]())` says what a page can show and how to write each kind of part, from its heading \"What a page can have\" down.")
 
 "What `x` is in a few words, like \"the SolidCraft design bracket.sc\", for the list of a page's parts"
@@ -99,8 +101,13 @@ end
 "The parts of the page that have functions, in the page's order"
 parts(p::Page) = copy(p.parts)
 
-"What the part `x` of a page is, in a few words"
-named(x) = (said = Base.invokelatest(title, x); isempty(said) ? "a $(nameof(typeof(x)))" : said)
+"What the part `x` of a page is, in a few words, with the name of its file when it has one"
+named(x) = begin
+  said = Base.invokelatest(title, x)
+  isempty(said) || return said
+  file = hasproperty(x, :path) && x.path isa AbstractString ? basename(x.path) : ""
+  "a $(nameof(typeof(x)))" * (isempty(file) ? "" : " of $file")
+end
 
 about(p::Page) = "The window shows the page $(p.path), which is text: read and change it in its file with your own tools. $(length(p.parts) == 1 ? "One part of it has" : "Parts of it have") functions of their own, which you call through the julia tool. `parts(shown)` gives those parts in the page's order, and the <ladder> block of each message lists them. Where the line of a function below says `shown`, give it the part."
 

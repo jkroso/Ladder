@@ -18,6 +18,8 @@
 # A sleeping block wakes, and its program starts, when:
 #
 # - you click it, or scroll to it when it has no picture
+# - the code of an agent beside the page asks for the page's parts: see
+#   `wake_parts!` in agent/session.jl
 # - its lines change, or a file that it shows or reads changes
 # - a name of the page that it reads gets another value, as a design's
 #   parameter does when a sum over it changes
@@ -202,7 +204,8 @@ note says, while its own view isn't made or isn't ready
   path::String = ""
   note::Note = Note()
   look::String = ""
-  wake::Symbol = :none        # why it woke: :none while it sleeps, :click, :look, :start or :change
+  wake::Symbol = :none        # why it woke: :none while it sleeps, :click, :look, :start, :agent or :change
+  woke::Float64 = 0.0         # when it woke
   answers::Bool = true        # the note, and not the block's view, gives the page its names and tables
   values::Any = nothing       # what the page's run gave it last, for its view when it's made
   gave::Bool = false          # its view has had those values
@@ -250,6 +253,7 @@ end
 wake!(s::Sleeper, why::Symbol) = begin
   s.wake == :none || (why == :change && (s.wake = :change); return s)
   s.wake = why
+  s.woke = time()
   s.view.waking = true
   redraw_in!(s.view, 0)
   s

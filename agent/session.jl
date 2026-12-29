@@ -27,6 +27,8 @@
 @use "../app/facts" => Facts
 @use "../files/webpage_view" html_shown html_part
 @use "../blocks/calc_async" calcs_run
+@use "../blocks/view_block" shown_embed view_named
+@use "../blocks/sleep" Sleeper wake!
 @use "./kinds" exports...
 @use "../markdown" Kind
 @use "github.com/jkroso/URI.jl/FS" => FS
@@ -38,7 +40,7 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        tool_words, tool_icon, ACP_COMMAND, AcpTalk, ACP_OPTIONS, speaks_acp, acp_steers, by_turns, acp_call!, acp_reply!,
        acp_start!, acp_session!, acp_model!, acp_ready!, acp_failed!, acp_prompt!, acp_message, acp_stop!,
        acp_line!, acp_answer!, acp_update!, acp_tool, acp_input, acp_step!, acp_asks!, acp_choose!,
-       agent_shown, active_block, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, page_picture, works_on!,
+       agent_shown, active_block, asleep_told, WAKE_MOST, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, page_picture, works_on!,
        wait_for_frame!, look_starting!, look_drawn!, look_waits, close_looks!, part_looks!, part_picture, code_asks!,
        release_code!, code_config, code_servers, code_options, CALL_WAIT, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
        TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
@@ -1241,9 +1243,29 @@ end
 
 _has_offer(x) = x !== nothing && (!isempty(Offer.about(x)) || !isempty(Offer.tools(x)))
 
-_block_on_page(e, v) = any(pairs(e.nodes)) do (key, node)
-  node === v && key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path
+"""
+What the block `node` of a page gives an agent to work with: the block itself,
+or what a `view` block shows of its file, like the board of a circuit file. It's
+nothing when neither has anything for an agent.
+"""
+offered(node) = begin
+  _has_offer(node) && return node
+  inside = node isa ViewBlock ? shown_embed(node) : nothing
+  _has_offer(inside) ? inside : nothing
 end
+
+"Each block of the page of `e` that has something for an agent, with the thing that it gives: see `offered`"
+offering_blocks(e) = begin
+  found = Tuple{Any,Any}[]
+  for (key, node) in e.nodes
+    key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path || continue
+    thing = offered(node)
+    thing === nothing || push!(found, (node, thing))
+  end
+  found
+end
+
+_block_on_page(e, v) = any(((_, thing),) -> thing === v, offering_blocks(e))
 
 """
 The active offered block view on the current Markdown page of `e`, or nothing.
@@ -1270,23 +1292,25 @@ active_block(e) = begin
   end
   st = state_of(e, ActiveDrawing)
   st.path == e.buf.path && _has_offer(st.last) && _block_on_page(e, st.last) && return st.last
-  found = offered_blocks(e)
+  found = offering_blocks(e)
   caret_line = e.buf.caret[1]
-  for (_, node) in found
-    hasproperty(node, :first) && hasproperty(node, :last) && node.first > 0 && node.first <= caret_line <= node.last && return node
+  for (block, thing) in found
+    hasproperty(block, :first) && hasproperty(block, :last) && block.first > 0 && block.first <= caret_line <= block.last && return thing
   end
   length(found) == 1 && isempty(shown_files(e)) ? found[1][2] : nothing
 end
 
-"Each block of the page of `e` that offers an agent something, with the line that it starts on, or 0 when it doesn't say"
-offered_blocks(e) = begin
-  found = Tuple{Int,Any}[]
-  for (key, node) in e.nodes
-    key isa Tuple && length(key) == 4 && key[1] == :block && key[3] == e.buf.path || continue
-    _has_offer(node) || continue
-    push!(found, (hasproperty(node, :first) && node.first isa Integer ? Int(node.first) : 0, node))
-  end
-  found
+"What each block of the page of `e` gives an agent, with the line that the block starts on, or 0 when it doesn't say"
+offered_blocks(e) = Tuple{Int,Any}[(hasproperty(block, :first) && block.first isa Integer ? Int(block.first) : 0, thing) for (block, thing) in offering_blocks(e)]
+
+"""
+The thing that an agent works with for the file that a `view` block of `e`
+names as `name`, when Ladder makes one with no window: see `Offer.part`. It's
+nothing for any other file, and for an address of the web.
+"""
+file_part(e, name::AbstractString) = begin
+  (occursin(r"^[a-z][a-z0-9+.-]*:"i, name) || isempty(splitext(name)[2])) && return nothing
+  try Base.invokelatest(Offer.part, FS.File(abspath(docdir(e), expanduser(name)))) catch; nothing end
 end
 
 """
@@ -1306,9 +1330,7 @@ shown_files(e) = begin
     j = i + 1
     while j <= length(ks) && ks[j].kind != Kind.fence && isempty(strip(b.lines[j])); j += 1 end
     (j <= length(ks) && ks[j].kind != Kind.fence) || continue
-    name = String(strip(b.lines[j]))
-    (occursin(r"^[a-z][a-z0-9+.-]*:"i, name) || isempty(splitext(name)[2])) && continue
-    thing = try Base.invokelatest(Offer.part, FS.File(abspath(docdir(e), expanduser(name)))) catch; nothing end
+    thing = file_part(e, strip(b.lines[j]))
     thing === nothing || any(f -> f[2] === thing, found) || push!(found, (i, thing))
   end
   found
@@ -1320,6 +1342,66 @@ order: each block that offers some, and the thing of each file that a `view`
 block shows.
 """
 page_parts(e) = Any[x for (_, x) in sort!(vcat(offered_blocks(e), shown_files(e)), by=first)]
+
+# A costly block, like a board, sleeps behind a picture of itself when its page
+# opens again: see blocks/sleep.jl. It has no view then, so it has no functions
+# for an agent. An agent's code that asks for `shown` uses the page's parts, as
+# a click of yours does, so it wakes them and waits for them. A design in a
+# `view` block stays asleep: an agent works on it with no window.
+
+"Seconds that an agent's code waits for a block of its page that woke, from when it woke. Then the code runs, and the block says itself that it isn't ready."
+const WAKE_MOST = Ref(30.0)
+
+"True when the block that sleeps in `s` has functions for an agent once it's awake"
+wakes_for_agent(e, s::Sleeper) = begin
+  T = get(BLOCKS, s.lang, nothing)
+  T === ViewBlock && return file_part(e, view_named(s.note.lines)) === nothing
+  T isa Type && Base.invokelatest(which, Offer.tools, Tuple{T}) !== which(Offer.tools, Tuple{Any})
+end
+
+"The blocks of the page of `e` that sleep, or that wake and aren't ready yet, and that have functions for an agent, each with its line"
+agent_sleepers(e) = begin
+  found = Tuple{Int,Sleeper}[]
+  e.buf.view == :markdown || return found
+  for (key, s) in e.nodes
+    key isa Tuple && length(key) == 4 && key[1] === :asleep && key[3] == e.buf.path || continue
+    s isa Sleeper && s.answers && wakes_for_agent(e, s) || continue
+    span = block_lines(e.buf, s.lang, s.n)
+    push!(found, (span === nothing ? 0 : span[1], s))
+  end
+  sort!(found, by=first)
+end
+
+"What a message to the agent says of the parts of the page of `e` that sleep, or \"\" when none does"
+asleep_told(e) = begin
+  asleep = filter(((_, s),) -> s.wake == :none, agent_sleepers(e))
+  isempty(asleep) && return ""
+  "These parts of the page have functions through the julia tool. They show a saved picture until someone uses them, and `guide(shown)` starts them and lists their functions:\n" *
+    join(("- line $line: $(s.lang == VIEW_BLOCK ? view_named(s.note.lines) : "a `$(s.lang)` block")" for (line, s) in asleep), "\n")
+end
+
+"""
+Wake the parts of the page that `find` gives, before an agent's code that uses
+them runs, and wait until they're ready. The user can go to another tab
+meanwhile, so each turn asks `find` for the page again.
+"""
+wake_parts!(find) = begin
+  while true
+    e = on_main() do
+      e = find()
+      e === nothing && return nothing
+      waits = false
+      for (_, s) in agent_sleepers(e)
+        s.wake == :none && wake!(s, :agent)
+        waits |= time() - s.woke < WAKE_MOST[]
+      end
+      waits ? e : nothing
+    end
+    e === nothing && return nothing
+    wait_for_frame!(e)
+    sleep(0.03)
+  end
+end
 
 """
 The thing that the page of `e` shows, for an agent: an active offered block
@@ -1367,7 +1449,12 @@ gives the thing that such an editor's page shows.
 """
 works_on!(s::AgentSession, find, shows=agent_shown) = begin
   r = repl!(s)
-  r.ready = () -> page_ready(find)
+  r.ready = () -> begin
+    page_ready(find)
+    # `shown` is the only way to the page's parts, so code without it wakes nothing
+    occursin(r"\bshown\b", r.code) && wake_parts!(find)
+    nothing
+  end
   r.shown = () -> (e = find(); e === nothing ? nothing : shows(e))
   r.look = (place=nothing, down=0) -> place === nothing ? page_picture(find) : part_picture(find, place, down)
   s
@@ -1877,7 +1964,7 @@ end
 const BRIEF_CODE = "You have a tool named julia, from the tool server named ladder, which runs Julia code inside Ladder, in a module that is yours for this session: a name that you give a value keeps it, so hold a long result by a name and look only at the part that you need. `look()` saves a picture of the page that this conversation is about and gives the PNG file's path, which you can read to see what the user sees there. The code runs in a sandbox, and Ladder asks the user before a step that could harm, like changing a file. Do your sums with this tool, and not with another language in a shell. When you write a number in a page or in your answer, and a computation uses it or gives it, make it a real number and not text: a `Number` that the page's code holds by a name, so that each sum that uses it follows it. Which part of the page holds it is yours to choose. A number that no computation uses can be text."
 
 "What a session beside a page is told of the thing that the page shows, after `BRIEF_CODE`"
-const BRIEF_SHOWN = "In that code, `shown` is the thing that the page that this conversation is about shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. The page is a tab of the user's window, and the user can look at another tab while you work. `shown` and `look()` are still of your own page then, and your changes go into it. `look()` shows a page of text where the user has scrolled it. To see another part, give `look` a place: `look(120)` is a picture of the page from line 120 of its file down, and `look(\"words of a heading\")` is one from that heading down. Such a picture is your own view: the user's view of the page stays where it is. Each one says which lines it shows and how to see the next ones, so you can look at all of a page that you wrote. When the page shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. A page of text can hold such things too, like a 3D design that a `view` block shows: `shown` is then the page, `parts(shown)` gives those parts, and the <ladder> block lists them. Change such a thing only with the julia tool, and never by reading or changing its file: Ladder holds the thing in memory, with changes that the file doesn't have, and the user watches it change."
+const BRIEF_SHOWN = "In that code, `shown` is the thing that the page that this conversation is about shows now, `guide(shown)` says what it is and lists the functions that read it and change it, and `status(shown)` says what it shows now. The page is a tab of the user's window, and the user can look at another tab while you work. `shown` and `look()` are still of your own page then, and your changes go into it. `look()` shows a page of text where the user has scrolled it. To see another part, give `look` a place: `look(120)` is a picture of the page from line 120 of its file down, and `look(\"words of a heading\")` is one from that heading down. Such a picture is your own view: the user's view of the page stays where it is. Each one says which lines it shows and how to see the next ones, so you can look at all of a page that you wrote. When the page shows something that isn't text, like a 3D design, the <ladder> block says what it shows now, and the first message with a thing of that kind also has a block between <ladder-guide> and </ladder-guide>: what the thing is, and its functions. A page of text can hold such things too, like a 3D design that a `view` block shows: `shown` is then the page, `parts(shown)` gives those parts, and the <ladder> block lists them. Change such a thing with the julia tool, and change its file only when its guide says to: Ladder can hold changes that the file doesn't have, and the user watches the thing change. A file that a `view` block shows and that has no functions here is a file of the project like any other: change it with your own tools, and the page shows the change. The user doesn't need to open it for you."
 
 # --- an agent that works by turns ---
 #

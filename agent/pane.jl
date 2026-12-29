@@ -752,7 +752,7 @@ page_context(e) = begin
   end
   caret = "The caret is on line $n, column $(b.caret[2] + 1)" * (isempty(under) ? "" : ", under the heading \"$under\"") * "."
   shown = agent_shown(e)
-  now = shown === nothing ? "" : Offer.status(shown)
+  now = join(filter(!isempty, [shown === nothing ? "" : Offer.status(shown), asleep_told(e)]), "\n")
   told = "<ladder>\n$shows$seen\n$caret\n$picked$(isempty(now) ? "" : "\n" * now)$(isempty(points) ? "" : "\n" * points)\n</ladder>"
   # The few words for you say that a selection or pointed parts go too
   some = lo == hi ? "" : lo[1] == hi[1] ? " · selection" : " · $(hi[1] - lo[1] + 1) lines selected"
