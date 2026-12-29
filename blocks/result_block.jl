@@ -314,18 +314,18 @@ result_fills(v::ResultBlock) = !(v.ready && isempty(v.fault)) || reloading_shown
                                v.node isa Union{STLViewer,WorldView} ? (:node, v.node) :
                                v.node isa Shown && isempty(v.node.fault) ? fill_what(v.node.value) : nothing
 
+"True when the `result` block `v` shows a part with a frame of its own, like the player of a video that its code made, with no card round it"
+shows_bare(v::ResultBlock) = v.ready && isempty(v.fault) && !reloading_shown(v) && v.node isa Shown && isempty(v.node.fault) &&
+  (try Base.invokelatest(bare, v.node.value) catch; false end)
+
 "What the `result` block `v` shows: a model by itself, or what the code came to or what went wrong, in the block's frame"
 result_content(v::ResultBlock, e) = begin
   if v.ready && isempty(v.fault) && v.node isa Union{STLViewer,WorldView}
     zoomed_node(e, v.node) || (v.node.height = view_high(v, e))
     return bare_view(in_page(e, v.node))
   end
+  shows_bare(v) && return bare_view(v.node)
   reloading = reloading_shown(v)
-  # So does a part with a frame of its own, like the player of a video that the code made
-  if v.ready && isempty(v.fault) && !reloading && v.node isa Shown && isempty(v.node.fault) &&
-     (try Base.invokelatest(bare, v.node.value) catch; false end)
-    return bare_view(v.node)
-  end
   content = !isempty(v.fault) ? note(v.fault, colours.accent) :
             (!v.ready || reloading) ? Box(padding(4px, 6px), label((waits = waits_for(e, RESULT, v.n)) !== nothing ? "Waiting for $waits…" : "Running $(isempty(v.named) ? "the code" : v.named)…", 12px, color=colours.dim)) :
             v.node !== nothing ? v.node : note(v.text, colours.ink)

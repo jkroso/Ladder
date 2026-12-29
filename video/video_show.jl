@@ -24,6 +24,7 @@
 @use "github.com/jkroso/UI.jl/Interface/media" Drawn
 @use Colors: @colorant_str
 @use "../blocks/live_view" present present_outcome bare
+@use "../window/fill_view" fill_wide
 @use "./video" => Videos
 @use "./video" Video Frame part looked
 @use "./video_draw" => Drawing
@@ -65,6 +66,7 @@ end
 
 present(f::Frame) = Still(frame=f)
 bare(::Still) = true
+fill_wide(s::Still) = s.frame.wide
 
 # The box of a piece of code that ⌘Return ran shows a video in its player too, and a frame as its picture
 present_outcome(v::Video) = present(v)

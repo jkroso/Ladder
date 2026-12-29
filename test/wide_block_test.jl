@@ -255,6 +255,45 @@ The end.
   @test K.wide_table(e) === nothing
 end
 
+const VIDEOS = """
+# Videos
+
+Text above the video.
+
+```result wide
+Video(t -> Plane(x=(0, 7), y=(-1, 1), width=800px, Axes()), (960px, 540px, 2s))
+```
+
+Text above the frame.
+
+```result wide
+Video(t -> Plane(x=(0, 7), y=(-1, 1), width=800px, Axes()), (960px, 540px, 2s))[1s]
+```
+
+The end.
+"""
+
+@testset "a video or a frame in a wide result block is in the middle of the text" begin
+  K.RUN_WAIT[] = Inf
+  e, w = window(VIDEOS; size=(2200px, 1600px), name="video.md")
+  frames(w)
+  shot(w, "wide result video")
+  middle_of_text = K.num(e.origin[1] + e.width / 2)
+  i = line(e, "```result wide")
+  j = line(e, "```result wide", i + 1)
+  for (k, wide) in ((i, 520 * 960 / 540), (j, 960))
+    it = K.item(e, k)
+    v = it.content.node
+    @test v isa K.ResultBlock && v.ready && isempty(v.fault)
+    r = rect(v.node.value)
+    # It's wider than the text, as wide as its picture, and sticks out as far at each side of the text
+    @test isapprox(K.num(r.width), wide, atol=1) && r.width > e.width
+    @test isapprox(K.num(r.left + r.width / 2), middle_of_text, atol=1)
+    # So the block's buttons are beside the picture, and not at the window's edge
+    @test isapprox(K.num(across(e, it)), wide, atol=1)
+  end
+end
+
 @testset "a page that's as wide as the window has no room, so no button" begin
   e, w = window(PAGE; size=(800px, 1200px), name="narrow.md")
   @test K.table_room(e) <= e.width + 0.5px

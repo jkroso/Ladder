@@ -45,7 +45,7 @@
 @use "./slides_view" slideshow
 @use "../blocks/filter_view" filter_need
 @use "../blocks/board_view" BoardView board_need
-@use "../blocks/result_block" ResultBlock reloading_shown
+@use "../blocks/result_block" ResultBlock reloading_shown shows_bare
 @use "../blocks/live_view" ValueTable
 @use "../blocks/value_grid" table_need
 @use "./page_layout" table_room sheet_page widest
@@ -75,11 +75,16 @@ shown_table(v::ResultBlock) = v.ready && isempty(v.fault) && !reloading_shown(v)
 wide_live(v::ResultBlock) = isempty(v.file) && shown_table(v) !== nothing
 
 # How wide each can be: a filter as wide as its table's columns need, and a board as wide as its columns are at most.
-# A table that code gives is as wide as its columns need. A chart and a schedule take all the room, as `widest`
-# says of any other part.
+# A table that code gives is as wide as its columns need, and a video or a frame that code gives is as wide as its
+# picture. So the block is in the middle of the text, with no empty room at the picture's right. A chart and a
+# schedule take all the room, as `widest` says of any other part.
 widest(v::FilterView, room) = min(room, filter_need(v))
 widest(v::BoardView, room) = min(room, board_need(v))
-widest(v::ResultBlock, room) = (t = shown_table(v); t === nothing ? room : min(room, table_need(t)))
+widest(v::ResultBlock, room) = begin
+  t = shown_table(v)
+  t === nothing || return min(room, table_need(t))
+  shows_bare(v) ? widest(v.node, room) : room
+end
 
 "True when the item `it` is a table, a sheet, or a block that has the button beside its top right corner"
 has_wide_corner(it::Item) = it.content isa Union{Grid,Sheet} || it.content isa Live && wide_live(it.content.node)
