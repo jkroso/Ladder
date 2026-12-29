@@ -558,8 +558,10 @@ end
   img_cache::ImageIO.ImageCache = ImageIO.ImageCache()
   preview_key::Any = nothing
   preview_img::Ptr{Skia.sk_image_t} = Ptr{Skia.sk_image_t}(C_NULL)
+  preview_gpu::Bool = false
   before_key::Any = nothing
   before_img::Ptr{Skia.sk_image_t} = Ptr{Skia.sk_image_t}(C_NULL)
+  before_gpu::Bool = false
   rgba_key::Any = nothing
   rgba_buf::Vector{UInt8} = UInt8[]
   rgba_size::Tuple{Int,Int} = (0, 0)
@@ -587,14 +589,54 @@ levels_button(v) = nothing
 
 base_dir(v::ImageView)::String = isempty(v.path) ? "" : dirname(abspath(v.path))
 
-function _free_cached_images!(v::ImageView)
+const _RETIRED_GPU_LOCK = Threads.SpinLock()
+const _RETIRED_GPU_IMAGES = Ptr{Skia.sk_image_t}[]
+
+function __init__()
+  lock(_RETIRED_GPU_LOCK) do
+    empty!(_RETIRED_GPU_IMAGES)
+  end
+  nothing
+end
+
+function _retire_gpu_image!(img::Ptr{Skia.sk_image_t})
+  img == C_NULL && return nothing
+  lock(_RETIRED_GPU_LOCK) do
+    push!(_RETIRED_GPU_IMAGES, img)
+  end
+  nothing
+end
+
+function _drain_retired_gpu_images!()
+  Threads.threadid() == 1 || return 0
+  batch = lock(_RETIRED_GPU_LOCK) do
+    isempty(_RETIRED_GPU_IMAGES) && return nothing
+    imgs = copy(_RETIRED_GPU_IMAGES)
+    empty!(_RETIRED_GPU_IMAGES)
+    imgs
+  end
+  batch === nothing && return 0
+  for img in batch
+    img != C_NULL && Skia.sk_image_unref(img)
+  end
+  length(batch)
+end
+
+"GC finalizer for `ImageView`: never unref Metal window-context SkImages off the main thread."
+function _finalize_cached_images!(v::ImageView)
   if v.preview_img != C_NULL
-    Skia.sk_image_unref(v.preview_img)
+    img = v.preview_img
+    is_gpu = v.preview_gpu
     v.preview_img = Ptr{Skia.sk_image_t}(C_NULL)
+    v.preview_gpu = false
+    is_gpu ? _retire_gpu_image!(img) : Skia.sk_image_unref(img)
   end
   if v.before_img != C_NULL
-    Skia.sk_image_unref(v.before_img)
+    img = v.before_img
+    is_gpu = v.before_gpu
     v.before_img = Ptr{Skia.sk_image_t}(C_NULL)
+    v.before_gpu = false
+    is_gpu ? _retire_gpu_image!(img) : Skia.sk_image_unref(img)
   end
   v.preview_key = nothing
   v.before_key = nothing
@@ -602,6 +644,31 @@ function _free_cached_images!(v::ImageView)
   empty!(v.rgba_buf)
   v.rgba_size = (0, 0)
   v.hist_key = nothing
+  nothing
+end
+
+function _free_cached_images!(v::ImageView)
+  if v.preview_img != C_NULL
+    img = v.preview_img
+    is_gpu = v.preview_gpu
+    v.preview_img = Ptr{Skia.sk_image_t}(C_NULL)
+    v.preview_gpu = false
+    (is_gpu && Threads.threadid() != 1) ? _retire_gpu_image!(img) : Skia.sk_image_unref(img)
+  end
+  if v.before_img != C_NULL
+    img = v.before_img
+    is_gpu = v.before_gpu
+    v.before_img = Ptr{Skia.sk_image_t}(C_NULL)
+    v.before_gpu = false
+    (is_gpu && Threads.threadid() != 1) ? _retire_gpu_image!(img) : Skia.sk_image_unref(img)
+  end
+  v.preview_key = nothing
+  v.before_key = nothing
+  v.rgba_key = nothing
+  empty!(v.rgba_buf)
+  v.rgba_size = (0, 0)
+  v.hist_key = nothing
+  _drain_retired_gpu_images!()
   nothing
 end
 
@@ -802,7 +869,7 @@ const _FINALIZED_IMAGE_VIEWS = WeakKeyDict{ImageView,Bool}()
 function _ensure_finalizer!(v::ImageView)
   haskey(_FINALIZED_IMAGE_VIEWS, v) && return nothing
   _FINALIZED_IMAGE_VIEWS[v] = true
-  finalizer(_free_cached_images!, v)
+  finalizer(_finalize_cached_images!, v)
   nothing
 end
 
@@ -815,9 +882,10 @@ function _is_metal_window_canvas(canvas::Ptr{Skia.sk_canvas_t})::Bool
                         values(MiniFBSkia.gpus))
 end
 
-_preview_is_gpu(v::ImageView)::Bool = v.preview_key !== nothing && v.preview_key[4] === true
+_preview_is_gpu(v::ImageView)::Bool = v.preview_gpu
 
 function _ensure_preview!(v::ImageView; before::Bool=false, gpu::Union{Nothing,Bool}=nothing)::Ptr{Skia.sk_image_t}
+  _drain_retired_gpu_images!()
   doc = ensure_loaded!(v)
   doc === nothing && return Ptr{Skia.sk_image_t}(C_NULL)
   _ensure_finalizer!(v)
@@ -836,11 +904,17 @@ function _ensure_preview!(v::ImageView; before::Bool=false, gpu::Union{Nothing,B
       return v.before_img
     end
     old = v.before_img
+    old_gpu = v.before_gpu
     v.before_img = Ptr{Skia.sk_image_t}(C_NULL)
+    v.before_gpu = false
     v.before_key = nothing
-    old != C_NULL && Skia.sk_image_unref(old)
-    v.before_img = Render.render_art_to_skimage(doc.art; base_dir=base_dir(v), image_cache=v.img_cache,
-                                                apply_crop=apply_crop, skip_edits=true, keep_gpu=gpu_mode)
+    if old != C_NULL
+      (old_gpu && Threads.threadid() != 1) ? _retire_gpu_image!(old) : Skia.sk_image_unref(old)
+    end
+    img, is_gpu = Render.render_art_to_skimage_with_flag(doc.art; base_dir=base_dir(v), image_cache=v.img_cache,
+                                                         apply_crop=apply_crop, skip_edits=true, keep_gpu=gpu_mode)
+    v.before_img = img
+    v.before_gpu = is_gpu
     v.before_key = key
     return v.before_img
   else
@@ -857,11 +931,17 @@ function _ensure_preview!(v::ImageView; before::Bool=false, gpu::Union{Nothing,B
       return v.preview_img
     end
     old = v.preview_img
+    old_gpu = v.preview_gpu
     v.preview_img = Ptr{Skia.sk_image_t}(C_NULL)
+    v.preview_gpu = false
     v.preview_key = nothing
-    old != C_NULL && Skia.sk_image_unref(old)
-    v.preview_img = Render.render_art_to_skimage(doc.art; base_dir=base_dir(v), image_cache=v.img_cache,
-                                                 apply_crop=apply_crop, skip_edits=false, keep_gpu=gpu_mode)
+    if old != C_NULL
+      (old_gpu && Threads.threadid() != 1) ? _retire_gpu_image!(old) : Skia.sk_image_unref(old)
+    end
+    img, is_gpu = Render.render_art_to_skimage_with_flag(doc.art; base_dir=base_dir(v), image_cache=v.img_cache,
+                                                         apply_crop=apply_crop, skip_edits=false, keep_gpu=gpu_mode)
+    v.preview_img = img
+    v.preview_gpu = is_gpu
     v.preview_key = key
     return v.preview_img
   end
@@ -1563,6 +1643,7 @@ function draw(canvas, _size, box::ConcreteRect, s::CanvasStage)
     Render.draw_checkerboard!(canvas, (ix, iy, dw, dh); cell=10.0)
 
     # Draw composite (and optional Before / Split compare)
+    _drain_retired_gpu_images!()
     gpu_mode = _is_metal_window_canvas(canvas)
     main_img = _ensure_preview!(v; before=v.peek_before, gpu=gpu_mode)
     if main_img != C_NULL

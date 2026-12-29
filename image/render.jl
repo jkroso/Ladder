@@ -916,6 +916,39 @@ function _render_art_on_surface(f, art::Docs.Art;
 end
 
 """
+Render `art` into `(img, is_gpu)`, where `img` is an owned `Ptr{Skia.sk_image_t}`
+(caller must unref) and `is_gpu` reports whether `img` is backed by a live Metal
+GPU texture on the window context.
+Throws `ArgumentError` if `keep_gpu=true` with `use_window_ctx=false`.
+"""
+function render_art_to_skimage_with_flag(art::Docs.Art;
+                                         base_dir::AbstractString="",
+                                         image_cache::Union{Nothing,ImageIO.ImageCache}=nothing,
+                                         apply_crop::Bool=true,
+                                         skip_edits::Bool=false,
+                                         max_side::Int=0,
+                                         backend::Symbol=:auto,
+                                         keep_gpu::Bool=false,
+                                         use_window_ctx::Bool=keep_gpu)::Tuple{Ptr{Skia.sk_image_t},Bool}
+  keep_gpu && !use_window_ctx && throw(ArgumentError(
+    "keep_gpu=true requires use_window_ctx=true (offscreen Metal SkImages cannot outlive OFFSCREEN_LOCK)"))
+  _render_art_on_surface(art; base_dir, image_cache, apply_crop, skip_edits, max_side,
+                         backend, use_window_ctx) do surf, _, off, w, h
+    if off !== nothing && !keep_gpu
+      buf = Vector{UInt8}(undef, 4 * w * h)
+      ok = MiniFBSkia.metal_offscreen_read!(off, buf; premul=true)
+      ok || error("Failed to read RGBA pixels from Metal offscreen surface ($(w)x$(h)).")
+      img = ImageIO.skimage_from_rgba(buf, w, h; premul=true)
+      img == C_NULL && error("Failed to construct raster SkImage from Metal render ($(w)x$(h)).")
+      return (img, false)
+    end
+    img = Skia.sk_surface_make_image_snapshot(surf)
+    img == C_NULL && error("Failed to snapshot rendered Art surface.")
+    return (img, off !== nothing && keep_gpu)
+  end
+end
+
+"""
 Render `art` into an owned `Ptr{Skia.sk_image_t}` (caller must unref).
 - `apply_crop=true` applies `art.crop`, `art.rotate`, and `art.flip_h`/`art.flip_v`.
 - `skip_edits=true` renders only the bottom base `:image` layer (for Before/After compare).
@@ -932,20 +965,8 @@ function render_art_to_skimage(art::Docs.Art;
                                backend::Symbol=:auto,
                                keep_gpu::Bool=false,
                                use_window_ctx::Bool=keep_gpu)::Ptr{Skia.sk_image_t}
-  _render_art_on_surface(art; base_dir, image_cache, apply_crop, skip_edits, max_side,
-                         backend, use_window_ctx) do surf, _, off, w, h
-    if off !== nothing && !keep_gpu
-      buf = Vector{UInt8}(undef, 4 * w * h)
-      ok = MiniFBSkia.metal_offscreen_read!(off, buf; premul=true)
-      ok || error("Failed to read RGBA pixels from Metal offscreen surface ($(w)x$(h)).")
-      img = ImageIO.skimage_from_rgba(buf, w, h; premul=true)
-      img == C_NULL && error("Failed to construct raster SkImage from Metal render ($(w)x$(h)).")
-      return img
-    end
-    img = Skia.sk_surface_make_image_snapshot(surf)
-    img == C_NULL && error("Failed to snapshot rendered Art surface.")
-    return img
-  end
+  render_art_to_skimage_with_flag(art; base_dir, image_cache, apply_crop, skip_edits,
+                                  max_side, backend, keep_gpu, use_window_ctx)[1]
 end
 
 "Read unpremultiplied RGBA8888 bytes `(rgba, w, h)` from either a raster or Metal GPU `SkImage`."

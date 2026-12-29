@@ -2,7 +2,7 @@
 # multithreaded concurrency tests for Ladder's image editor compositor.
 # Run with: `METAL_DEVICE_WRAPPER_TYPE=1 KIP_FROZEN=1 julia -O0 --threads=4 --project=. test/image_metal_test.jl`
 
-@use Test: @test, @testset
+@use Test: @test, @testset, @test_throws
 @use Statistics: mean, quantile
 @use Skia
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
@@ -154,9 +154,21 @@ if Sys.isapple() && MiniFBSkia.metal_available()
       Skia.sk_image_unref(portable)
     end
 
+    # keep_gpu=true with use_window_ctx=false is rejected
+    @test_throws ArgumentError Render.render_art_to_skimage(art; backend=:metal, keep_gpu=true, use_window_ctx=false)
+    @test_throws ArgumentError Render.render_art_to_skimage_with_flag(art; backend=:metal, keep_gpu=true, use_window_ctx=false)
+
+    # render_art_to_skimage_with_flag accurately reports CPU fallback vs GPU residency
+    cpu_f, is_gpu_cpu = Render.render_art_to_skimage_with_flag(art; backend=:cpu, keep_gpu=true)
+    try
+      @test cpu_f != C_NULL && !is_gpu_cpu
+    finally
+      Skia.sk_image_unref(cpu_f)
+    end
+
     # keep_gpu=true returns a Metal GPU-resident SkImage on window_context
-    gpu_img = Render.render_art_to_skimage(art; backend=:metal, keep_gpu=true)
-    @test gpu_img != C_NULL
+    gpu_img, is_gpu_mtl = Render.render_art_to_skimage_with_flag(art; backend=:metal, keep_gpu=true)
+    @test gpu_img != C_NULL && is_gpu_mtl
     try
       @test Int(Skia.sk_image_get_width(gpu_img)) == 320
       @test Int(Skia.sk_image_get_height(gpu_img)) == 240
@@ -251,11 +263,28 @@ if Sys.isapple() && MiniFBSkia.metal_available()
       cpu_prev = ImageViews._ensure_preview!(v; before=false, gpu=false)
       @test cpu_prev != C_NULL
       @test !ImageViews._preview_is_gpu(v)
+      @test !v.preview_gpu
       @test !isempty(ImageIO.encode_skimage(cpu_prev, "png"))
       @test ImageIO.read_rgba_pixel(cpu_prev, 10, 10) == (0xef, 0x44, 0x44, 0xff)
     finally
       ImageViews.close!(v)
     end
+
+    # GC finalizer retires GPU-backed SkImages to the main-thread queue instead of unreffing directly
+    ImageViews._drain_retired_gpu_images!()
+    v2 = ImageViews.ImageView(path=src_png)
+    gpu_p = ImageViews._ensure_preview!(v2; before=false, gpu=true)
+    gpu_b = ImageViews._ensure_preview!(v2; before=true, gpu=true)
+    @test gpu_p != C_NULL && v2.preview_gpu
+    @test gpu_b != C_NULL && v2.before_gpu
+    ImageViews._finalize_cached_images!(v2)
+    @test v2.preview_img == C_NULL && !v2.preview_gpu
+    @test v2.before_img == C_NULL && !v2.before_gpu
+    @test length(ImageViews._RETIRED_GPU_IMAGES) == 2
+    @test ImageViews._drain_retired_gpu_images!() == 2
+    @test isempty(ImageViews._RETIRED_GPU_IMAGES)
+    @test ImageViews._drain_retired_gpu_images!() == 0
+    ImageIO.clear!(v2.img_cache)
   end
 else
   @testset "Metal unavailable fallback" begin
