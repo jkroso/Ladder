@@ -581,25 +581,15 @@ function _draw_shape_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer)
   nothing
 end
 
-function _measure_str(font_raw::Ptr{Skia.sk_font_t}, s::AbstractString)::Float64
-  isempty(s) && return 0.0
-  str = String(s)
-  GC.@preserve str Float64(Skia.sk_font_measure_text(
-    font_raw, pointer(str), UInt64(ncodeunits(str)),
-    Skia.SK_TEXT_ENCODING_UTF8, C_NULL, C_NULL,
-  ))
-end
-
 function _draw_text_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer)
   isempty(l.text) && return nothing
   family = isempty(strip(l.font)) ? DEFAULT_FONT : strip(l.font)
   fsize = max(6.0, l.font_size)
   sub = l.font_weight == 400 ? "" : weight_name(l.font_weight)
   sf = skia_font(family, px(fsize), sub)
-  font_raw = sf.raw
 
   lines = String.(split(replace(l.text, "\r\n" => "\n", "\r" => "\n"), '\n'))
-  widths = [_measure_str(font_raw, ln) for ln in lines]
+  widths = [Float64(MiniFBSkia.measure_width(sf, ln)) for ln in lines]
   max_w = maximum(widths; init=0.0)
   line_h = fsize * 1.28
   text_h = line_h * length(lines)
@@ -652,10 +642,7 @@ function _draw_text_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer)
           l.pos[1] + pad_h
         end
         ty = l.pos[2] + pad_v + (i - 1) * line_h + fsize * 0.92
-        GC.@preserve ln Skia.sk_canvas_draw_simple_text(
-          canvas, pointer(ln), UInt64(ncodeunits(ln)),
-          Skia.SK_TEXT_ENCODING_UTF8, Float32(tx), Float32(ty), font_raw, tp,
-        )
+        MiniFBSkia.text(canvas, (tx, ty), sf, tp, ln)
       end
     finally
       sflt != C_NULL && Skia.sk_imagefilter_unref(sflt)
@@ -686,18 +673,14 @@ function _draw_badge_layer!(canvas::Ptr{Skia.sk_canvas_t}, l::Docs.Layer)
   isempty(txt) && return nothing
   fsize = rad * 1.15
   sf = skia_font(DEFAULT_FONT, px(fsize), weight_name(700))
-  font_raw = sf.raw
-  tw = _measure_str(font_raw, txt)
+  tw = Float64(MiniFBSkia.measure_width(sf, txt))
   tp = Skia.sk_paint_new()
   try
     Skia.sk_paint_set_antialias(tp, true)
     Skia.sk_paint_set_color(tp, Filters.rgba_to_skcolor(Filters.parse_hex_rgba(l.color, (0xff, 0xff, 0xff, 0xff))))
     tx = cx - tw * 0.5
     ty = cy + fsize * 0.36
-    GC.@preserve txt Skia.sk_canvas_draw_simple_text(
-      canvas, pointer(txt), UInt64(ncodeunits(txt)),
-      Skia.SK_TEXT_ENCODING_UTF8, Float32(tx), Float32(ty), font_raw, tp,
-    )
+    MiniFBSkia.text(canvas, (tx, ty), sf, tp, txt)
   finally
     Skia.sk_paint_delete(tp)
   end

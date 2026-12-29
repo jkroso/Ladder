@@ -5,6 +5,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border radius px Box Stack Column Row Scroll Alignment GrowType WrapMode Text TextAlign width height SemanticUI ConcreteRect TextInput Icon describe draw reuse! focus handled ishovered cursor rect window_of skia_font redraw_in! MouseScroll
+@use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color measure_text
 @use Skia
 @use Colors: RGBA, @colorant_str
@@ -204,16 +205,8 @@ end
 
 # --- Skia text & rect helpers ------------------------------------------------------------------
 
-draw_skia_text(ctx, font_obj, text::AbstractString, x::Float64, y::Float64, colour) = begin
-  isempty(text) && return
-  s = String(text)
-  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), font_obj.raw, Skia.SK_TEXT_ENCODING_UTF8)
-  blob == C_NULL && return
-  p = sk_paint(colour)
-  Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(y), p)
-  Skia.sk_paint_delete(p)
-  Skia.sk_textblob_unref(blob)
-end
+draw_skia_text(ctx, font_obj, text::AbstractString, x::Float64, y::Float64, colour) =
+  SkiaDraw.text(ctx, (x, y), font_obj, colour, text)
 
 fit_label(font_obj, text::AbstractString, max_w::Float64) = begin
   max_w < 18.0 && return ""

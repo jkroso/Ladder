@@ -542,16 +542,16 @@ Compose.frame_turn(p::TestTurnedProvider, ::Cuts.Clip) = p.turn
       # 4. Long unspaced token and CJK wrapping split cleanly within max_w
       font = Compose._clip_font(Cuts.Clip(kind=:text, font_size=18.0))
       long_url = "https://example.com/very/long/unspaced/path/segment/that/must/wrap"
-      wrapped_url = Compose._wrap_text(font.raw, long_url, 120.0)
+      wrapped_url = Compose._wrap_text(font, long_url, 120.0)
       @test length(wrapped_url) > 1
       @test join(wrapped_url) == long_url
-      @test all(line -> Compose._measure_text(font.raw, line) <= 120.0, wrapped_url)
+      @test all(line -> Compose._measure_text(font, line) <= 120.0, wrapped_url)
 
       cjk = "日本語のとても長い文章でスペースがありませんので折り返します"
-      wrapped_cjk = Compose._wrap_text(font.raw, cjk, 120.0)
+      wrapped_cjk = Compose._wrap_text(font, cjk, 120.0)
       @test length(wrapped_cjk) > 1
       @test join(wrapped_cjk) == cjk
-      @test all(line -> Compose._measure_text(font.raw, line) <= 120.0, wrapped_cjk)
+      @test all(line -> Compose._measure_text(font, line) <= 120.0, wrapped_cjk)
 
       # 5. Zero-copy canvas rotation parity for 0°/90°/180°/270° and Metal vs CPU render_frame / render_overlay_png
       # Build an asymmetric 160x80 RGBA image with 4 distinct quadrant colours:

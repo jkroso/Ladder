@@ -463,7 +463,7 @@ stretches(f::Flow, from, to) = begin
   out = NTuple{4,px}[]
   for (k, vl) in enumerate(f.lines)
     (from < vl.to && to > vl.from) || continue
-    x1, x2 = xcol(vl, max(from, vl.from)), xcol(vl, min(to, vl.to))
+    x1, x2 = col_edges(vl, max(from, vl.from), min(to, vl.to))
     x2 > x1 && push!(out, (x1, x2, line_top(f, k), vl.high))
   end
   out

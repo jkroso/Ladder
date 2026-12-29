@@ -12,7 +12,7 @@
 @use "./look" exports...
 
 export Inline, Piece, Seg, VLine, Flow, tall, line_top, line_at, INLINE_GAP, wrap, inset,
-       later_word, words_end, xcol, spot, colat, flow_row, rows, unbreakable
+       later_word, words_end, xcol, col_edges, spot, colat, flow_row, rows, unbreakable
 
 # --- a line laid out ---------------------------------------------------------------
 #
@@ -366,7 +366,14 @@ end
 How far into `seg` the gap after its first `k` characters is. In a `code` chip the text
 is inside the chip's padding, so even the gaps at its two ends are inside the chip.
 """
-inset(seg::Seg, k::Int) = inset_uncached(seg, k)
+inset(seg::Seg, k::Int) = begin
+  seg.atomic && return k <= 0 ? 0px : seg.w
+  places = letter_places(seg.face, seg.text)
+  chip_pad(seg) + px(places[clamp(k + 1, 1, length(places))])
+end
+
+"How far the text of `seg` is from the edge of the chip that it's in, when it's in one"
+chip_pad(seg::Seg) = seg.face.chip ? CHIP_X + 1px : 0px
 
 """
 True when `seg` is one of the words after the first of the text that inline
@@ -402,6 +409,27 @@ xcol(vl::VLine, col::Int) = begin
   isempty(vl.segs) ? vl.x : last(vl.segs).x + last(vl.segs).w
 end
 
+"""
+The left and the right edge of columns `from` to `to` on the screen line `vl`.
+Arabic reads from right to left, so the last of its columns is at its left.
+"""
+col_edges(vl::VLine, from::Int, to::Int) = begin
+  left, right = xcol(vl, from), xcol(vl, to)
+  for seg in vl.segs
+    a, z = max(from - seg.col, 0), min(to - seg.col, seg.n)
+    (a < z && !seg.atomic && !isascii(seg.text)) || continue
+    pad = chip_pad(seg)
+    near, far = if a == 0 && z == seg.n
+      (0px, seg.w - 2pad)
+    else
+      places = letter_places(seg.face, seg.text)
+      px.(extrema(@view places[a+1:min(z + 1, end)]))
+    end
+    left, right = min(left, seg.x + pad + near), max(right, seg.x + pad + far)
+  end
+  (left, right)
+end
+
 "The screen line that column `col` is on, and where it is on that line"
 spot(f::Flow, col::Int) = begin
   isempty(f.lines) && return (0, 0px)
@@ -409,17 +437,6 @@ spot(f::Flow, col::Int) = begin
     col < seg.col + seg.n && return (k, xcol(vl, col))
   end
   (length(f.lines), xcol(last(f.lines), col))
-end
-
-"Measure `seg` up to character `k` without polluting the global `measured` word cache"
-inset_uncached(seg::Seg, k::Int) = begin
-  seg.atomic && return k <= 0 ? 0px : seg.w
-  pad = seg.face.chip ? CHIP_X + 1px : 0px
-  k <= 0 && return pad
-  k >= seg.n && return seg.w - pad
-  s = isascii(seg.text) ? SubString(seg.text, 1, k) : SubString(seg.text, 1, nextind(seg.text, 0, k))
-  w = hasall(seg.face, s) ? width_in(seg.face, s) : sum(((t, f),) -> width_in(f, t), runs(s, seg.face))
-  pad + w
 end
 
 "The column nearest to `x` on screen line `k`"
@@ -433,20 +450,9 @@ colat(f::Flow, k::Int, x::px) = begin
     if seg.atomic
       col = x < seg.x + seg.w/2 ? seg.col : seg.col + seg.n
     else
-      target = x - seg.x
-      # Binary search the largest character count `lo` in 0:seg.n with inset(seg, lo) <= target
-      lo, hi = 0, seg.n
-      while lo < hi
-        mid = (lo + hi + 1) >>> 1
-        inset_uncached(seg, mid) <= target ? (lo = mid) : (hi = mid - 1)
-      end
-      if lo >= seg.n
-        col = seg.col + seg.n
-      else
-        w0 = inset_uncached(seg, lo)
-        w1 = inset_uncached(seg, lo + 1)
-        col = target < (w0 + w1) / 2 ? seg.col + lo : seg.col + lo + 1
-      end
+      away = abs.(letter_places(seg.face, seg.text) .- num(x - seg.x - chip_pad(seg)))
+      # The characters of one emoji have their gaps in one place, and the last of them is after it
+      col = seg.col + min(seg.n, findlast(==(minimum(away)), away) - 1)
     end
     break
   end

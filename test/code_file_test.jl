@@ -5,6 +5,7 @@
 @use Test: @test, @testset
 @use "../main" => K
 K.RUN_WAIT[] = Inf   # the code runs in a thread of its own, and each result is there when the key's handler ends
+@use "github.com/jkroso/MiniFB.jl/skia" text_bounds
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey Typed ontype
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
@@ -293,13 +294,7 @@ end
   @test K.bracket_runs(((10, 1), (10, 3))) == [(10, 1, 2), (10, 3, 4)]
   @test K.bracket_runs(((10, 1), (11, 2))) == [(10, 1, 2), (11, 2, 3)]
   # The light of a bracket is the bracket's own shape, not the shape of the rest of its line
-  wide(words) = begin
-    blob = K.text_blob(words, skia_font(K.SANS, 14px, "").raw)
-    r = Ref(K.Skia.sk_rect_t(0, 0, 0, 0))
-    K.Skia.sk_textblob_get_bounds(blob, r)
-    K.Skia.sk_textblob_unref(blob)
-    r[].right - r[].left
-  end
+  wide(words) = (r = text_bounds(skia_font(K.SANS, 14px, ""), words); r.right - r.left)
   code = "KeyPress{key}(keycode, is_repeat, w))"
   @test wide(SubString(code, 14, 14)) == wide("(")
   @test wide(SubString(code, 14, 14)) < wide(code[14:end])

@@ -650,13 +650,11 @@ draw_shape(ctx, shape, x0, y0, s; glow=false) = begin
   stroke(ps) = (line = path_through(ps, false); Skia.sk_canvas_draw_path(ctx, line, paint); Skia.sk_path_delete(line))
   if words
     x, y = at(shape.points[1])
-    t = String(shape.text)
-    blob = GC.@preserve t Skia.sk_textblob_make_from_text(pointer(t), Csize_t(ncodeunits(t)), skia_font(SANS, px(shape.size * s), "").raw, Skia.SK_TEXT_ENCODING_UTF8)
+    face = Face(SANS, "", px(shape.size * s), colour, false)
     # The light under words is drawn twice, since words are thin
     for _ in 1:(glow ? 2 : 1)
-      Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(y), paint)
+      write_ink(ctx, shape.text, x, y, face, paint)
     end
-    Skia.sk_textblob_unref(blob)
   elseif shape.kind in (:box, :oval)
     l, t, r, b = Sketches.bounds(shape)
     (x1, y1), (x2, y2) = at((l, t)), at((r, b))
@@ -811,9 +809,8 @@ nearest to `p`, a place in the sketch. It's nothing when `p` isn't on the words.
 typed_index(v::SketchView, p) = begin
   text, size = sketch_input(v).text, typed_shape(v).size
   x, y = v.asking
-  to(n) = x + sketch_measure(first(text, n), size)
-  (x - 4 <= p[1] <= to(length(text)) + 4 && y - size <= p[2] <= y + 0.3size) || return nothing
-  argmin(n -> abs(to(n) - p[1]), 0:length(text))
+  (x - 4 <= p[1] <= x + sketch_measure(text, size) + 4 && y - size <= p[2] <= y + 0.3size) || return nothing
+  argmin(abs.(x .+ letter_places(Face(SANS, "", px(size), colours.ink, false), text) .- p[1])) - 1
 end
 
 "Start typing in the drawing: new words at `at`, or with `k` the `k`th shape's words, with the caret where `p` is in them"
@@ -848,7 +845,8 @@ draw_typing(ctx, v::SketchView, s) = begin
   x, y = v.box[1] + v.asking[1] * s, v.box[2] + v.asking[2] * s
   tall = shape.size * s
   face = Face(SANS, "", px(tall), colours.ink, false)
-  to(n) = x + num(measure(face, first(field.text, n)))
+  places = letter_places(face, field.text)
+  to(n) = x + places[n + 1]
   lo, hi = minmax(field.anchor, field.cursor)
   lo == hi || round_box(ctx, to(lo), y - 0.95tall, to(hi) - to(lo), 1.25tall, 2.0, fill=colours.select)
   isempty(field.text) || draw_shape(ctx, shape, v.box[1], v.box[2], s)

@@ -172,6 +172,9 @@ available() = font() !== nothing
 "The font's glyph for `c`. It's 0 for a character that the font doesn't have."
 glyph(f::MathFont, c::Char) = get!(() -> Skia.sk_font_unichar_to_glyph(f.ruler, Int32(c)), f.glyphs, c)
 
+"True when the maths font has every letter of `s`. It has no Japanese, no Arabic and no emoji."
+has_letters(s::AbstractString) = (f = font()) !== nothing && all(c -> isspace(c) || glyph(f, c) != 0, s)
+
 "How wide `g` is, and the left, top, right and bottom of its ink. Top is up from the line that it stands on, and bottom is down from it."
 measure(f::MathFont, g::UInt16) = get!(f.sizes, g) do
   bounds = Ref(Skia.sk_rect_t(0f0, 0f0, 0f0, 0f0))

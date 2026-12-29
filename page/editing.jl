@@ -10,6 +10,7 @@
 @use "../blocks/spreadsheet" SPREADSHEET moved
 @use "../pasteboard" => Pasteboard
 @use InteractiveUtils: clipboard
+import Base.Unicode: graphemes
 @use "../base" exports...
 @use "../code/julia_levels" exports...
 @use "../blocks/sheet_view" exports...
@@ -110,14 +111,30 @@ type!(e, new; typing=false) = begin
   touch!(e)
 end
 
-"The place one character of the file before or after `p`"
+"The place one letter of the file before or after `p`"
 neighbour(b::Buffer, (i, col)::Pos, by::Int) =
-  by < 0 ? (col > 0 ? (i, col - 1) : i > 1 ? line_end(b, i - 1) : (i, col)) :
-           (col < length(b.lines[i]) ? (i, col + 1) : i < length(b.lines) ? (i + 1, 0) : (i, col))
+  by < 0 ? (col > 0 ? (i, letter_step(b.lines[i], col, by)) : i > 1 ? line_end(b, i - 1) : (i, col)) :
+           (col < length(b.lines[i]) ? (i, letter_step(b.lines[i], col, by)) : i < length(b.lines) ? (i + 1, 0) : (i, col))
 
 """
-The place one character before or after `p`. As rich text that's one
-character that shows: the place is past any markup that's in the way, and past
+The column one letter before or after `col` in `text`. A letter can be many
+characters, like a flag, or an e with its accent after it.
+"""
+letter_step(text::AbstractString, col::Int, by::Int) = begin
+  isascii(text) && return col + by
+  start = 0
+  for letter in graphemes(text)
+    stop = start + length(letter)
+    by < 0 && stop >= col && return start
+    by > 0 && stop > col && return stop
+    start = stop
+  end
+  start
+end
+
+"""
+The place one letter before or after `p`. As rich text that's one
+letter that shows: the place is past any markup that's in the way, and past
 the whole of something that shows as one thing, like the number of a footnote.
 """
 beside(b::Buffer, p::Pos, by::Int) = begin
@@ -133,14 +150,14 @@ beside(b::Buffer, p::Pos, by::Int) = begin
     end
     col <= 0 && return neighbour(b, (i, 0), by)
     k = findfirst(r -> r[2] == col, whole)
-    (i, k === nothing ? col - 1 : whole[k][1])
+    (i, k === nothing ? letter_step(b.lines[i], col, by) : whole[k][1])
   else
     for (a, z) in hidden
       a <= col < z && (col = z)
     end
     col >= length(b.lines[i]) && return neighbour(b, line_end(b, i), by)
     k = findfirst(r -> r[1] == col, whole)
-    (i, k === nothing ? col + 1 : whole[k][2])
+    (i, k === nothing ? letter_step(b.lines[i], col, by) : whole[k][2])
   end
 end
 
@@ -725,12 +742,10 @@ glow_bracket_pair(ctx, e, ui) = begin
   blur = Skia.sk_maskfilter_new_blur_with_flags(Skia.SK_BLUR_STYLE_NORMAL, 1.5f0, true)
   Skia.sk_paint_set_maskfilter(light, blur)
   for (words, face, x, y) in bracket_glyphs(e, found)
-    blob = text_blob(words, skia_font(face.family, face.size, face.style).raw)
     # The light is drawn twice, since a bracket is thin
     for paint in (light, light, lit)
-      Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(num(ui.left + x)), Float32(num(ui.top + y)), paint)
+      write_ink(ctx, words, num(ui.left + x), num(ui.top + y), face, paint)
     end
-    Skia.sk_textblob_unref(blob)
   end
   Skia.sk_maskfilter_unref(blur)
   Skia.sk_paint_delete(light)

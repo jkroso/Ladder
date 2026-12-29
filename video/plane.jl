@@ -22,6 +22,7 @@
 @use Skia
 @use Random: Xoshiro
 @use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/UI.jl/Interface/fonts" skia_font
@@ -557,7 +558,10 @@ measure(tex, size) = TeX.available() ? (f = TeX.formula(tex, size, false); (TeX.
 
 put(ctx, s::Spot, l::Label) = begin
   l.show > 0 || return
-  isempty(l.tex) && !isempty(l.font) && return words(ctx, s, l)
+  if isempty(l.tex)
+    isempty(l.font) || return words(ctx, s, l, l.font)
+    TeX.has_letters(l.text) || return words(ctx, s, l, TeX.FAMILY)   # the letters look the same, and macOS finds the rest
+  end
   tex = isempty(l.tex) ? plain(l.text) : l.tex
   wide, tall = measure(tex, l.size)
   x, y = place(s, l.at)
@@ -566,26 +570,14 @@ put(ctx, s::Spot, l::Label) = begin
   set(ctx, tex, l.size, left, top, shade(l.colour), min(l.show, 1))
 end
 
-function words(ctx, s::Spot, l::Label)
-  font = skia_font(l.font, px(l.size))
-  text = l.text
-  n = Csize_t(ncodeunits(text))
-  encoding = Skia.SK_TEXT_ENCODING_UTF8
-  bounds = Ref{Skia.sk_rect_t}()
-  GC.@preserve font text begin
-    w = Skia.sk_font_measure_text(font.raw, pointer(text), n, encoding, bounds, C_NULL)
-    x, y = place(s, l.at)
-    x += l.dx - (l.anchor === :left ? 0 : l.anchor === :right ? w : w/2)
-    b = bounds[]
-    y += l.dy - (l.edge === :top ? b.top : l.edge === :bottom ? b.bottom : (b.top+b.bottom)/2)
-    paint = Skia.sk_paint_new()
-    try
-      Skia.sk_paint_set_color(paint, sk_color(shade(l.colour, l.show)))
-      Skia.sk_canvas_draw_simple_text(ctx, pointer(text), n, encoding, Float32(x), Float32(y), font.raw, paint)
-    finally
-      Skia.sk_paint_delete(paint)
-    end
-  end
+"Write the text of `l` in the font called `family`"
+function words(ctx, s::Spot, l::Label, family=l.font)
+  font = skia_font(family, px(l.size))
+  w, b = SkiaDraw.measure_width(font, l.text), SkiaDraw.text_bounds(font, l.text)
+  x, y = place(s, l.at)
+  x += l.dx - (l.anchor === :left ? 0 : l.anchor === :right ? w : w/2)
+  y += l.dy - (l.edge === :top ? b.top : l.edge === :bottom ? b.bottom : (b.top+b.bottom)/2)
+  SkiaDraw.text(ctx, (x, y), font, shade(l.colour, l.show), l.text)
 end
 
 """

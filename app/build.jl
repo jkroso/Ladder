@@ -15,6 +15,12 @@
 # Ladder isn't trimmed (JuliaC's trim_mode). A sheet and a live block run Julia
 # code that the app has never seen, and a trimmed app can't compile new code.
 #
+# The app has the Skia that this project loads. That's Skia 136, from the Skia
+# package, until you run this once in Ladder's folder, which gives it Skia 159:
+#
+#     julia --project=. ~/.kip/repos/jkroso/MiniFB.jl/build_skia.jl
+#     julia --project=. video/build_metal.jl
+#
 # icon.jl draws the app's icon, icon.png.
 #
 # release.jl includes this file and calls `Build.build_ladder`.

@@ -16,6 +16,7 @@
 @use Colors: Colorant, RGBA, RGB, HSV, @colorant_str, red, green, blue, alpha
 @use Printf: @sprintf
 @use Skia
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "./cut" => Cuts
 @use "./commands" => Commands
 @use "./media" => Media
@@ -2113,21 +2114,11 @@ function _sk_round_rect(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_
 end
 
 function _sk_text(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_paint_t},
-                  font_raw::Ptr{Skia.sk_font_t}, text::AbstractString,
+                  font::MiniFBSkia.SkiaFont, text::AbstractString,
                   x::Real, y::Real, color::UInt32)
-  (isempty(text) || font_raw == C_NULL) && return nothing
-  s = String(text)
-  str = String(s)
-  blob = GC.@preserve str Skia.sk_textblob_make_from_text(pointer(str), Csize_t(ncodeunits(str)), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
-  blob == C_NULL && return nothing
-  try
-    Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
-    Skia.sk_paint_set_color(paint, color)
-    Skia.sk_canvas_draw_text_blob(canvas, blob, Float32(x), Float32(y), paint)
-  finally
-    Skia.sk_textblob_unref(blob)
-  end
-  nothing
+  Skia.sk_paint_set_style(paint, Skia.SK_PAINT_STYLE_FILL)
+  Skia.sk_paint_set_color(paint, color)
+  MiniFBSkia.text(canvas, (x, y), font, paint, text)
 end
 
 # --- ViewerCanvas Skia draw & interaction --------------------------------------------
@@ -2465,7 +2456,7 @@ function _clip_display_label(c::Cuts.Clip)::String
 end
 
 "`text` cut short with an ellipsis so it is no wider than `room` pixels in `font`, or an empty string when not even one letter fits."
-function _fit_text(font::Ptr{Skia.sk_font_t}, text::AbstractString, room::Real)::String
+function _fit_text(font::MiniFBSkia.SkiaFont, text::AbstractString, room::Real)::String
   s = String(text)
   Compose._measure_text(font, s) <= room && return s
   chars = collect(s)
@@ -2478,9 +2469,9 @@ function _fit_text(font::Ptr{Skia.sk_font_t}, text::AbstractString, room::Real):
 end
 
 "How far the baseline of `font`'s capitals lies below the middle of a line of it, so the words sit in the middle."
-function _half_cap(font::Ptr{Skia.sk_font_t})::Float64
+function _half_cap(font::MiniFBSkia.SkiaFont)::Float64
   m = Ref{Skia.sk_font_metrics_t}()
-  Skia.sk_font_get_metrics(font, m)
+  Skia.sk_font_get_metrics(font.raw, m)
   cap = Float64(m[].capHeight)
   (isfinite(cap) && cap > 0.0 ? cap : 7.0) / 2
 end
@@ -2490,7 +2481,7 @@ Where a clip's name goes in the rectangle `(x0, y0, w, h)`, as `(text, x, baseli
 in the middle of it, across and up and down. A name too wide for it starts 6px from
 its left and ends in an ellipsis.
 """
-function _label_spot(font::Ptr{Skia.sk_font_t}, label::AbstractString,
+function _label_spot(font::MiniFBSkia.SkiaFont, label::AbstractString,
                      x0::Float64, y0::Float64, w::Float64, h::Float64)
   text = _fit_text(font, label, w - 12.0)
   tw = Compose._measure_text(font, text)
@@ -2507,7 +2498,7 @@ text is cut short to fit, so labels never cover each other. A marker with no roo
 for words gets a label of a few pixels, as a flag.
 """
 function marker_chips(v::VideoView, cut::Cuts.Cut, track_x0::Float64, right::Float64,
-                      font::Ptr{Skia.sk_font_t}=skia_font("Helvetica Neue", px(9.5), "Medium").raw)
+                      font::MiniFBSkia.SkiaFont=skia_font("Helvetica Neue", px(9.5), "Medium"))
   ms = sort(cut.markers; by=m -> m.at)
   chips = NamedTuple{(:marker, :x0, :x1, :text),Tuple{Cuts.Marker,Float64,Float64,String}}[]
   for (i, m) in enumerate(ms)
@@ -2717,7 +2708,7 @@ function _draw_caption_lines!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
                               x0::Float64, y0::Float64, w::Float64, h::Float64,
                               left::Float64, right::Float64)::Bool
   (h < 20.0 || isempty(clip.cues)) && return false
-  font = skia_font("Helvetica Neue", px(10), "").raw
+  font = skia_font("Helvetica Neue", px(10), "")
   ink = clip.on ? 0xf2ffffff : 0x88ffffff
   top, bh = y0 + 3.0, h - 6.0
   for cue in clip.cues
@@ -2730,7 +2721,7 @@ function _draw_caption_lines!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_
     _sk_text(canvas, paint, font, words, wx, base, ink)
   end
   first_x = x0 + minimum(cue.start for cue in clip.cues) * v.px_per_sec
-  name_font = skia_font("Helvetica Neue", px(11), "Medium").raw
+  name_font = skia_font("Helvetica Neue", px(11), "Medium")
   name = _clip_display_label(clip)
   if Compose._measure_text(name_font, name) + 12.0 <= first_x - x0
     text, nx, base, _ = _label_spot(name_font, name, x0, y0, first_x - x0, h)
@@ -2834,7 +2825,7 @@ function _draw_fade_handles!(canvas::Ptr{Skia.sk_canvas_t}, paint::Ptr{Skia.sk_p
     Skia.sk_canvas_draw_circle(canvas, Float32(hx), Float32(cy0 + FADE_HANDLE_Y), Float32(r), paint)
   end
   if dragged !== nothing
-    font = skia_font("Helvetica Neue", px(10.5), "Medium").raw
+    font = skia_font("Helvetica Neue", px(10.5), "Medium")
     secs = dragged == :fade_in ? clip.fade_in : clip.fade_out
     text = (dragged == :fade_in ? "Fade in " : "Fade out ") * @sprintf("%.2fs", secs)
     tw = Compose._measure_text(font, text)
@@ -2869,8 +2860,8 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
   text_dim = is_dark ? 0xff9ca3af : 0xff4b5563
   text_main = is_dark ? 0xffe5e7eb : 0xff1f2937
 
-  font_sm = skia_font("Helvetica Neue", px(10.5), "").raw
-  font_lbl = skia_font("Helvetica Neue", px(11), "Medium").raw
+  font_sm = skia_font("Helvetica Neue", px(10.5), "")
+  font_lbl = skia_font("Helvetica Neue", px(11), "Medium")
 
   paint = Skia.sk_paint_new()
   Skia.sk_paint_set_antialias(paint, true)
@@ -2929,7 +2920,7 @@ function draw_timeline!(canvas::Ptr{Skia.sk_canvas_t}, v::VideoView, r::NTuple{4
         end
 
         # Markers: a label in the marker's colour under the times, whose left edge is the marker's time
-        font_mk = skia_font("Helvetica Neue", px(9.5), "Medium").raw
+        font_mk = skia_font("Helvetica Neue", px(9.5), "Medium")
         for chip in marker_chips(v, cut, track_x0, rx + rw, font_mk)
           m = chip.marker
           mc = isempty(m.color) ? DEFAULT_MARKER_U32 : Compose._rgba_to_skcolor(Compose.parse_hex_rgba(m.color, (0xf5, 0x9e, 0x0b, 0xff)))

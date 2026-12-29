@@ -750,8 +750,8 @@ marks(f::Flow, x, y, (from, to, more); margin=true, edge=0px) = begin
     # `edge` is the left edge of the line's column of the page, where the space to the left of its text starts
     # A selection from the end of inline code starts after its last words, which can start the line
     starts = from > vl.from || (from == vl.from && !isempty(vl.segs) && later_word(first(vl.segs)))
-    x1 = starts ? xcol(vl, from) : margin ? edge : vl.x
-    x2 = xcol(vl, min(to, vl.to))
+    left, x2 = col_edges(vl, max(from, vl.from), min(to, vl.to))
+    x1 = starts ? left : margin ? edge : vl.x
     # A little extra shows that the end of the line is selected too
     (to > vl.to || (more && k == n)) && (x2 += 7px)
     # A line with none of its text selected has no box, not even over its margin

@@ -315,26 +315,19 @@ function _clip_font(clip::Cuts.Clip)
   skia_font(family, px(fsize), subfamily)
 end
 
-"Measure the advance width of UTF-8 string `s` with raw Skia font pointer `font_raw`."
-function _measure_text(font_raw::Ptr{Skia.sk_font_t}, s::AbstractString)::Float64
-  isempty(s) && return 0.0
-  str = String(s)
-  GC.@preserve str Float64(Skia.sk_font_measure_text(
-    font_raw, pointer(str), UInt64(ncodeunits(str)),
-    Skia.SK_TEXT_ENCODING_UTF8, C_NULL, C_NULL,
-  ))
-end
+"How wide `s` is in `font`"
+_measure_text(font::MiniFBSkia.SkiaFont, s::AbstractString)::Float64 = MiniFBSkia.measure_width(font, s)
 
 "Split a single oversized token (e.g. CJK run or long URL) by character so each piece fits `max_w`."
-function _split_long_token!(lines::Vector{String}, font_raw::Ptr{Skia.sk_font_t},
+function _split_long_token!(lines::Vector{String}, font::MiniFBSkia.SkiaFont,
                             tok::String, max_w::Float64)::String
-  _measure_text(font_raw, tok) <= max_w && return tok
+  _measure_text(font, tok) <= max_w && return tok
   cur = ""
   for ch in tok
     s = string(ch)
     if isempty(cur)
       cur = s
-    elseif _measure_text(font_raw, cur * s) <= max_w
+    elseif _measure_text(font, cur * s) <= max_w
       cur *= s
     else
       push!(lines, cur)
@@ -345,7 +338,7 @@ function _split_long_token!(lines::Vector{String}, font_raw::Ptr{Skia.sk_font_t}
 end
 
 "Word-wrap `text` into lines fitting within `max_w` pixels, preserving explicit newlines."
-function _wrap_text(font_raw::Ptr{Skia.sk_font_t}, text::AbstractString, max_w::Float64)::Vector{String}
+function _wrap_text(font::MiniFBSkia.SkiaFont, text::AbstractString, max_w::Float64)::Vector{String}
   lines = String[]
   normalized = replace(String(text), "\r\n" => "\n", "\r" => "\n")
   for para in split(normalized, '\n')
@@ -354,15 +347,15 @@ function _wrap_text(font_raw::Ptr{Skia.sk_font_t}, text::AbstractString, max_w::
       push!(lines, "")
       continue
     end
-    cur = _split_long_token!(lines, font_raw, String(words[1]), max_w)
+    cur = _split_long_token!(lines, font, String(words[1]), max_w)
     for w in @view words[2:end]
       ws = String(w)
       cand = cur * " " * ws
-      if _measure_text(font_raw, cand) <= max_w
+      if _measure_text(font, cand) <= max_w
         cur = cand
       else
         push!(lines, cur)
-        cur = _split_long_token!(lines, font_raw, ws, max_w)
+        cur = _split_long_token!(lines, font, ws, max_w)
       end
     end
     push!(lines, cur)
@@ -417,19 +410,18 @@ function _text_layout(text::AbstractString, clip::Cuts.Clip, cut::Cuts.Cut, pos)
   (cw <= 0.0 || ch <= 0.0) && return nothing
 
   font = _clip_font(clip)
-  font_raw = font.raw
-  font_raw == C_NULL && return nothing
+  font.raw == C_NULL && return nothing
 
   fsize = max(6.0, isfinite(clip.font_size) ? Float64(clip.font_size) : 48.0)
   max_w = max(20.0, 0.86 * cw)
-  lines = _wrap_text(font_raw, text, max_w)
+  lines = _wrap_text(font, text, max_w)
   isempty(lines) && return nothing
 
-  line_widths = Float64[_measure_text(font_raw, line) for line in lines]
+  line_widths = Float64[_measure_text(font, line) for line in lines]
   max_line_w = maximum(line_widths)
 
   metrics = Ref{Skia.sk_font_metrics_t}()
-  Skia.sk_font_get_metrics(font_raw, metrics)
+  Skia.sk_font_get_metrics(font.raw, metrics)
   ascent = Float64(-metrics[].ascent)
   descent = Float64(metrics[].descent)
   leading = max(0.0, Float64(metrics[].leading))
@@ -445,7 +437,7 @@ function _text_layout(text::AbstractString, clip::Cuts.Clip, cut::Cuts.Cut, pos)
   box_w = max_line_w + 2.0 * pad_x
   box_h = length(lines) * line_h + 2.0 * pad_y
   box_x, box_y = _place_text_box(pos, box_w, box_h, cw, ch)
-  (; font, font_raw, fsize, lines, line_widths, ascent, descent, line_h, pad_x, pad_y, box_x, box_y, box_w, box_h)
+  (; font, fsize, lines, line_widths, ascent, descent, line_h, pad_x, pad_y, box_x, box_y, box_w, box_h)
 end
 
 "The scale of clip `clip`: 1 when it has none, or a bad one."
@@ -500,7 +492,7 @@ function _draw_styled_text!(canvas::Ptr{Skia.sk_canvas_t}, text::AbstractString,
                             pos, bg::AbstractString)
   l = _text_layout(text, clip, cut, pos)
   l === nothing && return nothing
-  (; font, font_raw, fsize, lines, line_widths, ascent, descent, line_h, pad_x, pad_y, box_x, box_y, box_w, box_h) = l
+  (; font, fsize, lines, line_widths, ascent, descent, line_h, pad_x, pad_y, box_x, box_y, box_w, box_h) = l
 
   sc = (isfinite(clip.scale) && clip.scale > 0.0) ? Float64(clip.scale) : 1.0
   scaled = abs(sc - 1.0) > 1e-4
@@ -560,17 +552,8 @@ function _draw_styled_text!(canvas::Ptr{Skia.sk_canvas_t}, text::AbstractString,
         end
         ty = box_y + pad_y + (i - 1) * line_h + ascent + v_pad
 
-        str = String(line)
-        blob = GC.@preserve str Skia.sk_textblob_make_from_text(pointer(str), Csize_t(ncodeunits(str)), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
-        blob == C_NULL && continue
-        try
-          if shadow_paint != C_NULL
-            Skia.sk_canvas_draw_text_blob(canvas, blob, Float32(tx + shadow_off), Float32(ty + shadow_off), shadow_paint)
-          end
-          Skia.sk_canvas_draw_text_blob(canvas, blob, Float32(tx), Float32(ty), fg_paint)
-        finally
-          Skia.sk_textblob_unref(blob)
-        end
+        shadow_paint == C_NULL || MiniFBSkia.text(canvas, (tx + shadow_off, ty + shadow_off), font, shadow_paint, line)
+        MiniFBSkia.text(canvas, (tx, ty), font, fg_paint, line)
       end
     finally
       Skia.sk_paint_delete(fg_paint)

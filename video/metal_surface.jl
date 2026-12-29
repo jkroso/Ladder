@@ -5,11 +5,13 @@
 @use Skia
 @use "github.com/jkroso/UI.jl/Interface/objc" with_pool
 @use "github.com/jkroso/MiniFB.jl/skia" metal_device metal_queue
+@use "github.com/jkroso/MiniFB.jl/metal_bridge" OWN_SKIA
 
 export active_context, active_canvas, wrap_texture
 
 const LIBRARY = "libladder_skia_metal.dylib"
 const SKIA_VERSION = v"0.40.1+0"
+const CACHE = normpath(@__DIR__, "../build/skia-metal")
 
 struct Symbols
   context::Ptr{Cvoid}
@@ -65,8 +67,10 @@ function library()
   if Base.in_sysimage(Base.PkgId(Skia))
     return normpath(Sys.BINDIR, "../MacOS", LIBRARY)
   end
+  # A bridge that was built for another Skia would corrupt memory, so each Skia has its own
+  OWN_SKIA === nothing || return joinpath(CACHE, basename(OWN_SKIA), LIBRARY)
   Base.pkgversion(Skia.Skia_jll) == SKIA_VERSION || return nothing
-  normpath(@__DIR__, "../build/skia-metal", LIBRARY)
+  joinpath(CACHE, LIBRARY)
 end
 
 function resolve(path)

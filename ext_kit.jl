@@ -14,6 +14,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/JSON.jl" json parse_json
 @use "github.com/jkroso/MiniFB.jl" Keys
+@use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color measure_text
 @use "github.com/jkroso/UI.jl" px skia_font image_source forget_image!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
@@ -657,13 +658,5 @@ draw_pill_badge(ctx, text::AbstractString, ax::Real, ay::Real, bounds::NTuple{4,
   bx = clamp(Float64(ax) + 12.0, bounds[1] + 8.0, max(bounds[1] + 8.0, bounds[1] + bounds[3] - pw - 8.0))
   by = clamp(Float64(ay) - ph - 8.0, bounds[2] + 8.0, max(bounds[2] + 8.0, bounds[2] + bounds[4] - ph - 8.0))
   draw_round_rect(ctx, bx, by, pw, ph, radius; fill=bg)
-  paint = sk_paint(fg)
-  s = String(text)
-  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), sf.raw, Skia.SK_TEXT_ENCODING_UTF8)
-  if blob != C_NULL
-    Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(bx + 7.0), Float32(by + 14.5), paint)
-    Skia.sk_textblob_unref(blob)
-  end
-  Skia.sk_paint_delete(paint)
-  nothing
+  SkiaDraw.text(ctx, (bx + 7.0, by + 14.5), sf, fg, text)
 end

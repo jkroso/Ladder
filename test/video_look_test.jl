@@ -99,7 +99,7 @@ end
 end
 
 @testset "text fits its room with an ellipsis" begin
-  font = skia_font("Helvetica Neue", px(10), "").raw
+  font = skia_font("Helvetica Neue", px(10), "")
   @test VideoViews._fit_text(font, "Short", 200.0) == "Short"
   cut_short = VideoViews._fit_text(font, "A rather long line of caption words", 60.0)
   @test endswith(cut_short, "…") && Compose._measure_text(font, cut_short) <= 60.0

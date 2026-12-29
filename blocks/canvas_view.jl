@@ -982,7 +982,8 @@ index_near(card, text, p) = begin
   # The space at the end of a line that wraps belongs to it, but the caret goes before it
   soft = i < length(lines) && last(r) + 1 == first(lines[i+1])
   ns = first(r)-1:max(first(r) - 1, soft ? last(r) - 1 : last(r))
-  argmin(n -> abs(num(measure(face, String(cs[first(r):n]))) - (p[1] - card.at[1] - dx)), ns)
+  places = letter_places(face, String(cs[r]))
+  argmin(n -> abs(places[n - first(r) + 2] - (p[1] - card.at[1] - dx)), ns)
 end
 
 "The place among the characters that are being typed that's nearest to `p`, a place on the board, or nothing when `p` is off their card"

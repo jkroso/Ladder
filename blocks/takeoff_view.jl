@@ -943,12 +943,7 @@ tag(ctx, (x, y), words) = begin
   face = Face(SANS, "Semibold", 11px, colorant"white", false)
   wide = num(measure(face, words))
   rounded_rectangle(ctx, px(x + 10), px(y - 22), px(wide + 12), 18px, 4px, background=RGBA(0.12, 0.12, 0.12, 0.85))
-  paint = ink(colorant"white")
-  s = String(words)
-  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), skia_font(face.family, face.size, face.style).raw, Skia.SK_TEXT_ENCODING_UTF8)
-  Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x + 16), Float32(y - 9), paint)
-  Skia.sk_textblob_unref(blob)
-  Skia.sk_paint_delete(paint)
+  write_ink(ctx, words, x + 16, y - 9, face)
 end
 
 "What a shape of this kind comes to in the unit `unit`, as the plan shows it beside the shape, or \"\" when its page has no scale"

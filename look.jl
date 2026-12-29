@@ -12,15 +12,16 @@
 
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping
-@use "github.com/jkroso/MiniFB.jl/skia" measure_text line sk_color srgb current_gpu_ctx
+@use "github.com/jkroso/MiniFB.jl/skia" measure_text text_offsets line sk_color srgb current_gpu_ctx
 @use Skia
 @use Colors: @colorant_str, RGB, RGBA, Colorant
+import Base.Unicode: category_abbrev
 
 export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_type, codefont, codestyle,
        codeslant, SYMBOL_FONT, Palette, SEPIA, PAPER, NIGHT, THEMES, colours, SITE, SITE_MEASURE, SITE_RULE,
        SITE_STARS, SITE_INK2, LABEL, copy_palette!, use!, TOPBAR_H, PANEL_W, PANEL_MIN, PANEL_MAX, PROSE_W, PAGE_X, PAGE_TOP,
        PAGE_BOTTOM, CODE_END, CHIP_X, BLOCK_X, QUOTE_X, CELL_X, CELL_Y, grow, clear, lifted, fixed, spacer,
-       num, label, draw_underline, Face, measured, measure, width_in, drawable, has, stand_ins, font_with, one_wide,
+       num, label, draw_underline, Face, measured, measure, width_in, letter_places, drawable, has, stand_ins, font_with, one_wide,
        one_width, stand_in_from, runs, hasall, spared_width, spared, LIVE_GAP, BLOCK_ICONS, removed_colour,
        added_colour, TIP_INK, key_tip, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours, FOUND, FOUND_PAD,
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
@@ -432,6 +433,22 @@ end
 "How wide `s` is in the font of `face`, with no other font for the characters that it lacks"
 width_in(face::Face, s::AbstractString) = px(measure_text(skia_font(face.family, face.size, face.style), s)[1])
 
+"""
+How far along `s` each gap between its characters is in `face`, in px: before
+the first, after the first, and so on to after the last. The width of the
+characters before a gap isn't the same. The A of AV is wider when it's alone.
+The gaps inside an emoji of many characters are all at its end.
+"""
+letter_places(face::Face, s::AbstractString) = begin
+  places, at = Float32[], 0f0
+  for (part, f) in (hasall(face, s) ? [(String(s), face)] : runs(s, face))
+    along = text_offsets(skia_font(f.family, f.size, f.style), part)
+    append!(places, at .+ (isempty(places) ? along : @view along[2:end]))
+    at += Float32(num(measure(f, part)))
+  end
+  places
+end
+
 # --- the characters that a font lacks ----------------------------------------------
 
 const drawable = Dict{Tuple{String,String,Char},Bool}()
@@ -494,6 +511,10 @@ stand_in_from(face::Face) = one_width(face) || face.family == SYMBOL_FONT ? MONO
 that's Menlo for the raised minus of m⁻¹, and a font of symbols for the ⋮ in a
 big matrix. Charter has no raised minus, so the minus of yr⁻¹ in a page's text
 is Lucida Grande's. `from` is the font that macOS starts from instead.
+
+A character that changes the one before it, like an accent or what joins the
+people of 👨‍👩‍👧, stays in its run. ❤️ and 1️⃣ stay in the font of `face`, and
+macOS draws them as emoji.
 """
 runs(text::AbstractString, face::Face; from::AbstractString=stand_in_from(face)) = begin
   out = Tuple{String,Face}[]
@@ -506,8 +527,14 @@ runs(text::AbstractString, face::Face; from::AbstractString=stand_in_from(face))
   last_i = lastindex(text)
   while i <= last_i
     c = text[i]
-    family = isascii(c) || has(face, c) ? face.family : font_with(c, from)
-    f = family == face.family || isempty(family) ? face : Face(face, family=family, style="")
+    f = if started && clings(c)
+      run_face
+    elseif isascii(c) || has(face, c) || (i < last_i && text[nextind(text, i)] == '\ufe0f')
+      face
+    else
+      family = font_with(c, from)
+      family == face.family || isempty(family) ? face : Face(face, family=family, style="")
+    end
     if !started
       run_start = i
       run_face = f
@@ -523,6 +550,9 @@ runs(text::AbstractString, face::Face; from::AbstractString=stand_in_from(face))
   started && push!(out, (String(SubString(text, run_start, prev_i)), run_face))
   out
 end
+
+"True when `c` changes the character before it, or joins it to the next, and isn't a letter of its own"
+clings(c::Char) = !isascii(c) && category_abbrev(c) in ("Mn", "Mc", "Me", "Cf")
 
 "True when the font of `face` has every character of `text`"
 hasall(face::Face, text::AbstractString) = isascii(text) || all(c -> isascii(c) || has(face, c), text)

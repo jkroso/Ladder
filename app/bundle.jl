@@ -77,6 +77,20 @@ project_files(dir) = begin
   copy
 end
 
+"""
+Put the Skia that `project` loads in the app, if it has one of its own: see
+build_skia.jl in MiniFB.jl. JuliaC copies the one that comes with the Skia
+package, and the app loads the one that's in that place.
+"""
+use_own_skia(contents, project) = begin
+  file = joinpath(project, "LocalPreferences.toml")
+  own = get(get(isfile(file) ? TOML.parsefile(file) : Dict(), "Skia_jll", Dict()), "libskia_path", nothing)
+  own === nothing && return
+  places = filter(p -> basename(p) == "libskia.dylib", files_in(joinpath(contents, "share", "julia", "artifacts")))
+  isempty(places) && error("JuliaC put no libskia.dylib in the app")
+  foreach(p -> cp(own, p, force=true), places)
+end
+
 "Prepare a clean copy of the Julia project to build from, applying APP_PROJECT and APP_KIP"
 prepare_project() = begin
   project = project_files(option("PROJECT", Facts.ROOT))
@@ -252,6 +266,7 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   end
 
   if Sys.isapple()
+    use_own_skia(contents, project)
     imaged && starter!(contents, program, threads)
     foreach(h -> cp(h, joinpath(contents, "MacOS", basename(h))), helpers)
     if icon !== nothing

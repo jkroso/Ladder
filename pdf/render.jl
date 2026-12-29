@@ -9,6 +9,7 @@
 # resize handles are rendered directly on top via Skia.
 
 @use Skia
+@use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/UI.jl" skia_font has_image image_source
 @use "../files/pictures" => Pictures
 @use "./document" => PDFDoc
@@ -730,37 +731,25 @@ function _resolve_font(font_name::AbstractString, px_size::Real; force_bold::Boo
     ""
   end
   qsize = clamp(round(Float32(px_size) * 4f0) / 4f0, 4f0, 256f0)
-  skia_font(family, qsize, subfamily).raw
+  skia_font(family, qsize, subfamily)
 end
 
-function _measure_width(font_raw, text::AbstractString)::Float64
-  isempty(text) && return 0.0
-  s = String(text)
-  GC.@preserve s Float64(Skia.sk_font_measure_text(
-    font_raw, pointer(s), UInt64(ncodeunits(s)),
-    Skia.SK_TEXT_ENCODING_UTF8, C_NULL, C_NULL
-  ))
-end
+_measure_width(font, text::AbstractString)::Float64 = SkiaDraw.measure_width(font, text)
 
-function _font_metrics(font_raw)::Skia.sk_font_metrics_t
+function _font_metrics(font)::Skia.sk_font_metrics_t
   m = Ref{Skia.sk_font_metrics_t}()
-  Skia.sk_font_get_metrics(font_raw, m)
+  Skia.sk_font_get_metrics(font.raw, m)
   m[]
 end
 
 function _draw_text_line(ctx, text::AbstractString, x::Real, baseline_y::Real,
-                         font_raw, color_argb::UInt32)
-  isempty(text) && return
-  s = String(text)
-  blob = GC.@preserve s Skia.sk_textblob_make_from_text(pointer(s), Csize_t(ncodeunits(s)), font_raw, Skia.SK_TEXT_ENCODING_UTF8)
-  blob == C_NULL && return
+                         font, color_argb::UInt32)
   paint = _fill_paint(color_argb)
-  Skia.sk_canvas_draw_text_blob(ctx, blob, Float32(x), Float32(baseline_y), paint)
+  SkiaDraw.text(ctx, (x, baseline_y), font, paint, text)
   Skia.sk_paint_delete(paint)
-  Skia.sk_textblob_unref(blob)
 end
 
-function _wrap_lines(text::AbstractString, font_raw, max_width::Float64)::Vector{String}
+function _wrap_lines(text::AbstractString, font, max_width::Float64)::Vector{String}
   norm = replace(String(text), "\r\n" => "\n", '\r' => '\n')
   out = String[]
   for para in split(norm, '\n')
@@ -768,7 +757,7 @@ function _wrap_lines(text::AbstractString, font_raw, max_width::Float64)::Vector
       push!(out, "")
       continue
     end
-    if max_width <= 0.0 || _measure_width(font_raw, para) <= max_width
+    if max_width <= 0.0 || _measure_width(font, para) <= max_width
       push!(out, String(para))
       continue
     end
@@ -776,7 +765,7 @@ function _wrap_lines(text::AbstractString, font_raw, max_width::Float64)::Vector
     cur = ""
     for w in words
       cand = isempty(cur) ? String(w) : string(cur, " ", w)
-      if !isempty(cur) && _measure_width(font_raw, cand) > max_width
+      if !isempty(cur) && _measure_width(font, cand) > max_width
         push!(out, cur)
         cur = String(w)
       else
@@ -790,13 +779,13 @@ end
 
 function _draw_text_in_rect(ctx, text::AbstractString,
                             rx::Float64, ry::Float64, rw::Float64, rh::Float64,
-                            font_raw, color_argb::UInt32;
+                            font, color_argb::UInt32;
                             align::Symbol=:left,
                             multiline::Bool=false,
                             pad_x::Float64=3.0,
                             pad_y::Float64=2.0)
   (isempty(text) || rw <= 1.0 || rh <= 1.0) && return
-  m = _font_metrics(font_raw)
+  m = _font_metrics(font)
   ascent = max(1.0, Float64(-m.ascent))
   descent = max(0.0, Float64(m.descent))
   leading = max(0.0, Float64(m.leading))
@@ -809,7 +798,7 @@ function _draw_text_in_rect(ctx, text::AbstractString,
 
   if !multiline
     line = replace(String(text), "\r\n" => " ", '\r' => ' ', '\n' => ' ')
-    tw = _measure_width(font_raw, line)
+    tw = _measure_width(font, line)
     tx = if align == :center
       rx + (rw - tw) * 0.5
     elseif align == :right
@@ -818,13 +807,13 @@ function _draw_text_in_rect(ctx, text::AbstractString,
       rx + pad_x
     end
     baseline = ry + (rh + ascent - descent) * 0.5
-    _draw_text_line(ctx, line, tx, baseline, font_raw, color_argb)
+    _draw_text_line(ctx, line, tx, baseline, font, color_argb)
   else
-    lines = _wrap_lines(text, font_raw, inner_w)
+    lines = _wrap_lines(text, font, inner_w)
     baseline = ry + pad_y + ascent
     for line in lines
       baseline - ascent > ry + rh && break
-      tw = _measure_width(font_raw, line)
+      tw = _measure_width(font, line)
       tx = if align == :center
         rx + (rw - tw) * 0.5
       elseif align == :right
@@ -832,7 +821,7 @@ function _draw_text_in_rect(ctx, text::AbstractString,
       else
         rx + pad_x
       end
-      _draw_text_line(ctx, line, tx, baseline, font_raw, color_argb)
+      _draw_text_line(ctx, line, tx, baseline, font, color_argb)
       baseline += line_h
     end
   end
@@ -1012,8 +1001,8 @@ function _draw_redaction_preview(ctx, rx::Float64, ry::Float64, rw::Float64, rh:
 
   if !isempty(label)
     fs = clamp(rh * 0.55, 8.0, max(10.0, 14.0 * scale))
-    font_raw = _resolve_font("Helvetica", fs; force_bold=true)
-    _draw_text_in_rect(ctx, label, rx, ry, rw, rh, font_raw, 0xFFFFFFFF; align=:center, multiline=false)
+    font = _resolve_font("Helvetica", fs; force_bold=true)
+    _draw_text_in_rect(ctx, label, rx, ry, rw, rh, font, 0xFFFFFFFF; align=:center, multiline=false)
   end
 end
 
@@ -1181,9 +1170,9 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
 
     if !isempty(edit.replacement)
       fs = max(6.0, (edit.font_size > 0 ? edit.font_size : 12.0) * sc)
-      font_raw = _resolve_font(edit.font_name, fs)
+      font = _resolve_font(edit.font_name, fs)
       col = parse_hex_color(edit.color)
-      _draw_text_in_rect(ctx, edit.replacement, rx, ry, rw + 4.0, rh, font_raw, col;
+      _draw_text_in_rect(ctx, edit.replacement, rx, ry, rw + 4.0, rh, font, col;
                          align=:left, multiline=false, pad_x=1.0, pad_y=0.0)
     end
   end
@@ -1258,7 +1247,7 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
       if !is_active
         fs = f.font_size > 0 ? f.font_size * sc :
              clamp(rh * (f.multiline ? 0.24 : 0.62), 7.5, max(10.0, 14.0 * sc))
-        font_raw = _resolve_font("Helvetica", fs)
+        font = _resolve_font("Helvetica", fs)
         ink_col = 0xFF1A1A1A
         if f.comb && f.max_len > 0
           cell_w = rw / f.max_len
@@ -1273,11 +1262,11 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
           for ci in 1:min(length(chars), f.max_len)
             cx = rx + (ci - 1) * cell_w
             _draw_text_in_rect(ctx, string(chars[ci]), cx, ry, cell_w, rh,
-                               font_raw, ink_col; align=:center, multiline=false, pad_x=0.5)
+                               font, ink_col; align=:center, multiline=false, pad_x=0.5)
           end
         elseif !isempty(f.value)
           text_w = f.kind == :choice ? max(4.0, rw - min(18.0, rh)) : rw
-          _draw_text_in_rect(ctx, f.value, rx, ry, text_w, rh, font_raw, ink_col;
+          _draw_text_in_rect(ctx, f.value, rx, ry, text_w, rh, font, ink_col;
                              align=f.align, multiline=f.multiline)
         end
       end
@@ -1308,13 +1297,13 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
     elseif f.kind == :signature
       if isempty(f.value)
         fs = clamp(rh * 0.38, 8.0, max(10.0, 12.0 * sc))
-        font_raw = _resolve_font("Helvetica", fs; force_italic=true)
-        _draw_text_in_rect(ctx, "Sign here", rx, ry, rw, rh, font_raw,
+        font = _resolve_font("Helvetica", fs; force_italic=true)
+        _draw_text_in_rect(ctx, "Sign here", rx, ry, rw, rh, font,
                            _argb(0.22, 0.36, 0.58, 0.70); align=:center, multiline=false)
       else
         fs = clamp(rh * 0.48, 9.0, max(12.0, 16.0 * sc))
-        font_raw = _resolve_font("Times", fs; force_italic=true)
-        _draw_text_in_rect(ctx, f.value, rx, ry, rw, rh, font_raw,
+        font = _resolve_font("Times", fs; force_italic=true)
+        _draw_text_in_rect(ctx, f.value, rx, ry, rw, rh, font,
                            0xFF0D47A1; align=:center, multiline=false)
       end
     end
@@ -1386,9 +1375,9 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
       end
       if !is_editing_annot && !isempty(a.text)
         fs = max(6.0, (a.font_size > 0 ? a.font_size : 12.0) * sc)
-        font_raw = _resolve_font(a.font_name, fs)
+        font = _resolve_font(a.font_name, fs)
         col = parse_hex_color(a.color, alpha)
-        _draw_text_in_rect(ctx, a.text, rx, ry, rw, rh, font_raw, col;
+        _draw_text_in_rect(ctx, a.text, rx, ry, rw, rh, font, col;
                            align=a.align, multiline=true)
       end
 
@@ -1453,14 +1442,14 @@ function draw_page_overlays!(ctx, cache::Union{Nothing,TileCache}, doc::PDFDoc.D
       Skia.sk_paint_delete(sp)
       lbl = uppercase(isempty(a.stamp_label) ? (isempty(a.text) ? "STAMP" : a.text) : a.stamp_label)
       fs = clamp(rh * 0.48, 8.0, max(10.0, 20.0 * sc))
-      font_raw = _resolve_font("Helvetica", fs; force_bold=true)
+      font = _resolve_font("Helvetica", fs; force_bold=true)
       # Shrink slightly if label is wider than stamp box
-      tw = _measure_width(font_raw, lbl)
+      tw = _measure_width(font, lbl)
       if tw > rw - 8.0 && tw > 0.0
         fs = max(6.0, fs * (rw - 8.0) / tw)
-        font_raw = _resolve_font("Helvetica", fs; force_bold=true)
+        font = _resolve_font("Helvetica", fs; force_bold=true)
       end
-      _draw_text_in_rect(ctx, lbl, rx, ry, rw, rh, font_raw,
+      _draw_text_in_rect(ctx, lbl, rx, ry, rw, rh, font,
                          parse_hex_color(base_hex, alpha); align=:center, multiline=false)
 
     elseif a.kind == :image

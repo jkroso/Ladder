@@ -386,21 +386,12 @@ function draw(canvas, _size, box::ConcreteRect, s::SliderBar)
     Skia.sk_paint_set_style(p, Skia.SK_PAINT_STYLE_FILL)
     sf = skia_font(SANS, px(11.0), "")
     Skia.sk_paint_set_color(p, _color_to_argb(pal.ink))
-    lbl = s.label
-    GC.@preserve lbl Skia.sk_canvas_draw_simple_text(
-      canvas, pointer(lbl), UInt64(ncodeunits(lbl)), Skia.SK_TEXT_ENCODING_UTF8,
-      x + 1.0f0, y + 11.0f0, sf.raw, p,
-    )
+    MiniFBSkia.text(canvas, (x + 1.0f0, y + 11.0f0), sf, p, s.label)
     vstr = s.fmt === nothing ? @sprintf("%.2f", s.val) : String(s.fmt(s.val))
-    vw = Float32(GC.@preserve vstr Skia.sk_font_measure_text(
-      sf.raw, pointer(vstr), UInt64(ncodeunits(vstr)), Skia.SK_TEXT_ENCODING_UTF8, C_NULL, C_NULL,
-    ))
+    vw = MiniFBSkia.measure_width(sf, vstr)
     changed = abs(s.val - s.default_val) > 1e-3
     Skia.sk_paint_set_color(p, _color_to_argb(changed ? pal.accent : pal.dim))
-    GC.@preserve vstr Skia.sk_canvas_draw_simple_text(
-      canvas, pointer(vstr), UInt64(ncodeunits(vstr)), Skia.SK_TEXT_ENCODING_UTF8,
-      x + w - 1.0f0 - vw, y + 11.0f0, sf.raw, p,
-    )
+    MiniFBSkia.text(canvas, (x + w - 1.0f0 - vw, y + 11.0f0), sf, p, vstr)
   finally
     Skia.sk_paint_delete(p)
   end

@@ -154,8 +154,8 @@ peek!(e, w, found) = begin
   it = item(e, line)
   f = it.content::Flow
   isempty(f.lines) && return
-  k, x = spot(f, lo)
-  _, x2 = spot(f, hi)
+  k, _ = spot(f, lo)
+  x, x2 = col_edges(f.lines[k], lo, min(hi, f.lines[k].to))
   top = e.origin[2] + it.top + line_top(f, k)
   # The start of a page is a card of the page's own colours, and not a dark box. It goes as a tooltip does, when the mouse moves.
   card isa PagePeek && return popup!(w, card.layout, anchor=(e.origin[1] + x, top, max(x2 - x, 4px), f.lines[k].high),
