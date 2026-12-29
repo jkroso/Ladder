@@ -42,12 +42,13 @@ left!(e) = begin
   e
 end
 
-const FRONT_WATCHERS = WeakKeyDict{Any,Function}()
+const FRONT_WATCHERS = WeakKeyDict{Any,WeakRef}()
 
 "Have macOS tell `e` when its window `w` comes to the front, and when it stops being the front window. A window that isn't on the screen is never the front one."
 watch_front!(e, w) = begin
   isopen(w) || return w
-  prev = get(FRONT_WATCHERS, w, nothing)
+  ref = get(FRONT_WATCHERS, w, nothing)
+  prev = ref === nothing ? nothing : ref.value
   if prev !== nothing
     cbs = get(MiniFB.focus_callbacks, objectid(w), nothing)
     if cbs !== nothing
@@ -67,7 +68,7 @@ watch_front!(e, w) = begin
     end
     nothing
   end
-  FRONT_WATCHERS[w] = cb
+  FRONT_WATCHERS[w] = WeakRef(cb)
   on_focus!(w, cb)
   w
 end

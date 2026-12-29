@@ -754,12 +754,13 @@ end
 onkey(a::CloseAsk, e::KeyPress{Keys.enter}) = (save_and_close!(a); handled)
 onkey(::CloseAsk, ::KeyPress{Keys.mouse_left}) = handled
 
-const CLOSE_WATCHERS = WeakKeyDict{Any,Function}()
+const CLOSE_WATCHERS = WeakKeyDict{Any,WeakRef}()
 
 "Have macOS ask `e` before its window `w` closes: by its red button, and when Ladder quits"
 watch_close!(e, w) = begin
   isopen(w) || return w
-  prev = get(CLOSE_WATCHERS, w, nothing)
+  ref = get(CLOSE_WATCHERS, w, nothing)
+  prev = ref === nothing ? nothing : ref.value
   if prev !== nothing
     cbs = get(MiniFB.closing_callbacks, objectid(w), nothing)
     if cbs !== nothing
@@ -775,7 +776,7 @@ watch_close!(e, w) = begin
       true   # a window that can't ask closes
     end
   end
-  CLOSE_WATCHERS[w] = cb
+  CLOSE_WATCHERS[w] = WeakRef(cb)
   on_closing!(w, cb)
   w
 end
