@@ -17,7 +17,7 @@
 @use "../menu" => Menus
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Typed Keys onkey onmouse onscroll ontype
 @use "github.com/jkroso/UI.jl"...
-@use "github.com/jkroso/MiniFB.jl/skia" gpus GPU srgb
+@use "github.com/jkroso/MiniFB.jl/skia" gpus GPU srgb with_metal_surface metal_offscreen_context metal_offscreen_read! metal_available
 @use ModernGL...
 @use Skia
 @use GeometryBasics: Vec2
@@ -1226,74 +1226,119 @@ else
 
   @testset "a window that the graphics card draws shows the picture with no copy through the CPU" begin
     v = view()
-    # A context like a window's, with a framebuffer like its screen's, that Skia draws on as MiniFB does
-    screen = V.GLs.Stage()
-    if screen === nothing
-      @info "macOS gave no OpenGL context, so the picture on the graphics card isn't checked"
-    else
-      W, H = round(Int, 2 * K.num(w.size[1])), round(Int, 2 * K.num(w.size[2]))
-      was = V.GLs.current()
-      V.GLs.setcurrent(screen.cgl)
-      fbo, colour, stencil = V.GLs.made(glGenFramebuffers), V.GLs.made(glGenRenderbuffers), V.GLs.made(glGenRenderbuffers)
-      glBindRenderbuffer(GL_RENDERBUFFER, colour); glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, W, H)
-      glBindRenderbuffer(GL_RENDERBUFFER, stencil); glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8, W, H)
-      glBindFramebuffer(GL_FRAMEBUFFER, fbo)
-      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, colour)
-      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, stencil)
-      face = Skia.gr_glinterface_create_native_interface()
-      gr = Skia.gr_direct_context_make_gl(face)
-      Skia.gr_glinterface_unref(face)
-      target = Skia.gr_backendrendertarget_new_gl(Cint(W), Cint(H), Cint(0), Cint(8), Ref(Skia.gr_gl_framebufferinfo_t(fbo, 0x8058, false)))
-      surface = Skia.sk_surface_new_backend_render_target(gr, target, Skia.GR_SURFACE_ORIGIN_BOTTOM_LEFT, Skia.SK_COLOR_TYPE_RGBA_8888, srgb[], C_NULL)
-      V.GLs.setcurrent(was)
-      "Draw the window's last layout with Skia on the graphics card, as MiniFB draws a window that's on the screen, and give its pixels"
-      drawn() = begin
-        V.GLs.setcurrent(screen.cgl)
-        try
-          Skia.gr_direct_context_reset(gr)
-          canvas = Skia.sk_surface_get_canvas(surface)
+    W, H = round(Int, 2 * K.num(w.size[1])), round(Int, 2 * K.num(w.size[2]))
+    if V.GLs === V.MetalGL
+      @test metal_available()
+      with_metal_surface(W, H; srgb=true) do off
+        gr = metal_offscreen_context()
+        "Draw the window's last layout with Skia on Metal, as MiniFB draws a Metal window, and read back its pixels"
+        drawn() = begin
+          canvas = off.canvas
           Skia.sk_canvas_save(canvas)
           Skia.sk_canvas_clear(canvas, 0x00000000)
           Skia.sk_canvas_scale(canvas, 2f0, 2f0)
           draw(canvas, w.size, scene(w))
           Skia.sk_canvas_restore(canvas)
-          Skia.gr_direct_context_flush_and_submit(gr, false)
-          glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo)
           out = zeros(UInt8, 4W * H)
-          glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, out)
+          @test metal_offscreen_read!(off, out; premul=false)
           out
+        end
+        try
+          frame(w)
+          # Match via g.retained (even when g.surface is C_NULL) as well as g.surface == g.retained
+          gpus[objectid(w)] = GPU(gr, C_NULL, C_NULL, off.surface, false, (W, H), 0.0, :metal, C_NULL)
+          direct = drawn()
+          @test v.parts[:direct] === true          # zero-copy Metal path without CPU readback
+          @test !haskey(v.parts, :over)
+          @test isempty(v.stage.pixels)
+          # Without a Metal GPU the stage reads its picture back, and Skia draws the bytes. The stage stays the same one.
+          delete!(gpus, objectid(w))
+          shared = v.stage
+          read_back = drawn()
+          @test v.stage === shared
+          @test !isempty(v.stage.pixels)
+          @test count(i -> abs(Int(direct[i]) - Int(read_back[i])) > 3, eachindex(direct)) == 0
+          # The picture follows the eye on the Metal zero-copy path
+          gpus[objectid(w)] = GPU(gr, C_NULL, off.surface, off.surface, false, (W, H), 0.0, :metal, C_NULL)
+          eye = v.eye
+          v.eye = Scenes.Eye(eye.target, eye.turn + 30, eye.tilt, eye.distance, eye.wide)
+          turned = drawn()
+          v.eye = eye
+          @test turned != direct && drawn() == direct
         finally
-          V.GLs.setcurrent(was)
+          delete!(gpus, objectid(w))
+          frame(w)
         end
       end
-      try
-        frame(w)
-        gpus[objectid(w)] = GPU(gr, target, surface, (W, H), 0.0)
-        direct = drawn()
-        @test v.parts[:direct] === true          # the stage shares the window's context
-        # Without the window's own context the stage reads its picture back, and Skia draws the bytes. The stage stays the one
-        # that the window's frames use, so a picture for a file, like the one that an agent looks at, costs the window nothing.
-        delete!(gpus, objectid(w))
-        shared = v.stage
-        read_back = drawn()
-        @test v.stage === shared
-        @test count(i -> abs(Int(direct[i]) - Int(read_back[i])) > 3, eachindex(direct)) == 0
-        # The picture follows the eye
-        gpus[objectid(w)] = GPU(gr, target, surface, (W, H), 0.0)
-        eye = v.eye
-        v.eye = Scenes.Eye(eye.target, eye.turn + 30, eye.tilt, eye.distance, eye.wide)
-        turned = drawn()
-        v.eye = eye
-        @test turned != direct && drawn() == direct
-      finally
-        delete!(gpus, objectid(w))
+    else
+      # A context like a window's, with a framebuffer like its screen's, that Skia draws on as MiniFB does
+      screen = V.GLs.Stage()
+      if screen === nothing
+        @info "OpenGL context unavailable, so the picture on the graphics card isn't checked"
+      else
+        was = V.GLs.current()
         V.GLs.setcurrent(screen.cgl)
-        Skia.sk_surface_unref(surface)
-        Skia.gr_backendrendertarget_delete(target)
-        Skia.gr_direct_context_release_resources_and_abandon_context(gr)
-        Skia.gr_direct_context_unref(gr)
+        fbo, colour, stencil = V.GLs.made(glGenFramebuffers), V.GLs.made(glGenRenderbuffers), V.GLs.made(glGenRenderbuffers)
+        glBindRenderbuffer(GL_RENDERBUFFER, colour); glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, W, H)
+        glBindRenderbuffer(GL_RENDERBUFFER, stencil); glRenderbufferStorage(GL_RENDERBUFFER, GL_STENCIL_INDEX8, W, H)
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo)
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, colour)
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, stencil)
+        face = Skia.gr_glinterface_create_native_interface()
+        gr = Skia.gr_direct_context_make_gl(face)
+        Skia.gr_glinterface_unref(face)
+        target = Skia.gr_backendrendertarget_new_gl(Cint(W), Cint(H), Cint(0), Cint(8), Ref(Skia.gr_gl_framebufferinfo_t(fbo, 0x8058, false)))
+        surface = Skia.sk_surface_new_backend_render_target(gr, target, Skia.GR_SURFACE_ORIGIN_BOTTOM_LEFT, Skia.SK_COLOR_TYPE_RGBA_8888, srgb[], C_NULL)
         V.GLs.setcurrent(was)
-        frame(w)
+        "Draw the window's last layout with Skia on the graphics card, as MiniFB draws a window that's on the screen, and give its pixels"
+        drawn() = begin
+          V.GLs.setcurrent(screen.cgl)
+          try
+            Skia.gr_direct_context_reset(gr)
+            canvas = Skia.sk_surface_get_canvas(surface)
+            Skia.sk_canvas_save(canvas)
+            Skia.sk_canvas_clear(canvas, 0x00000000)
+            Skia.sk_canvas_scale(canvas, 2f0, 2f0)
+            draw(canvas, w.size, scene(w))
+            Skia.sk_canvas_restore(canvas)
+            Skia.gr_direct_context_flush_and_submit(gr, false)
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo)
+            out = zeros(UInt8, 4W * H)
+            glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, out)
+            out
+          finally
+            V.GLs.setcurrent(was)
+          end
+        end
+        try
+          frame(w)
+          gpus[objectid(w)] = GPU(gr, target, surface, C_NULL, false, (W, H), 0.0, :gl, C_NULL)
+          direct = drawn()
+          @test v.parts[:direct] === true          # the stage shares the window's context
+          # Without the window's own context the stage reads its picture back, and Skia draws the bytes. The stage stays the one
+          # that the window's frames use, so a picture for a file, like the one that an agent looks at, costs the window nothing.
+          delete!(gpus, objectid(w))
+          shared = v.stage
+          read_back = drawn()
+          @test v.stage === shared
+          @test count(i -> abs(Int(direct[i]) - Int(read_back[i])) > 3, eachindex(direct)) == 0
+          # The picture follows the eye
+          gpus[objectid(w)] = GPU(gr, target, surface, C_NULL, false, (W, H), 0.0, :gl, C_NULL)
+          eye = v.eye
+          v.eye = Scenes.Eye(eye.target, eye.turn + 30, eye.tilt, eye.distance, eye.wide)
+          turned = drawn()
+          v.eye = eye
+          @test turned != direct && drawn() == direct
+        finally
+          delete!(gpus, objectid(w))
+          V.GLs.setcurrent(screen.cgl)
+          Skia.sk_surface_unref(surface)
+          Skia.gr_backendrendertarget_delete(target)
+          Skia.gr_direct_context_release_resources_and_abandon_context(gr)
+          Skia.gr_direct_context_unref(gr)
+          V.GLs.setcurrent(was)
+          frame(w)
+        end
       end
     end
   end

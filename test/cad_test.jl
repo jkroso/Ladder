@@ -16,6 +16,8 @@
 @use "../cad/right_menu" => RightMenu
 @use "../cad/agent" => CadAgent
 @use "github.com/jkroso/UI.jl" theme
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
+@use Skia
 
 @testset "JSON" begin
   @test JSON.parse_json("""{"a": [1, 2.5, null, true], "b": "x\\n\\u00e9"}""", JSON.Object) == JSON.Object("a" => Any[1.0, 2.5, nothing, true], "b" => "x\né")
@@ -240,65 +242,122 @@ end
   @test collect(V.in_sight(rows[1:5], 0.0, 300.0)) == rows[1:5]
 end
 
-@testset "a shared framebuffer is deleted in its own context" begin
-  screen = V.GLs.Stage()
-  if screen === nothing
-    @info "macOS gave no OpenGL context, so the shared framebuffer isn't checked"
-  else
-    s = V.GLs.Stage(screen.cgl)
-    was = V.GLs.current()
-    V.GLs.setcurrent(screen.cgl)
-    try
-      V.GLs.picture!(s, 16, 16, Scenes.Eye(), Any[], (0f0, 0f0, 0f0); read=false)
-      o = V.GLs.over!(s)
-      @test o !== nothing && o.fbo != 0 && V.GLs.glIsFramebuffer(o.fbo) == V.GLs.GL_TRUE
-      fbo = o.fbo
-      V.GLs.drop!(o)
-      @test o.fbo == 0 && V.GLs.glIsFramebuffer(fbo) == V.GLs.GL_FALSE
-      # A framebuffer that's retired isn't deleted until destroy_gone! runs
-      o2 = V.GLs.over!(s)
-      @test o2 !== nothing && o2.fbo != 0 && V.GLs.glIsFramebuffer(o2.fbo) == V.GLs.GL_TRUE
-      fbo2 = o2.fbo
-      V.GLs.retire!(o2)
-      @test V.GLs.glIsFramebuffer(fbo2) == V.GLs.GL_TRUE
-      V.GLs.destroy_gone!()
-      @test V.GLs.glIsFramebuffer(fbo2) == V.GLs.GL_FALSE
-    finally
-      V.GLs.setcurrent(was)
-    end
-    # Changing a DesignView's stage or closing it deletes its framebuffer in the context it was made in
+@testset "zero-copy stage and display lifecycle" begin
+  if V.GLs === V.MetalGL
+    @test MiniFBSkia.metal_available()
     v = V.DesignView()
-    V.GLs.setcurrent(screen.cgl)
-    @test V.stage!(v, screen.cgl)
-    V.GLs.picture!(v.stage, 16, 16, Scenes.Eye(), Any[], (0f0, 0f0, 0f0); read=false)
-    v.parts[:over] = V.GLs.over!(v.stage)
-    fbo3 = v.parts[:over].fbo
-    @test V.GLs.glIsFramebuffer(fbo3) == V.GLs.GL_TRUE
-    V.GLs.setcurrent(was)
-    # A picture for a file, like the one that an agent looks at, has no context to share. The view keeps its stage and the
-    # framebuffer, which the window's next frame uses, and reads the picture's pixels back.
+    gl_gpu = MiniFBSkia.GPU(C_NULL, C_NULL, C_NULL, C_NULL, false, (16, 16), 0.0, :gl, C_NULL)
+    # Headless / CPU (nothing) and OpenGL fallback windows on macOS create the Metal stage but return direct=false
+    @test !V.stage!(v, nothing)
+    @test v.stage isa V.MetalGL.Stage
     kept = v.stage
-    @test !V.stage!(v, C_NULL) && v.stage === kept && v.parts[:over].fbo == fbo3 && V.GLs.current() == was
-    @test (V.GLs.setcurrent(screen.cgl); V.GLs.glIsFramebuffer(fbo3) == V.GLs.GL_TRUE)
-    V.GLs.setcurrent(was)
-    # A window that's drawn with another context gives the view a new stage, and the old framebuffer goes
-    other = V.GLs.Stage()
-    @test V.stage!(v, other.cgl) && v.stage !== kept && !haskey(v.parts, :over) && V.GLs.current() == was
-    V.GLs.setcurrent(screen.cgl)
-    try
-      @test V.GLs.glIsFramebuffer(fbo3) == V.GLs.GL_FALSE
+    @test !V.stage!(v, gl_gpu) && v.stage === kept && v.parts[:direct] === false
+
+    # A Metal GPU context uses the exact same stage with direct=true and zero-copy lent_image wrapping
+    MiniFBSkia.with_metal_surface(16, 16; srgb=false) do off
+      ctx = MiniFBSkia.metal_offscreen_context()
+      metal_gpu = MiniFBSkia.GPU(ctx, C_NULL, off.surface, off.surface, false, (16, 16), 0.0, :metal, C_NULL)
+      @test V.stage!(v, metal_gpu) && v.stage === kept && v.parts[:direct] === true
+      # Before rendering, colour texture is C_NULL -> lent_image returns C_NULL
+      @test V.lent_image(v, metal_gpu, 16, 16) == C_NULL
+      # Render directly on GPU (read=false) and wrap zero-copy
+      V.GLs.picture!(v.stage, 16, 16, Scenes.Eye(), Any[], (0.25f0, 0.5f0, 0.75f0); read=false)
+      @test v.stage.colour != C_NULL && !haskey(v.parts, :over)
+      # Size mismatch returns C_NULL
+      @test V.lent_image(v, metal_gpu, 32, 32) == C_NULL
+      img = V.lent_image(v, metal_gpu, 16, 16)
+      @test img != C_NULL
+      # Draw wrapped texture into offscreen Skia Metal surface and verify exact pixel values
+      from = Ref(Skia.sk_rect_t(0f0, 0f0, 16f0, 16f0))
+      to = Ref(Skia.sk_rect_t(0f0, 0f0, 16f0, 16f0))
+      sampling = Ref(Skia.sk_sampling_options_t(0, false, Skia.sk_cubic_resampler_t(0f0, 0f0),
+                                               Skia.SK_FILTER_MODE_NEAREST, Skia.SK_MIPMAP_MODE_NONE))
+      paint = Skia.sk_paint_new()
+      Skia.sk_paint_set_blend_mode(paint, Skia.SK_BLEND_MODE_SRC)
+      try
+        Skia.sk_canvas_draw_image_rect(off.canvas, img, from, to, sampling, paint, Skia.SRC_RECT_CONSTRAINT_FAST)
+      finally
+        Skia.sk_paint_delete(paint)
+        Skia.sk_image_unref(img)
+      end
+      px = Vector{UInt8}(undef, 4 * 16 * 16)
+      @test MiniFBSkia.metal_offscreen_read!(off, px; premul=false)
+      @test abs(Int(px[1]) - 64) <= 1 && abs(Int(px[2]) - 128) <= 1 && abs(Int(px[3]) - 191) <= 1 && px[4] == 255
+
+      # Resize reallocates stage.colour cleanly and lent_image wraps the new size
+      V.GLs.picture!(v.stage, 32, 24, Scenes.Eye(), Any[], (0.75f0, 0.25f0, 0.5f0); read=false)
+      @test v.stage.wide == 32 && v.stage.high == 24
+      img2 = V.lent_image(v, metal_gpu, 32, 24)
+      @test img2 != C_NULL
+      # Store in v.image so close!(v) exercises unreffing the borrowed SkImage before dropping v.stage
+      v.image = V.Shot()
+      v.image.image = img2
+      # Switching back to CPU keeps the same stage
+      @test !V.stage!(v, nothing) && v.stage === kept
+      # Closing unrefs v.image and drops v.stage cleanly
+      V.close!(v)
+      @test v.stage === nothing && v.image === nothing && kept.retired[] && kept.colour == C_NULL
+    end
+  else
+    screen = V.GLs.Stage()
+    if screen === nothing
+      @info "OpenGL context unavailable, so the shared framebuffer isn't checked"
+    else
+      s = V.GLs.Stage(screen.cgl)
+      was = V.GLs.current()
+      V.GLs.setcurrent(screen.cgl)
+      try
+        V.GLs.picture!(s, 16, 16, Scenes.Eye(), Any[], (0f0, 0f0, 0f0); read=false)
+        o = V.GLs.over!(s)
+        @test o !== nothing && o.fbo != 0 && V.GLs.glIsFramebuffer(o.fbo) == V.GLs.GL_TRUE
+        fbo = o.fbo
+        V.GLs.drop!(o)
+        @test o.fbo == 0 && V.GLs.glIsFramebuffer(fbo) == V.GLs.GL_FALSE
+        # A framebuffer that's retired isn't deleted until destroy_gone! runs
+        o2 = V.GLs.over!(s)
+        @test o2 !== nothing && o2.fbo != 0 && V.GLs.glIsFramebuffer(o2.fbo) == V.GLs.GL_TRUE
+        fbo2 = o2.fbo
+        V.GLs.retire!(o2)
+        @test V.GLs.glIsFramebuffer(fbo2) == V.GLs.GL_TRUE
+        V.GLs.destroy_gone!()
+        @test V.GLs.glIsFramebuffer(fbo2) == V.GLs.GL_FALSE
+      finally
+        V.GLs.setcurrent(was)
+      end
+      # Changing a DesignView's stage or closing it deletes its framebuffer in the context it was made in
+      v = V.DesignView()
+      V.GLs.setcurrent(screen.cgl)
       @test V.stage!(v, screen.cgl)
       V.GLs.picture!(v.stage, 16, 16, Scenes.Eye(), Any[], (0f0, 0f0, 0f0); read=false)
       v.parts[:over] = V.GLs.over!(v.stage)
-      fbo4 = v.parts[:over].fbo
-      @test V.GLs.glIsFramebuffer(fbo4) == V.GLs.GL_TRUE
+      fbo3 = v.parts[:over].fbo
+      @test V.GLs.glIsFramebuffer(fbo3) == V.GLs.GL_TRUE
       V.GLs.setcurrent(was)
-      V.close!(v)
-      @test !haskey(v.parts, :over) && V.GLs.current() == was
+      # A picture for a file, like the one that an agent looks at, has no context to share. The view keeps its stage and the
+      # framebuffer, which the window's next frame uses, and reads the picture's pixels back.
+      kept = v.stage
+      @test !V.stage!(v, C_NULL) && v.stage === kept && v.parts[:over].fbo == fbo3 && V.GLs.current() == was
+      @test (V.GLs.setcurrent(screen.cgl); V.GLs.glIsFramebuffer(fbo3) == V.GLs.GL_TRUE)
+      V.GLs.setcurrent(was)
+      # A window that's drawn with another context gives the view a new stage, and the old framebuffer goes
+      other = V.GLs.Stage()
+      @test V.stage!(v, other.cgl) && v.stage !== kept && !haskey(v.parts, :over) && V.GLs.current() == was
       V.GLs.setcurrent(screen.cgl)
-      @test V.GLs.glIsFramebuffer(fbo4) == V.GLs.GL_FALSE
-    finally
-      V.GLs.setcurrent(was)
+      try
+        @test V.GLs.glIsFramebuffer(fbo3) == V.GLs.GL_FALSE
+        @test V.stage!(v, screen.cgl)
+        V.GLs.picture!(v.stage, 16, 16, Scenes.Eye(), Any[], (0f0, 0f0, 0f0); read=false)
+        v.parts[:over] = V.GLs.over!(v.stage)
+        fbo4 = v.parts[:over].fbo
+        @test V.GLs.glIsFramebuffer(fbo4) == V.GLs.GL_TRUE
+        V.GLs.setcurrent(was)
+        V.close!(v)
+        @test !haskey(v.parts, :over) && V.GLs.current() == was
+        V.GLs.setcurrent(screen.cgl)
+        @test V.GLs.glIsFramebuffer(fbo4) == V.GLs.GL_FALSE
+      finally
+        V.GLs.setcurrent(was)
+      end
     end
   end
 end
@@ -545,10 +604,11 @@ end
       # Frame 1 draws `a` with read=true; `s.pixels` is populated and `a` is cached on GPU
       V.GLs.picture!(s, 16, 16, eye, Any[a], (0f0, 0f0, 0f0); read=true)
       @test haskey(s.kept, (:solid, 1)) && !isempty(s.pixels)
-      vao1, buf1 = s.kept[(:solid, 1)].vao, s.kept[(:solid, 1)].buffer
+      buf1 = s.kept[(:solid, 1)].buffer
+      vao1 = hasproperty(s.kept[(:solid, 1)], :vao) ? s.kept[(:solid, 1)].vao : nothing
       # Frame 2 keeps `a` and adds `b` with read=false; `a` reuses its GPU handles and `s.pixels` is released
       V.GLs.picture!(s, 16, 16, eye, Any[a, b], (0f0, 0f0, 0f0); read=false)
-      @test s.kept[(:solid, 1)].vao == vao1 && s.kept[(:solid, 1)].buffer == buf1
+      @test s.kept[(:solid, 1)].buffer == buf1 && (vao1 === nothing || s.kept[(:solid, 1)].vao == vao1)
       @test haskey(s.kept, (:solid, 2)) && isempty(s.pixels)
       # Frame 3 drops `a` (e.g. replaced body or changed zoom axis); `a` is evicted immediately instead of waiting 120 frames
       V.GLs.picture!(s, 16, 16, eye, Any[b], (0f0, 0f0, 0f0); read=false)

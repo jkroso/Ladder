@@ -82,7 +82,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype onscroll flt
-@use "github.com/jkroso/MiniFB.jl/skia" gpus
+@use "github.com/jkroso/MiniFB.jl/skia" gpus wrap_metal_texture
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch register_image has_image drag_window! onpinch TextInput click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/abstract" scale
@@ -93,7 +93,9 @@
 @use "../look" key_tip
 @use "./design" => Designs
 @use "./scene" => Scenes
-@use "./gl" => GLs
+@use "./stage_metal" => MetalGL
+@use "./gl" => LegacyGL
+const GLs = Sys.isapple() ? MetalGL : LegacyGL
 @use "./sketch" => Sketching
 @use "./ink" => Ink
 @use "./ink" Glyph Spinner
@@ -689,18 +691,18 @@ end
 close!(v::DesignView) = begin
   v.model === nothing || Designs.close!(v.model)
   v.model = nothing
-  over = pop!(v.parts, :over, nothing)
-  over === nothing || GLs.drop!(over)
-  v.stage isa GLs.Stage && GLs.drop!(v.stage)
-  v.stage = nothing
-  delete!(v.parts, :stage_for)
-  delete!(v.parts, :direct)
-  delete!(v.parts, :direct_gpu)
   if v.image !== nothing
     v.image.image == C_NULL || (Skia.sk_image_unref(v.image.image); v.image.image = C_NULL)
     v.image.of = nothing
     v.image = nothing
   end
+  over = pop!(v.parts, :over, nothing)
+  over === nothing || LegacyGL.drop!(over)
+  v.stage isa GLs.Stage && GLs.drop!(v.stage)
+  v.stage = nothing
+  delete!(v.parts, :stage_for)
+  delete!(v.parts, :direct)
+  delete!(v.parts, :direct_gpu)
   empty!(v.data)
   empty!(v.regions)
   empty!(v.faces)
@@ -4061,7 +4063,7 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
   w, h = max(round(Int, area[1] * dense), 1), max(round(Int, area[2] * dense), 1)
   shot = v.image === nothing ? (v.image = Shot()) : v.image
   gpu = skia_gpu(v, ctx)
-  direct = stage!(v, gpu === nothing ? C_NULL : GLs.current())
+  direct = stage!(v, gpu)
   c = palette(t)
   if v.stage !== false
     section = shown_section(v)
@@ -4075,14 +4077,13 @@ draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
     if shot.of != of || (direct && (shot.image == C_NULL || get(v.parts, :direct_gpu, nothing) !== gpu))
       if shot.of != of
         list = things(v, area, dense, t)
+        shot.image == C_NULL || (Skia.sk_image_unref(shot.image); shot.image = C_NULL)
         if direct
           GLs.picture!(v.stage, w, h, v.eye, list, c.back; reach=far(v), cut=cuts(v), capped, hatch, read=false)
-          shot.image == C_NULL || (Skia.sk_image_unref(shot.image); shot.image = C_NULL)
           shot.image = lent_image(v, gpu, w, h)
           v.parts[:direct_gpu] = gpu
         else
           pixels = GLs.picture!(v.stage, w, h, v.eye, list, c.back; reach=far(v), cut=cuts(v), capped, hatch)
-          shot.image == C_NULL || Skia.sk_image_unref(shot.image)
           info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_OPAQUE, w, h))
           GC.@preserve info pixels begin
             data = Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4w * h))
@@ -4151,45 +4152,59 @@ skia_gpu(v::DesignView, ctx) = begin
   window = window_of(v)
   window === nothing && return nothing
   g = get(gpus, objectid(window), nothing)
-  g !== nothing && g.surface != C_NULL && Skia.sk_surface_get_canvas(g.surface) == ctx ? g : nothing
+  (g === nothing || ctx == C_NULL) && return nothing
+  surf = Skia.sk_canvas_get_surface(ctx)
+  surf != C_NULL && (g.surface == surf || g.retained == surf) ? g : nothing
 end
 
 """
-Give `v` a stage that shares `share`, the OpenGL context that the window is
-drawn with, or C_NULL when the CPU draws the window. True when the stage
-does share it, so that its picture can stay on the graphics card.
+Give `v` a stage to draw designs on. On macOS this is a single Metal stage
+sharing MiniFB's `MTLDevice` and `MTLCommandQueue`, returning `true` when
+`gpu` is a Metal Skia window so the resolved texture stays on the GPU
+zero-copy. On other platforms it shares the OpenGL context of the window.
 """
-stage!(v::DesignView, share) = begin
+stage!(v::DesignView, gpu) = begin
+  if GLs === MetalGL
+    v.stage === nothing && (v.stage = something(MetalGL.Stage(), false))
+    direct = v.stage !== false && gpu !== nothing && hasproperty(gpu, :backend) && gpu.backend === :metal
+    v.parts[:direct] = direct
+    return direct
+  end
+  share = gpu isa Ptr ? gpu : (gpu === nothing || (hasproperty(gpu, :backend) && gpu.backend !== :gl) ? C_NULL : LegacyGL.current())
   had = get(v.parts, :stage_for, nothing)
   # A picture for a file, like the one that an agent looks at, has no context to share. It keeps the stage that the window's frames
   # use, and reads its pixels back.
   if v.stage === nothing || (v.stage !== false && had != share && share != C_NULL)
-    v.stage isa GLs.Stage && GLs.drop!(v.stage)
-    stage = share == C_NULL ? nothing : GLs.Stage(share)
-    v.parts[:direct] = stage !== nothing
-    v.stage = stage !== nothing ? stage : something(GLs.Stage(), false)
-    v.parts[:stage_for] = share
-    over = pop!(v.parts, :over, nothing)
-    over === nothing || GLs.drop!(over)
-    delete!(v.parts, :direct_gpu)
     if v.image !== nothing
       v.image.image == C_NULL || (Skia.sk_image_unref(v.image.image); v.image.image = C_NULL)
       v.image.of = nothing
     end
+    over = pop!(v.parts, :over, nothing)
+    over === nothing || LegacyGL.drop!(over)
+    v.stage isa LegacyGL.Stage && LegacyGL.drop!(v.stage)
+    stage = share == C_NULL ? nothing : LegacyGL.Stage(share)
+    v.parts[:direct] = stage !== nothing
+    v.stage = stage !== nothing ? stage : something(LegacyGL.Stage(), false)
+    v.parts[:stage_for] = share
+    delete!(v.parts, :direct_gpu)
   end
   v.stage !== false && share != C_NULL && get(v.parts, :direct, false) === true
 end
 
 """
 The stage's last picture as an image of Skia's on the graphics card, or
-C_NULL. Skia wraps a framebuffer of the window's context that has the
-stage's renderbuffer, and copies it: a copy on the card, which is quick. The
-caller lets go of the image when it has drawn it.
+C_NULL. On Metal this wraps `v.stage.colour` directly (zero-copy) on the
+shared command queue. On OpenGL it wraps a framebuffer of the window's
+context that has the stage's renderbuffer.
 """
 lent_image(v::DesignView, g, w, h) = begin
+  if g.backend === :metal && v.stage isa MetalGL.Stage
+    (v.stage.colour == C_NULL || v.stage.wide != w || v.stage.high != h) && return C_NULL
+    return wrap_metal_texture(g.context, v.stage.colour, w, h; srgb=false, is_bgra=false)
+  end
   over = get(v.parts, :over, nothing)
   if over === nothing || over.size != (w, h)
-    over = GLs.over!(v.stage, over)
+    over = LegacyGL.over!(v.stage, over)
     if over === nothing
       delete!(v.parts, :over)
       return C_NULL
