@@ -203,6 +203,12 @@ area = width * 3.6
 grid = [row * column for row in 1:3, column in 1:4]
 ```
 
+Code that comes to a colour shows a colour picker. Put the caret in the line under this and press ⌘Return, then drag in the picker. The colour in the code changes as you drag, and ⌘Z takes it back. The picker works for a `result` block whose code comes to a colour too. A colour that the code works out from others shows as a square of the colour, with no picker.
+
+```julia
+paint = rgb"#c0563b"
+```
+
 A block in the language `check` holds a line of Julia for each thing that must be true. It shows a dot for each line: green for a line that passes, and red for one that fails. Put the mouse on a dot to see its line. Click the dots to see each line with a tick or a cross, and what a line that fails found. The last line under this fails on purpose.
 
 Dots, results and code are the three levels of the block. Move the mouse over the block, then onto the ladder at its right, and click a tag to go to a level.
@@ -233,7 +239,7 @@ Counter()
 Meter(done=0.7)
 ```
 
-A block can use UI.jl's components and layout with no line that loads them: `Slider`, `STLViewer`, `Column`, `px` and the rest. A file path is `fs"notes.md"` and a colour is `colorant"tomato"`. The two blocks above load `widgets.jl` because it's a file of this folder.
+A block can use UI.jl's components and layout with no line that loads them: `Slider`, `STLViewer`, `Column`, `px` and the rest. A file path is `fs"notes.md"` and a colour is `rgb"tomato"` or `rgb"#474b50"`. The two blocks above load `widgets.jl` because it's a file of this folder.
 
 A file path shows as a breadcrumb. Click its last name to list what's in the folder, and click a file in the list to make it the path. Under a file is what's in it: a picture, its text, which you can scroll through, a 3D model that you can drag to turn, a player for a sound or a video, the pages of a PDF, a CSV file as a table, or the picture that the Finder shows for a file like a Word file. Click `knot.stl` to see a model.
 

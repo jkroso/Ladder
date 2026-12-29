@@ -38,7 +38,7 @@
 @use "./sketch_view" exports...
 @use "./csv_view" exports...
 @use "./csv_grid" exports...
-@use "./live_view" ValueTable
+@use "./live_view" ValueTable colour_chip
 @use "../files/media_view" TABLE_ROWS
 
 export value_cell, value_kind, MoreRows, more_rows, value_sheet!, table_need
@@ -168,7 +168,7 @@ value_cell(x::Bool, face) = Icon(x ? "check-square-fill" : "square", size=face.s
 value_cell(::Missing, face) = cell_label("missing", Face(face, color=colours.faint))
 value_cell(::Nothing, face) = cell_label("nothing", Face(face, color=colours.faint))
 value_cell(c::Colorant, face) = Row(child_gap=6px, Alignment.Center,
-  Box(width(12px), height(12px), radius(3px), background(c), border(1px, :solid, colours.line)),
+  colour_chip(c, 12px),
   cell_label("#" * hex(c), face))
 
 # Two fingers that move sideways, or the wheel with ⇧ held, scroll a wide table sideways. Their move up or down scrolls the page.

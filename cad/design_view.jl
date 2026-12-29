@@ -317,7 +317,7 @@ outcome_rest!(sub, o, most) = begin
     d.wide = min(cell * cols, most - 19px)
     d.tall = MEMBERS_H
   end
-  across = o.subject !== nothing ? detail_wide(sub) : o.node !== nothing ? OUTCOME_NODE_W + 22px :
+  across = o.subject !== nothing ? detail_wide(sub) : o.node !== nothing ? node_wide(o.node.value) + 22px :
            (o.whole !== nothing ? d.wide : cell * maximum(length, split(o.rest, '\n'))) + 19px
   d.across = min(across, most)
   d.corners = radius(OUTCOME_ROUND)

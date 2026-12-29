@@ -4,6 +4,7 @@
 @use "../../video/video_draw" pixels
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/Units.jl" s
+@use Colors: @colorant_str
 
 # Ladder draws silent frames. Add the relay sounds at the page's beat times.
 function soundtrack(video, output, release, contact)

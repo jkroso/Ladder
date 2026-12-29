@@ -76,7 +76,7 @@
 @use "./highlight" tokens
 @use "../blocks/sheet" parts units shown sheetcells sheet_module run_in_row SHEET var"@page_use"
 @use "../agent/for_agents" on_main
-@use Colors: RGBA
+@use Colors: RGBA, Colorant
 @use "../base" exports...
 @use "../additions" exports...
 @use "./julia_levels" exports...
@@ -98,7 +98,7 @@ export OUTCOME_GAP, OUTCOME_LINES, OUTCOME_COLS, OUTCOME_NODE_W, OUTCOME_EDGE, M
        run_piece, run_tick!, came_back!, run_here!, sum_code_at, run_sum_here!, in_its_sum,
        sheet_code_at, run_sheet_here!,
        sum_box_place, run_all!, bring_failed!, follow_outcomes!, forget_outcomes!, outcome_over,
-       value_row, isvalue, members_view, Spinner, inside_corner, CodeRuns, made_workspace
+       node_wide, value_row, isvalue, members_view, Spinner, inside_corner, CodeRuns, made_workspace
 
 const OUTCOME_GAP = 14px        # between the end of a line of code and the box of what it came to
 const OUTCOME_LINES = 30        # the most lines of a value that Julia writes
@@ -134,6 +134,7 @@ outcome_face(size, ink=colours.ink) = Face(codefont(), codestyle(), size, ink, f
   form::Int = 1                     # which of a function's methods and sets of types those levels show
   views::Dict{Any,Any} = Dict{Any,Any}()   # the top line and the lines of each level that has shown, for each set of types
   since::Float64 = 0.0              # when its code was asked to run, while what the code came to isn't here. It's 0 once it is.
+  part::Any = nothing               # for part of its lines, the column that the code starts at in the first and the one that it ends at in the last. It's nothing for whole lines.
   cols::Any = nothing               # for code of a sum in a line of text, the columns of its line that ran. The box is under them.
   # Each frame sets these, for the room that the window has
   shown::String = ""                # as much of `brief` as fits
@@ -572,7 +573,13 @@ member_cols(m::Member) = MEMBER_INDENT * (m.depth + m.room) + length(m.name) + 2
 outcome_line(o::Outcome) = o.failed ? RGBA(SPELL_RED, 0.45) : colours.line
 
 "How wide the box of `o` is when it's as wide as what it shows: its text in characters `cell` wide, its arrow, and the space around them"
-outcome_wide(o::Outcome, cell) = cell * length(o.shown) + o.size * 0.8 + 20px
+outcome_wide(o::Outcome, cell) = cell * length(o.shown) + o.size * 0.8 + 20px + (shows_colour(o) ? o.size + 4px : 0px)
+
+"True when the box of `o` has a square of the colour that the code came to before its text"
+shows_colour(o::Outcome) = o.given isa Colorant && o.low === nothing && o.printed == 0 && !isempty(o.brief)
+
+"How wide the node `node`, which the code came to, shows under the box of an outcome"
+node_wide(node) = OUTCOME_NODE_W
 
 "What the code of the page came to, for each piece of it that ran and hasn't changed since"
 outcomes(e) = get!(() -> Outcome[], e.nodes, (:outcomes, e.buf.path))::Vector{Outcome}
@@ -640,7 +647,7 @@ end
 """
 Run the code on the lines of each range in `rs` of the page, one piece after
 another, and show what each piece comes to after its last line. `codes` are the
-parts of those lines that run. With `stop`, a piece that fails stops the pieces
+parts of those lines that run, and `part` says which columns a part of them has. With `stop`, a piece that fails stops the pieces
 after it, and their boxes go. `after(e, o)` runs when every piece has come
 back, with the outcome of the first piece that failed, or nothing. It gives
 the outcome of each piece.
@@ -653,7 +660,7 @@ waited for it. A box whose code takes longer shows a spinner until then.
 The code runs in the module `m`, which is the page's own when it's nothing,
 and `run(m, code, path)` runs it: see `run_in`. A sheet gives its own of both.
 """
-run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=nothing, m=nothing, run=run_in) = begin
+run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=nothing, m=nothing, run=run_in, part=nothing) = begin
   b = e.buf
   path, dir = run_place(e)
   m === nothing && (m = in_folder(() -> workspace(e), dir))
@@ -663,7 +670,7 @@ run_pieces!(e, rs::AbstractVector, codes::AbstractVector; stop=false, after=noth
   list, asked = outcomes(e), time()
   made = Outcome[]
   for r in rs
-    o = own!(e, Outcome(first=first(r), last=last(r), code=b.lines[r], total=length(b.lines), since=asked))
+    o = own!(e, Outcome(first=first(r), last=last(r), code=b.lines[r], total=length(b.lines), since=asked, part=part))
     # It takes the place of what any of those lines came to before
     Base.filter!(p -> p.last < o.first || p.first > o.last, list)
     push!(list, o)
@@ -775,7 +782,8 @@ came_back!(run::CodeRun, piece) = begin
   o.brief, o.full = String(first(split(full, '\n'))), full
   o.printed = isempty(said) ? 0 : count('\n', said) + 1
   o.failed = piece.wrong
-  o.node = piece.node ? own!(e, Shown(value=piece.shows, inline=true, of=piece.value)) : nothing
+  node = piece.node ? piece.shows : piece.wrong ? nothing : Base.invokelatest(present_code, piece.shows, e, code, o)
+  o.node = node === nothing ? nothing : own!(e, Shown(value=node, inline=true, of=piece.value))
   o.whole = piece.whole ? piece.shows : nothing
   o.given = piece.wrong ? nothing : piece.value
   o.subject = !piece.wrong && (piece.shows isa Union{Function,Module} || declared(piece.shows)) ? piece.shows : nothing
@@ -806,7 +814,8 @@ run_here!(e; step=false) = begin
     # The code that's selected. A selection that ends at the start of a line doesn't take that line.
     code = excerpt(b, lo, hi)
     until = hi[2] == 0 && hi[1] > lo[1] ? hi[1] - 1 : hi[1]
-    lo[1] >= from && until <= to && !isempty(strip(code)) && outcome!(e, lo[1]:until, code)
+    lo[1] >= from && until <= to && !isempty(strip(code)) &&
+      outcome!(e, lo[1]:until, code; part=(lo[2], until == hi[1] ? hi[2] : length(b.lines[until])))
     touch!(e)
     return true
   end
@@ -866,7 +875,7 @@ run_sum_here!(e) = begin
   if !isempty(strip(code))
     # It has the names that the parts of the page over it give, as the sum has when the page runs
     nth = count(m -> length(b.lines[i], 1, m.offset) <= from, eachmatch(INLINE_CODE, b.lines[i]))
-    o = outcome!(e, i:i, code; run=run_at(e, i, nth, run_in))
+    o = outcome!(e, i:i, code; run=run_at(e, i, nth, run_in), part=(lo, hi))
     o.cols = (lo, hi)
   end
   touch!(e)
@@ -907,7 +916,7 @@ run_sheet_here!(e) = begin
     rows = [parts(b.lines[k]) for k in s+1:t-1]
     given = sheet_given(e, s)
     # A page from a site that you don't trust runs it in its sandbox, as it does the sheet's rows
-    o = sheet_work(() -> outcome!(e, i:i, code; m=sheet_module(), run=(m, code, _) -> run_in_row(m, code, rows, i - s; given)), e)
+    o = sheet_work(() -> outcome!(e, i:i, code; m=sheet_module(), run=(m, code, _) -> run_in_row(m, code, rows, i - s; given), part=(lo, hi)), e)
     o.cols = (lo, hi)
   end
   touch!(e)
@@ -1105,7 +1114,7 @@ outcome_over(e) = begin
     # How wide the rest is, with the space around what it shows
     across = o.low !== nothing ? o.body.wide + 19px :
              o.subject !== nothing ? detail_wide(e) :
-             o.node !== nothing ? OUTCOME_NODE_W + 22px :
+             o.node !== nothing ? node_wide(o.node.value) + 22px :
              (o.whole !== nothing ? o.body.wide : wide * maximum(length, split(o.rest, '\n'))) + 19px
     under = max(side + 8px, min(left, w - across - OUTCOME_EDGE))
     natural = outcome_wide(o, wide)
@@ -1161,13 +1170,14 @@ describe(o::Outcome) = begin
          o.low !== nothing ? value_row(o.shown, o) :
          isempty(o.full) && o.node === nothing ? Box(Icon("check", size=o.size, color=colours.dim)) :
          value_row(o.shown, o, code=isvalue(o, 1) && o.node === nothing)
+  square = shows_colour(o) ? (colour_chip(o.given, o.size),) : ()
   # The box of a field of a design is in the field, and the rest is under the field: it isn't one piece with the box
   joined = o.open && o.more && o.across > 0px
   # An open box keeps its colour under the mouse, because the colour would fill only the box and not the rest
   fill = o.more && !joined && ishovered(o) ? colours.hover : colours.float
   box(parts...; name="") = Row(parts..., padding(7px, 0px), child_gap=4px, Alignment.Center, name=name,
                                joined ? radius(OUTCOME_ROUND, OUTCOME_ROUND, 0px, 0px) : radius(5px),
-                               background(fill), border(1px, :solid, outcome_line(o)), arrow..., what)
+                               background(fill), border(1px, :solid, outcome_line(o)), arrow..., square..., what)
   joined || return box(height(o.high), name="Outcome")
   # An open box is one piece with the rest under it. Its bottom corners are square, and a strip of its
   # own colour is over the line along its bottom. A line on only three sides would have no round corners.
@@ -1182,7 +1192,7 @@ describe(d::OutcomeBody) = begin
   (o.subject === nothing || o.low !== nothing) || return detail_view(editor(d), d)
   inner = o.low !== nothing ? lowered_view(d) :
           d.members !== nothing ? members_view(d) :
-          o.node !== nothing ? Box(fixed(OUTCOME_NODE_W), Alignment.Start, o.node) :
+          o.node !== nothing ? Box(fixed(node_wide(o.node.value)), Alignment.Start, o.node) :
           Column(Alignment.Start, [value_row(line, o, code=isvalue(o, o.from + k - 1)) for (k, line) in enumerate(split(o.rest, '\n'))]...)
   # Text and the lines of a list start under the arrow of the box
   around = o.node !== nothing && o.low === nothing ? padding(10px, 8px) : padding(3px, 10px, 6px, 7px)

@@ -40,7 +40,7 @@
 @use "../window/fill_view" fill_what fill_wide zoomed_node held_room square_button
 
 export bare, USUAL, share!, CURRENT_LIVE, reads!, invalidate_live!, default_app!, text_size!, NARROWEST, WIDEST, page_width!, font!, weight!,
-       problems, present, present_inline, present_outcome, note, shown_fault, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
+       problems, present, present_inline, present_outcome, present_code, stays_shown, colour_chip, note, shown_fault, redescribe!, swap!, OpenButton, Listing, list!, MOST_FILES,
        entry, steps, listing, listing_entries, contents, CRUMB_GAP, ARROW_W, DOTS_W, LONGEST_NAME, short, fitting,
        MODEL_HEIGHT, TEXT_OPENS, codeline, DefaultAsked, RunningBlock, ValueTable, value_table, value_parts, tabular
 
@@ -442,6 +442,26 @@ bare(node) = false
 bare(::VideoPlayer) = true
 bare(::ValueTable) = true
 present_outcome(value) = nothing
+
+"""
+The node that shows `value` where the page has the code that came to it, or
+nothing to show it as it shows elsewhere. The node can change that code, as
+the picker of a colour does: see code/colour_value.jl. `code` is what ran in
+the window `e`, and `owner` is what shows the value: the Outcome of code that
+⌘Return ran, or a `result` block.
+"""
+present_code(value, e, code, owner) = nothing
+
+"""
+True for a node that goes on showing while the code of its `result` block runs
+again, like a colour picker that a drag goes on in. The page's code can't
+change how it's drawn.
+"""
+stays_shown(node) = false
+
+"A square of the colour `c`, `size` across"
+colour_chip(c, size) = Box(width(size), height(size), radius(size / 4), background(c), border(1px, :solid, colours.line))
+
 present(node::Union{SemanticUI,GeometricUI}) = node
 # Text on its own goes in a box as wide as the page, so that it wraps and takes the page's colours
 present(text::Text) = Box(width(grow=grow), Alignment.Start, text)

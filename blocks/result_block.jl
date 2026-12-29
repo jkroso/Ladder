@@ -286,7 +286,8 @@ show_result!(v::ResultBlock, ok::Bool, value) = begin
   end
   # A relative path, like fs"plan.pdf", is beside the page or the file, as it is for a live block
   node = try
-    in_folder(() -> Base.invokelatest(present, value), isempty(v.file) ? run_place(editor(v))[2] : dirname(v.file))
+    changer = Base.invokelatest(present_code, value, editor(v), v.code, v)
+    changer !== nothing ? changer : in_folder(() -> Base.invokelatest(present, value), isempty(v.file) ? run_place(editor(v))[2] : dirname(v.file))
   catch err
     v.fault = shown_fault(err, catch_backtrace())
     return v
@@ -307,7 +308,7 @@ show_result!(v::ResultBlock, ok::Bool, value) = begin
 end
 
 "True while `v` is running all of its code again, which can redefine the types and methods of the node that it showed last"
-reloading_shown(v::ResultBlock) = v.whole && v.node isa Shown && step_state(editor(v), RESULT, v.n) == :runs
+reloading_shown(v::ResultBlock) = v.whole && v.node isa Shown && !stays_shown(v.node.value) && step_state(editor(v), RESULT, v.n) == :runs
 
 "What fills the window when you click the button beside the `result` block `v`: its model, or the diagram or the video that its code made, or nothing"
 result_fills(v::ResultBlock) = !(v.ready && isempty(v.fault)) || reloading_shown(v) ? nothing :

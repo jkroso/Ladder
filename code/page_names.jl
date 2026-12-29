@@ -57,7 +57,8 @@ sandbox(e) = begin
   Core.eval(m, :(using .Kip))
   foreach(path -> share!(m, path), USUAL)
   include_string(m, "@use \"github.com/jkroso/URI.jl/FSPath\" FSPath @fs_str")
-  Core.eval(m, :(const $(Symbol("@colorant_str")) = $(var"@colorant_str")))
+  # A colour is rgb"#474b50", or colorant"#474b50" as Julia's Colors package has it
+  foreach(word -> Core.eval(m, :(const $word = $(var"@colorant_str"))), (Symbol("@rgb_str"), Symbol("@colorant_str")))
   # A page's type gives its values items in the menu of a right-click with a method of its own: `menu_items(d::Dice) = [MenuItem("Roll", …)]`. See menu.jl.
   Core.eval(m, :(const MenuItem = $MenuItem))
   # A live block can read and set each setting that has a name for a page's code: `page_theme()` gives "Sepia",

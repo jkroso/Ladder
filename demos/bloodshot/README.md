@@ -4,11 +4,11 @@ Open a page in Ladder to play the video. Start with [Copper Relay](copper_relay.
 
 | Ladder page | Bloodshot source | Nonblank lines in the result block / original file |
 | --- | --- | --- |
-| [Copper Relay](copper_relay.md) | [copper_relay.blood](https://github.com/anomalyco/bloodshot/blob/51df0d87/src/examples/flagship/copper_relay.blood) | 26 / 111 |
+| [Copper Relay](copper_relay.md) | [copper_relay.blood](https://github.com/anomalyco/bloodshot/blob/51df0d87/src/examples/flagship/copper_relay.blood) | 31 / 111 |
 | [Celadon in 3D](celadon_3d.md) | [celadon.blood](https://github.com/anomalyco/bloodshot/blob/51df0d87/src/examples/flagship/celadon.blood) | 25 / 174 |
 | [Fur detail](fur_detail.md) | [fur_detail.blood](https://github.com/anomalyco/bloodshot/blob/51df0d87/skills/bloodshot/examples/fur_detail.blood) | 24 / 68 |
 
-The counts exclude library code. Bloodshot includes command-line handling in the films. Ladder's shared [export script](render.jl) adds 42 lines, including the relay's stereo ticks and riser. Page playback is silent.
+The counts exclude library code. Bloodshot includes command-line handling in the films. Ladder's shared [export script](render.jl) adds 43 lines, including the relay's stereo ticks and riser. Page playback is silent.
 
 In Copper Relay, `RadialGradient` fills a plane from a centre point to a radius, spacing the colours evenly. The first gradient lights the background. Its `grain=0.08` adds a fixed, fine texture to soften visible colour steps. The others fade to transparent around the ports and the pin. Blur increases with the pin's speed. Bloodshot uses shutter samples and applies a film grade to the whole frame.
 
