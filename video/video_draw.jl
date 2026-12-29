@@ -18,7 +18,6 @@
 @use Colors: RGBA
 @use "./video" Video Frame part seconds frame_count looked reach
 @use "./metal_surface" => MetalSurface
-@use "./scene" Scene
 
 "Where ffmpeg is: on the PATH, or where Homebrew puts it, which an app that the Finder started doesn't have on its PATH"
 ffmpeg() = begin
@@ -203,9 +202,8 @@ Stepped videos keep their frame rate. Otherwise `fps` sets the frame rate.
 The file has `scale` pixels to a px. The callback `told`
 gets how far it is, from 0 to 1, after each frame. For H.264 output,
 `preserve_grain=true` keeps fine dithering in smooth gradients at the cost of a larger file.
-`backend=:auto` draws 2D frames with Metal when available, otherwise on the CPU.
-Use `:metal` to require Metal or `:cpu` to select raster drawing. A 3D Scene
-already traces on Metal, so automatic selection skips the extra GPU upload.
+`backend=:auto` draws frames (both 2D and 3D `Scene`) with Metal when available,
+otherwise on the CPU. Use `:metal` to require Metal or `:cpu` to select raster drawing.
 For H.264 on Metal, `encoder=:auto` draws into AVFoundation buffers when
 available. Use `:avfoundation` to require this path or `:ffmpeg` for raw frames.
 """
@@ -224,7 +222,7 @@ function Base.write(path::AbstractString, v::Video; fps::Real=30, scale::Real=2,
   first = Frame(part(v, 0.0), v.wide, v.high)
   w, h = pixel_size(first, scale)
   mkpath(dirname(abspath(path)))
-  target = backend == :auto && first.part isa Scene && !required ? :cpu : backend
+  target = backend
   frame(i) = i == 0 ? first : Frame(part(v, i / fps), v.wide, v.high)
   if h264 && target != :cpu && encoder != :ffmpeg
     written = MetalSurface.write_movie(path,w,h,fps,count,preserve_grain,told,required) do ctx,i

@@ -76,6 +76,9 @@ card() = begin
   Card(device, msg(device, "newCommandQueue"))
 end
 
+"True when `gpu` uses MiniFB's shared Metal command queue (enabling FIFO cross-encoder ordering with Skia)"
+shared_queue(gpu::Card) = gpu.queue != C_NULL && gpu.queue == metal_queue()
+
 "True when the card can find the triangle that a ray hits"
 traces(gpu::Card) = ccall((:objc_msgSend, libobjc), Bool, (Id, Id), gpu.device, sel("supportsRaytracing"))
 
@@ -151,6 +154,22 @@ triangles(gpu::Card, points::Vector{Float32}) = with_pool() do
   Solid(structure, corners)
 end
 
+"A GPU-only RGBA8 2D texture for shader sampling, filled via blit from a `Row{UInt32}`"
+rgba_texture(gpu::Card, w::Integer, h::Integer) = with_pool() do
+  desc = ccall((:objc_msgSend, libobjc), Id, (Id, Id, UInt, UInt, UInt, Bool),
+               cls("MTLTextureDescriptor"),
+               sel("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+               UInt(70), UInt(w), UInt(h), false)  # MTLPixelFormatRGBA8Unorm = 70
+  send(desc, "setUsage:", UInt(1))        # MTLTextureUsageShaderRead
+  send(desc, "setStorageMode:", UInt(2))  # MTLStorageModePrivate
+  tex = msg(gpu.device, "newTextureWithDescriptor:", desc)
+  tex == C_NULL && error("The card has no room for a $(w)×$(h) texture")
+  tex
+end
+
+"Release an `MTLTexture` inside an autorelease pool"
+release_texture!(tex::Id) = (tex == C_NULL || with_pool(() -> msg(tex, "release")); nothing)
+
 "Work that the card has been given. Ask `done` whether it has finished."
 struct Work
   buffer::Id
@@ -162,7 +181,7 @@ grid of `size`. A step is a program and its rows, which the shader gets as its
 buffers 0, 1, 2 and so on. One of the rows can be a `Solid`, which the shader
 sends rays at. It doesn't wait for the card: see `done` and `wait`.
 """
-start!(gpu::Card, size, steps::Vector) = with_pool() do
+start!(gpu::Card, size, steps::Vector; blit=nothing) = with_pool() do
   work = msg(msg(gpu.queue, "commandBuffer"), "retain")
   for (step, rows) in steps
     coder = msg(work, "computeCommandEncoder")
@@ -178,6 +197,18 @@ start!(gpu::Card, size, steps::Vector) = with_pool() do
     ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Grid, Grid), coder, sel("dispatchThreadgroups:threadsPerThreadgroup:"),
           Grid(cld(size[1], 8), cld(size[2], 8), 1), Grid(8, 8, 1))
     msg(coder, "endEncoding")
+  end
+  if blit !== nothing
+    src, dst = blit
+    w, h = UInt(size[1]), UInt(size[2])
+    blitter = msg(work, "blitCommandEncoder")
+    ccall((:objc_msgSend, libobjc), Cvoid,
+          (Id, Id, Id, UInt, UInt, UInt, Grid, Id, UInt, UInt, Grid),
+          blitter,
+          sel("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"),
+          src.buffer, UInt(0), 4w, 4w * h, Grid(w, h, UInt(1)),
+          dst, UInt(0), UInt(0), Grid(UInt(0), UInt(0), UInt(0)))
+    msg(blitter, "endEncoding")
   end
   msg(work, "commit")
   Work(work)
@@ -215,4 +246,4 @@ close!(p::Program) = (msg(p.pipeline, "release"); nothing)
 close!(s::Solid) = (msg(s.structure, "release"); close!(s.points))
 close!(c::Card) = (msg(c.queue, "release"); msg(c.device, "release"); nothing)
 
-export Card, Row, Program, Solid, Work, card, traces, name, program, row, numbers, clear!, triangles, start!, run!, done, took, close!
+export Card, Id, Row, Program, Solid, Work, card, shared_queue, traces, name, program, row, numbers, clear!, triangles, rgba_texture, release_texture!, start!, run!, done, took, close!

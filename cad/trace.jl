@@ -27,7 +27,7 @@
 # A model's sharp edges are made a little round, as a real part's are, and
 # catch the light (`rounded` in the shader).
 
-@use "./metal" Card Row Program Solid Work card traces program row numbers clear! triangles start! run! done took close!
+@use "./metal" Card Id Row Program Solid Work card shared_queue traces program row numbers clear! triangles rgba_texture release_texture! start! run! done took close!
 @use "./trace_shader" SHADER
 @use "github.com/jkroso/UI.jl/Interface/Semantic/GLTF" model Model
 @use LinearAlgebra: cross, dot, norm, normalize
@@ -783,6 +783,8 @@ mutable struct Shot
   ping::Row{Float32}      # denoiser working buffer A: demodulated rgb + variance
   pong::Row{Float32}      # denoiser working buffer B
   picture::Row{UInt32}
+  resolve_settings::Row{Uniforms}
+  texture::Id             # lazily allocated GPU-only RGBA8 MTLTexture for zero-copy Skia display
   rays::Int               # rays that each pixel has had
   coming::Int             # rays that the card is working on now
   work::Union{Work,Nothing}
@@ -820,7 +822,23 @@ Shot(part::Part, settings::Uniforms, lamps::Vector{Lamp}, st) = begin
   w, h = Int(settings.width), Int(settings.height)
   Shot(part, (w, h), settings, row(t.gpu, lamps), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h),
        row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h), row(t.gpu, Float32, 4w * h),
-       row(t.gpu, UInt32, w * h), 0, 0, nothing, nothing, 0.0, 0, st)
+       row(t.gpu, UInt32, w * h), row(t.gpu, [settings]), C_NULL, 0, 0, nothing, nothing, 0.0, 0, st)
+end
+
+"Reuse `s`'s GPU buffers for new `settings` and `lamps`, starting from 0 rays."
+reset!(s::Shot, settings::Uniforms, lamps::Vector{Lamp}) = begin
+  settle!(s)
+  (Int(settings.width), Int(settings.height)) == s.size ||
+    error("reset! requires matching size $(s.size), got ($(Int(settings.width)), $(Int(settings.height)))")
+  if length(lamps) != s.lamps.length
+    close!(s.lamps)
+    s.lamps = row(tools().gpu, lamps)
+  elseif !isempty(lamps)
+    copyto!(numbers(s.lamps), lamps)
+  end
+  s.settings = settings
+  s.rays = 0
+  s
 end
 
 """
@@ -844,7 +862,16 @@ aim!(s::Shot, view; zoom::Zoom=NO_ZOOM, salt=0) = begin
   s
 end
 
-close!(s::Shot) = (settle!(s); close!(s.lamps); close!(s.light); close!(s.floor); close!(s.gbuf); close!(s.albedo_m2); close!(s.ping); close!(s.pong); close!(s.picture); nothing)
+close!(s::Shot) = begin
+  settle!(s)
+  close!(s.lamps); close!(s.light); close!(s.floor); close!(s.gbuf); close!(s.albedo_m2)
+  close!(s.ping); close!(s.pong); close!(s.picture); close!(s.resolve_settings)
+  if s.texture != C_NULL
+    release_texture!(s.texture)
+    s.texture = C_NULL
+  end
+  nothing
+end
 
 "The settings with some of them changed"
 with(u::Uniforms; changes...) = Uniforms((get(changes, f, getfield(u, f)) for f in fieldnames(Uniforms))...)
@@ -856,10 +883,15 @@ given none. It doesn't wait for the card.
 ready!(s::Shot) = begin
   s.work === nothing && return true
   done(s.work) || return false
-  s.spent, s.last = took(s.work), s.coming
-  close!(s.work); close!(s.asked)
+  if s.coming > 0
+    s.spent, s.last = took(s.work), s.coming
+  end
+  close!(s.work)
+  s.asked === nothing || close!(s.asked)
   s.work = nothing
+  s.asked = nothing
   s.rays += s.coming
+  s.coming = 0
   true
 end
 
@@ -909,9 +941,12 @@ picture(s::Shot) = numbers(s.picture)
 settle!(s::Shot) = begin
   s.work === nothing && return s
   work = s.work
+  asked = s.asked
   s.work = nothing
-  try wait(work) finally close!(s.asked) end
+  s.asked = nothing
+  try wait(work) finally asked === nothing || close!(asked) end
   s.rays += s.coming
+  s.coming = 0
   s
 end
 
@@ -926,10 +961,28 @@ end
 pixels(s::Shot) = begin
   t = tools()
   settle!(s)
-  settings = row(t.gpu, [with(s.settings, done=UInt32(s.rays), samples=UInt32(0), weighted=UInt32(0))])
-  wait(start!(t.gpu, s.size, resolve_steps(t, s, settings)))
-  close!(settings)
+  numbers(s.resolve_settings)[1] = with(s.settings, done=UInt32(s.rays), samples=UInt32(0), weighted=UInt32(0))
+  wait(start!(t.gpu, s.size, resolve_steps(t, s, s.resolve_settings)))
   copy(numbers(s.picture))
+end
+
+"Denoise and tone-map `s` into its GPU-only RGBA8 `MTLTexture` on the shared command queue, returning the `MTLTexture` pointer."
+resolve_to_texture!(s::Shot; weighted::Bool=false)::Id = begin
+  t = tools()
+  settle!(s)
+  if s.texture == C_NULL
+    s.texture = rgba_texture(t.gpu, s.size[1], s.size[2])
+  end
+  numbers(s.resolve_settings)[1] = with(s.settings, done=UInt32(s.rays), samples=UInt32(0), weighted=UInt32(weighted))
+  work = start!(t.gpu, s.size, resolve_steps(t, s, s.resolve_settings); blit=(s.picture, s.texture))
+  if shared_queue(t.gpu)
+    s.coming = 0
+    s.asked = nothing
+    s.work = work
+  else
+    wait(work)
+  end
+  s.texture
 end
 
 "Write the picture so far to `path` as a PNG. The ground is clear but for the part's shadow."
@@ -954,4 +1007,4 @@ save(path::AbstractString, px::Vector{UInt32}, size) = begin
   path
 end
 
-export Part, Shot, Quat, Zoom, NO_ZOOM, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, picture, settle!, pixels, save, close!, camera, tools, tracer, kelvin, material_finish
+export Part, Shot, Quat, Zoom, NO_ZOOM, orient, frame, angles, turned, lamp_turn, more!, advance!, ready!, aim!, reset!, picture, settle!, pixels, resolve_to_texture!, save, close!, camera, tools, tracer, kelvin, material_finish

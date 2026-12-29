@@ -3,6 +3,8 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "../cad/trace" => Trace
 @use "../cad/trace" four
+@use "./metal_surface" => MetalSurface
+@use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/UI.jl" Box width height GrowType SemanticUI ConcreteRect describe draw
 @use GeometryBasics: Vec
 @use Random: Xoshiro
@@ -238,61 +240,81 @@ function model(shapes)
   Trace.Part(points, normals, indices, [s.material for s in shapes], lo, hi)
 end
 
-function photograph(part, scene, w, h, samples)
+function scene_settings(scene, w, h)
   cam = scene.camera
   forward, right, up = basis(cam.position, cam.target)
   half = tand(cam.fov / 2)
   sky = something(scene.environment, (0.032,0.038,0.043))
   # Keep the CAD shadow catcher below the actual floor.
-  settings = Trace.Uniforms(four(world(cam.position), cam.lens), four(right * (half*w/h)), four(up * half),
+  Trace.Uniforms(four(world(cam.position), cam.lens), four(right * (half*w/h)), four(up * half),
     four(forward, cam.focus), four((0,0,0), -Inf32), four(sky,2), four(sky,scene.environment !== nothing),
     w,h, 0,0, length(scene.lights), scene.bounces,0,0, 0, 0.00005, scene.exposure, 0,scene.seed,0,0,0)
-  shot = Trace.Shot(part, settings, collect(scene.lights), 0.0)
-  try
-    Trace.more!(shot, samples)
-    Trace.pixels(shot)
-  finally
-    Trace.close!(shot)
-  end
 end
 
-# A moving camera uses the same triangles throughout. Keep only the last model
-# and picture so a paused player needs no more rays.
+# A moving camera uses the same triangles and GPU shot buffers throughout. Keep
+# the last model, shot, and picture so a paused player needs no more rays or GPU work.
 const drawing = ReentrantLock()
 const previous = Ref{Union{Nothing,Tuple{Tuple,Trace.Part}}}(nothing)
+const previous_shot = Ref{Union{Nothing,Tuple{Trace.Part,Int,Int,Trace.Shot}}}(nothing)
+const last_shot_key = Ref{Any}(nothing)
+const last_resolved_key = Ref{Any}(nothing)
 const last_picture = Ref{Union{Nothing,Tuple{Tuple,Vector{UInt32}}}}(nothing)
 
-picture(scene, w, h, samples) = lock(drawing) do
-  key = (scene.camera, scene.shapes, scene.lights, scene.exposure, scene.bounces, scene.environment, scene.seed, w, h, samples)
-  last_picture[] !== nothing && first(last_picture[]) == key && return last(last_picture[])
+scene_key(scene, w, h, samples) =
+  (scene.camera, scene.shapes, scene.lights, scene.exposure, scene.bounces, scene.environment, scene.seed, w, h, samples)
+
+function trace_shot!(scene, w, h, samples)
+  key = scene_key(scene, w, h, samples)
   if previous[] === nothing || first(previous[]) != scene.shapes
     part = model(scene.shapes)
+    if previous_shot[] !== nothing
+      Trace.close!(previous_shot[][4])
+      previous_shot[] = nothing
+      last_shot_key[] = nothing
+      last_resolved_key[] = nothing
+    end
     previous[] === nothing || Trace.close!(last(previous[]))
     previous[] = (scene.shapes, part)
   end
-  pixels = photograph(last(previous[]), scene, w, h, samples)
-  last_picture[] = (key, pixels)
-  pixels
+  part = last(previous[])
+  cached = previous_shot[]
+  if cached !== nothing && cached[1] === part && cached[2] == w && cached[3] == h && last_shot_key[] == key
+    return cached[4], key
+  end
+  settings = scene_settings(scene, w, h)
+  lamps = collect(scene.lights)
+  shot = if cached !== nothing && cached[1] === part && cached[2] == w && cached[3] == h
+    Trace.reset!(cached[4], settings, lamps)
+  else
+    if cached !== nothing
+      Trace.close!(cached[4])
+      previous_shot[] = nothing
+    end
+    s = Trace.Shot(part, settings, lamps, 0.0)
+    previous_shot[] = (part, w, h, s)
+    s
+  end
+  last_shot_key[] = nothing
+  last_resolved_key[] = nothing
+  Trace.more!(shot, samples)
+  last_shot_key[] = key
+  shot, key
+end
+
+picture(scene, w, h, samples) = lock(drawing) do
+  key = scene_key(scene, w, h, samples)
+  last_picture[] !== nothing && first(last_picture[]) == key && return last(last_picture[])
+  shot, _ = trace_shot!(scene, w, h, samples)
+  px = Trace.pixels(shot)
+  last_picture[] = (key, px)
+  px
 end
 
 const preview = Base.ScopedValues.ScopedValue(false)
 describe(::Scene) = Box(width(grow=GrowType.Grow), height(grow=GrowType.Grow))
 num(x) = Float32(x isa Real ? x : x.value)
 
-function draw(ctx, size, ui::ConcreteRect, scene::Scene)
-  x, y, wide, high = num(ui.left), num(ui.top), num(ui.width), num(ui.height)
-  wide > 0 && high > 0 || return
-  matrix = Ref(Skia.sk_matrix_t(1,0,0,0,1,0,0,0,1))
-  Skia.sk_canvas_get_total_matrix(ctx, matrix)
-  scale = abs(matrix[].scaleX)
-  preview[] && (scale = min(scale, 480/wide))
-  w, h = max(1, round(Int, wide*scale)), max(1, round(Int, high*scale))
-  pixels = picture(scene, w, h, preview[] ? min(2, scene.samples) : scene.samples)
-  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_UNPREMUL, Int32(w), Int32(h)))
-  data = GC.@preserve pixels Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4w*h))
-  image = Skia.sk_image_new_raster_data(info, data, Csize_t(4w))
-  Skia.sk_data_unref(data)
-  image == C_NULL && error("Skia couldn't make the scene image")
+function draw_image(ctx, image, x, y, wide, high, w, h)
   paint = Skia.sk_paint_new()
   try
     from = Ref(Skia.sk_rect_t(0,0,w,h))
@@ -303,4 +325,47 @@ function draw(ctx, size, ui::ConcreteRect, scene::Scene)
     Skia.sk_paint_delete(paint)
     Skia.sk_image_unref(image)
   end
+end
+
+function draw_metal(ctx, x, y, wide, high, scene, w, h, nsamples)
+  mctx = MetalSurface.active_context[]
+  use_export = mctx != C_NULL
+  gctx = use_export ? Ptr{Skia.gr_direct_context_t}(C_NULL) : MiniFBSkia.current_gpu_ctx[]
+  use_window = !use_export && gctx != C_NULL && MiniFBSkia.is_metal_context(gctx)
+  (use_export || use_window) || return false
+  lock(drawing) do
+    shot, key = trace_shot!(scene, w, h, nsamples)
+    tex = if shot.texture != C_NULL && last_resolved_key[] == key
+      shot.texture
+    else
+      t = Trace.resolve_to_texture!(shot; weighted=true)
+      last_resolved_key[] = key
+      t
+    end
+    image = use_export ?
+      MetalSurface.wrap_texture(mctx, tex, w, h; srgb=false, is_bgra=false) :
+      MiniFBSkia.wrap_metal_texture(gctx, tex, w, h; srgb=false, is_bgra=false)
+    image == C_NULL && return false
+    draw_image(ctx, image, x, y, wide, high, w, h)
+    true
+  end
+end
+
+function draw(ctx, size, ui::ConcreteRect, scene::Scene)
+  x, y, wide, high = num(ui.left), num(ui.top), num(ui.width), num(ui.height)
+  wide > 0 && high > 0 || return
+  matrix = Ref(Skia.sk_matrix_t(1,0,0,0,1,0,0,0,1))
+  Skia.sk_canvas_get_total_matrix(ctx, matrix)
+  scale = abs(matrix[].scaleX)
+  preview[] && (scale = min(scale, 480/wide))
+  w, h = max(1, round(Int, wide*scale)), max(1, round(Int, high*scale))
+  nsamples = preview[] ? min(2, scene.samples) : scene.samples
+  draw_metal(ctx, x, y, wide, high, scene, w, h, nsamples) && return
+  pixels = picture(scene, w, h, nsamples)
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_UNPREMUL, Int32(w), Int32(h)))
+  data = GC.@preserve pixels Skia.sk_data_new_with_copy(pointer(pixels), UInt64(4w*h))
+  image = Skia.sk_image_new_raster_data(info, data, Csize_t(4w))
+  Skia.sk_data_unref(data)
+  image == C_NULL && error("Skia couldn't make the scene image")
+  draw_image(ctx, image, x, y, wide, high, w, h)
 end

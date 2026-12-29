@@ -6,6 +6,8 @@
 @use "../video/video_draw" => Drawing
 @use "../video/video" Video
 @use "../video/plane" Plane RadialGradient Dot
+@use "../video/scene" Scene Camera Floor AreaLight Lathe Material
+@use "../video/scene" => Scenes
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/Units.jl" s
 @use "github.com/jkroso/UI.jl" Box width height background
@@ -206,6 +208,88 @@ end
           Skia.sk_canvas_clear(canvas, 0xff10a0f0)
         end
         @test ok && filesize(target) > length(sentinel)
+      end
+    end
+
+    @testset "3D Scene moving-camera AVFoundation + Metal export (backend=:auto, encoder=:auto)" begin
+      if Sys.isapple() && Scenes.Trace.traces(Scenes.Trace.card())
+        red_mat = Material((0.9, 0.08, 0.05), coat=0.2)
+        slate = Material((0.05, 0.06, 0.08), roughness=0.7)
+        pillar = Lathe([(0, 0), (0.65, 0), (0.65, 2.2), (0, 2.2)], material=red_mat, segments=24)
+        floor_s = Floor(material=slate, width=24, depth=24)
+        lamp = AreaLight((0, 4.5, 4.5), width=3.5, target=(0, 1.0, 0), power=(160, 150, 140))
+        w, h, nframes, fps = 160, 96, 6, 6
+        # Slide camera horizontally from left to right so the red pillar sweeps across the frame
+        film = Video((160px, 96px, 1s)) do t
+          u = Float64(t / 1s)
+          cx = -2.2 + 4.4 * u
+          Scene(Camera(position=(cx, 1.2, 5.2), target=(cx, 1.1, 0), fov=36),
+                pillar, floor_s, lamp, samples=8, environment=(0.04, 0.05, 0.06), seed=17)
+        end
+        # Collect CPU reference frames first
+        cpu_frames = [
+          Drawing.with_surface(w, h) do surf
+            Drawing.bytes!(zeros(UInt8, 4 * w * h), surf, film[i / fps * s], w, h)
+          end for i in 0:nframes-1
+        ]
+        # Verify the camera actually moves the red pillar horizontally across CPU frames
+        centroid_x(buf, stride) = begin
+          num_x = 0.0; den = 0.0
+          for y in 0:h-1, x in 0:w-1
+            k = stride * (y * w + x)
+            r, g, b = Int(buf[k+1]), Int(buf[k+2]), Int(buf[k+3])
+            if r > 90 && r > 2 * g && r > 2 * b
+              num_x += x
+              den += 1
+            end
+          end
+          den > 0 ? num_x / den : NaN
+        end
+        cpu_cx = [centroid_x(f, 4) for f in cpu_frames]
+        @test all(isfinite, cpu_cx)
+        @test issorted(cpu_cx; rev=true)  # camera moves right -> pillar shifts left in image
+        @test cpu_cx[1] - cpu_cx[end] > 40
+
+        mktempdir() do dir
+          movie = joinpath(dir, "scene3d.mp4")
+          # Default backend=:auto, encoder=:auto must take the Metal + AVFoundation path
+          progress = Float64[]
+          @test write(movie, film, fps=fps, scale=1, told=p -> push!(progress, p)) == movie
+          @test length(progress) == nframes && progress[end] == 1.0
+          @test filesize(movie) > 0
+          @test Scenes.previous_shot[] !== nothing && Scenes.previous_shot[][4].texture != C_NULL
+
+          if Sys.which("ffprobe") !== nothing
+            probe(file, field) = strip(read(`ffprobe -v error -select_streams v:0
+              -show_entries stream=$field -of default=nw=1:nk=1 $file`, String))
+            @test probe(movie, "codec_name") == "h264"
+            @test probe(movie, "nb_frames") == string(nframes)
+            @test isapprox(parse(Float64, probe(movie, "duration")), nframes / fps; atol=1e-2)
+          end
+          if Sys.which("ffmpeg") !== nothing
+            raw = read(`ffmpeg -v error -i $movie -pix_fmt rgb24 -f rawvideo -`)
+            @test length(raw) == nframes * w * h * 3
+            decoded_frames = [raw[(i-1)*w*h*3 + 1 : i*w*h*3] for i in 1:nframes]
+            # Distinct frames: no stale texture reuse or 2-slot pipelining tear
+            for i in 1:nframes-1
+              @test decoded_frames[i] != decoded_frames[i+1]
+            end
+            dec_cx = [centroid_x(f, 3) for f in decoded_frames]
+            @test all(isfinite, dec_cx)
+            @test issorted(dec_cx; rev=true)
+            for i in 1:nframes
+              @test abs(dec_cx[i] - cpu_cx[i]) < 2.0
+              # Mean absolute RGB error vs CPU reference (within H.264 compression tolerance)
+              err = 0.0
+              for p in 0:w*h-1
+                err += abs(Int(decoded_frames[i][3p+1]) - Int(cpu_frames[i][4p+1])) +
+                       abs(Int(decoded_frames[i][3p+2]) - Int(cpu_frames[i][4p+2])) +
+                       abs(Int(decoded_frames[i][3p+3]) - Int(cpu_frames[i][4p+3]))
+              end
+              @test err / (3 * w * h) < 8.0
+            end
+          end
+        end
       end
     end
 

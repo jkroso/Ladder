@@ -5,7 +5,9 @@
 @use "../video/scene" => Scenes
 @use "../video/plane" Plane RadialGradient
 @use "../video/video" Video bezier
+@use "../video/video_draw" => Drawing
 @use "../video/video_draw" pixels
+@use "../video/metal_surface" => MetalSurface
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/Units.jl" s
 
@@ -100,5 +102,94 @@ end
     # introduce fresh grain, even after drawing at a different resolution.
     @test size(pixels(film[0s], scale=2)) == (180,320)
     @test frame == pixels(film[1s])
+  end
+end
+
+@testset "Shot buffer reuse and zero-copy Metal Scene display" begin
+  if Sys.isapple() && Scenes.Trace.traces(Scenes.Trace.card())
+    red_mat = Material((0.85, 0.08, 0.05), coat=0.2)
+    blue_mat = Material((0.06, 0.12, 0.85), roughness=0.35)
+    cyl = Lathe([(0,0),(0.8,0),(0.8,1.8),(0,1.8)], material=red_mat, segments=24)
+    floor_s = Floor(material=blue_mat, width=16, depth=16)
+    cam1 = Camera(position=(0, 1.2, 4.5), target=(0, 0.9, 0))
+    cam2 = Camera(position=(2.5, 2.0, 3.8), target=(0, 0.9, 0))
+    lamp1 = AreaLight((-2, 4, 3), width=3, power=(120, 110, 100))
+    lamp2 = AreaLight((2, 3, -2), width=2, power=(80, 90, 110))
+    part = Scenes.model((cyl, floor_s))
+    w, h = 128, 96
+    try
+      s1 = Scene(cam1, cyl, floor_s, lamp1, samples=8, environment=(0.04, 0.05, 0.06), seed=11)
+      s2 = Scene(cam2, cyl, floor_s, lamp2, samples=8, environment=(0.04, 0.05, 0.06), seed=23)
+      s3 = Scene(cam2, cyl, floor_s, lamp1, lamp2, samples=8, environment=(0.04, 0.05, 0.06), seed=37)
+
+      shot = Scenes.Trace.Shot(part, Scenes.scene_settings(s1, w, h), collect(s1.lights), 0.0)
+      light_ptr = shot.light.buffer
+      lamps_ptr = shot.lamps.buffer
+      try
+        Scenes.Trace.more!(shot, 8)
+        px1 = Scenes.Trace.pixels(shot)
+
+        # Same lamp count: reset! reuses both light and lamps Metal buffers in place.
+        @test Scenes.Trace.reset!(shot, Scenes.scene_settings(s2, w, h), collect(s2.lights)) === shot
+        @test shot.light.buffer == light_ptr
+        @test shot.lamps.buffer == lamps_ptr
+        @test shot.rays == 0
+        Scenes.Trace.more!(shot, 8)
+        px2 = Scenes.Trace.pixels(shot)
+        @test px2 != px1
+
+        fresh2 = Scenes.Trace.Shot(part, Scenes.scene_settings(s2, w, h), collect(s2.lights), 0.0)
+        try
+          Scenes.Trace.more!(fresh2, 8)
+          @test px2 == Scenes.Trace.pixels(fresh2)
+        finally
+          Scenes.Trace.close!(fresh2)
+        end
+
+        # Different lamp count: reset! reallocates lamps buffer while keeping light buffer.
+        Scenes.Trace.reset!(shot, Scenes.scene_settings(s3, w, h), collect(s3.lights))
+        @test shot.light.buffer == light_ptr
+        @test shot.lamps.length == 2
+        Scenes.Trace.more!(shot, 8)
+        px3 = Scenes.Trace.pixels(shot)
+
+        fresh3 = Scenes.Trace.Shot(part, Scenes.scene_settings(s3, w, h), collect(s3.lights), 0.0)
+        try
+          Scenes.Trace.more!(fresh3, 8)
+          @test px3 == Scenes.Trace.pixels(fresh3)
+        finally
+          Scenes.Trace.close!(fresh3)
+        end
+      finally
+        Scenes.Trace.close!(shot)
+      end
+    finally
+      Scenes.Trace.close!(part)
+    end
+
+    # Zero-copy Metal Scene draw matches CPU raster draw for both opaque and transparent backgrounds.
+    path = MetalSurface.library()
+    if path !== nothing && isfile(path)
+      for env in ((0.04, 0.05, 0.06), nothing)
+        film = Video((128px, 96px, 1s)) do t
+          Scene(cam1, cyl, lamp1, samples=8, environment=env, seed=42)
+        end
+        cpu_bytes = Drawing.with_surface(128, 96) do surf
+          Drawing.bytes!(zeros(UInt8, 4 * 128 * 96), surf, film[0s], 128, 96)
+        end
+        metal_bytes, tex1, tex2 = MetalSurface.with_surface(Drawing.with_surface, 128, 96, :metal) do surf
+          b1 = Drawing.bytes!(zeros(UInt8, 4 * 128 * 96), surf, film[0s], 128, 96)
+          t1 = Scenes.previous_shot[][4].texture
+          b2 = Drawing.bytes!(zeros(UInt8, 4 * 128 * 96), surf, film[0s], 128, 96)
+          t2 = Scenes.previous_shot[][4].texture
+          @test b1 == b2
+          (b1, t1, t2)
+        end
+        @test tex1 != C_NULL && tex1 == tex2
+        diffs = abs.(Int.(metal_bytes) .- Int.(cpu_bytes))
+        @test maximum(diffs) <= 2
+        @test sum(diffs) / length(diffs) < 0.05
+      end
+    end
   end
 end
