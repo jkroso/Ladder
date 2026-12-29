@@ -212,6 +212,7 @@ mutable struct Stage
   kept::Dict{Any,Kept}
   frame::Int
   pixels::Vector{UInt8}
+  retired::Threads.Atomic{Bool}
 end
 
 const SHADERS = """
@@ -535,15 +536,16 @@ pipelines_for(device::Id) = lock(PIPELINES_LOCK) do
     lib = ccall((:objc_msgSend, libobjc), Id, (Id, Id, Id, Id, Ptr{Id}), device,
                 sel("newLibraryWithSource:options:error:"), nsstring(SHADERS), C_NULL, err)
     lib == C_NULL && error("Metal stage shader didn't compile: $(said(err[]))")
-    fn(name) = begin
-      f = msg(lib, "newFunctionWithName:", nsstring(name))
-      f == C_NULL && error("Metal stage shader missing function $name")
-      f
-    end
-    sv, sfm, sfc, sfs, lv, lf = fn("solid_vert"), fn("solid_frag_mrt"), fn("solid_frag_color"),
-                                fn("solid_frag_stencil"), fn("lines_vert"), fn("lines_frag")
-    msg(lib, "release")
+    fns = Id[]
     try
+      fn(name) = begin
+        f = msg(lib, "newFunctionWithName:", nsstring(name))
+        f == C_NULL && error("Metal stage shader missing function $name")
+        push!(fns, f)
+        f
+      end
+      sv, sfm, sfc, sfs, lv, lf = fn("solid_vert"), fn("solid_frag_mrt"), fn("solid_frag_color"),
+                                  fn("solid_frag_stencil"), fn("lines_vert"), fn("lines_frag")
       solid_vd = vertex_desc(((MTL_VERTEX_FORMAT_FLOAT3, 0), (MTL_VERTEX_FORMAT_FLOAT3, 12), (MTL_VERTEX_FORMAT_FLOAT, 24)), 28)
       lines_vd = vertex_desc(((MTL_VERTEX_FORMAT_FLOAT3, 0), (MTL_VERTEX_FORMAT_FLOAT3, 12),
                               (MTL_VERTEX_FORMAT_FLOAT2, 24), (MTL_VERTEX_FORMAT_FLOAT2, 32), (MTL_VERTEX_FORMAT_FLOAT2, 40)), 48)
@@ -566,9 +568,10 @@ pipelines_for(device::Id) = lock(PIPELINES_LOCK) do
                            stencil=(MTL_COMPARE_EQUAL, MTL_STENCIL_KEEP, MTL_STENCIL_ZERO, MTL_STENCIL_ZERO, 0x01, 0xff)),
       )
     finally
-      for f in (sv, sfm, sfc, sfs, lv, lf)
+      for f in fns
         msg(f, "release")
       end
+      msg(lib, "release")
     end
   end
   PIPELINES[device] = p
@@ -585,29 +588,38 @@ and `MTLCommandQueue`.
 Stage(share=C_NULL) = begin
   Sys.isapple() || return nothing
   gpu = try card() catch; return nothing end
-  pipes = pipelines_for(gpu.device)
+  pipes = try
+    pipelines_for(gpu.device)
+  catch
+    with_pool() do
+      close!(gpu)
+    end
+    rethrow()
+  end
   unified = get_value(Bool, gpu.device, "hasUnifiedMemory")
   s = Stage(gpu, pipes, unified, 0, 0, C_NULL, C_NULL, C_NULL, C_NULL,
-            Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
+            Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[], Threads.Atomic{Bool}(false))
   finalizer(retire!, s)
 end
 
 "Release `s`'s Metal textures, buffers, and device/queue references. Safe in a finalizer."
 retire!(s::Stage) = begin
-  s.gpu.device == C_NULL && return nothing
+  Threads.atomic_cas!(s.retired, false, true) && return nothing
   gpu = s.gpu
   s.gpu = Card(C_NULL, C_NULL)
-  s.colour = release!(s.colour)
-  s.mscolour = release!(s.mscolour)
-  s.msdepth = release!(s.msdepth)
-  s.msid = release!(s.msid)
   s.wide = s.high = 0
-  for k in values(s.kept)
-    release!(k.buffer)
+  with_pool() do
+    s.colour = release!(s.colour)
+    s.mscolour = release!(s.mscolour)
+    s.msdepth = release!(s.msdepth)
+    s.msid = release!(s.msid)
+    for k in values(s.kept)
+      k.buffer = release!(k.buffer)
+    end
+    empty!(s.kept)
+    empty!(s.pixels)
+    gpu.device == C_NULL || close!(gpu)
   end
-  empty!(s.kept)
-  empty!(s.pixels)
-  close!(gpu)
   nothing
 end
 
@@ -633,7 +645,7 @@ end
 "Give the stage a picture of `w` by `h` pixels"
 size!(s::Stage, w::Int, h::Int) = begin
   (s.wide, s.high) == (w, h) && return
-  s.wide, s.high = w, h
+  s.wide = s.high = 0
   dev = s.gpu.device
   s.colour = release!(s.colour)
   s.mscolour = release!(s.mscolour)
@@ -647,6 +659,7 @@ size!(s::Stage, w::Int, h::Int) = begin
   s.msdepth = texture_2d(dev, MTL_PIXEL_FORMAT_DEPTH32_STENCIL8, w, h; samples=4)
   s.msid = texture_2d(dev, MTL_PIXEL_FORMAT_RGBA8_UNORM, w, h;
                       samples=4, usage=MTL_TEXTURE_USAGE_RENDER_TARGET | MTL_TEXTURE_USAGE_SHADER_READ)
+  s.wide, s.high = w, h
   nothing
 end
 
@@ -1061,7 +1074,7 @@ picture!(s::Stage, w::Int, h::Int, e::Eye, things, background;
   # What wasn't drawn in this picture leaves the graphics card right away
   for (key, k) in collect(s.kept)
     k.used == s.frame && continue
-    release!(k.buffer)
+    k.buffer = release!(k.buffer)
     delete!(s.kept, key)
   end
 
@@ -1072,9 +1085,9 @@ picture!(s::Stage, w::Int, h::Int, e::Eye, things, background;
     length(s.pixels) == 4w * h || resize!(s.pixels, 4w * h)
     pixels = s.pixels
     region = MTLRegion(MTLOrigin(UInt(0), UInt(0), UInt(0)), MTLSize(UInt(w), UInt(h), UInt(1)))
-    GC.@preserve pixels ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Ptr{Cvoid}, UInt, MTLRegion, UInt),
-                              s.colour, sel("getBytes:bytesPerRow:fromRegion:mipmapLevel:"),
-                              pointer(pixels), UInt(4w), region, UInt(0))
+    GC.@preserve s pixels ccall((:objc_msgSend, libobjc), Cvoid, (Id, Id, Ptr{Cvoid}, UInt, MTLRegion, UInt),
+                                s.colour, sel("getBytes:bytesPerRow:fromRegion:mipmapLevel:"),
+                                pointer(pixels), UInt(4w), region, UInt(0))
     return pixels
   else
     isempty(s.pixels) || (empty!(s.pixels); sizehint!(s.pixels, 0))
@@ -1084,11 +1097,13 @@ end
 
 "Immediately release GPU buffers in `s.kept` whose key satisfies `pred(key)`."
 drop_keys!(s::Stage, pred) = begin
-  (s.gpu.device == C_NULL || isempty(s.kept)) && return nothing
-  for (key, k) in collect(s.kept)
-    pred(key) || continue
-    release!(k.buffer)
-    delete!(s.kept, key)
+  (s.retired[] || s.gpu.device == C_NULL || isempty(s.kept)) && return nothing
+  with_pool() do
+    for (key, k) in collect(s.kept)
+      pred(key) || continue
+      k.buffer = release!(k.buffer)
+      delete!(s.kept, key)
+    end
   end
   nothing
 end
