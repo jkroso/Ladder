@@ -154,7 +154,7 @@ end
 # ---------------------------------------------------------------------------
 
 function _has_live_window(w)::Bool
-  Sys.isapple() && w !== nothing && hasproperty(w, :glfw) && !isempty(getproperty(w, :glfw))
+  Sys.isapple() && w !== nothing && isopen(w)
 end
 
 "Open a macOS `NSOpenPanel` for selecting a file; returns `nothing` in headless tests or on cancel."

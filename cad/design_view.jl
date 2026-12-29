@@ -22,6 +22,7 @@
 # when ⌘W closes it, and when Ladder quits.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode Theme describe version window_of focus tabstop tabbed! with_theme handled hittest rect popup! close_popup! cursor redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/abstract" USUAL_PX
@@ -753,15 +754,28 @@ end
 onkey(a::CloseAsk, e::KeyPress{Keys.enter}) = (save_and_close!(a); handled)
 onkey(::CloseAsk, ::KeyPress{Keys.mouse_left}) = handled
 
+const CLOSE_WATCHERS = WeakKeyDict{Any,Function}()
+
 "Have macOS ask `e` before its window `w` closes: by its red button, and when Ladder quits"
 watch_close!(e, w) = begin
   isopen(w) || return w
-  on_closing!(w, () -> begin
+  prev = get(CLOSE_WATCHERS, w, nothing)
+  if prev !== nothing
+    cbs = get(MiniFB.closing_callbacks, objectid(w), nothing)
+    if cbs !== nothing
+      for i in eachindex(cbs)
+        cbs[i] === prev && (deleteat!(cbs, i); break)
+      end
+    end
+  end
+  cb = () -> begin
     try
       Bool(Base.invokelatest(closes!, e, w))
     catch
       true   # a window that can't ask closes
     end
-  end)
+  end
+  CLOSE_WATCHERS[w] = cb
+  on_closing!(w, cb)
   w
 end

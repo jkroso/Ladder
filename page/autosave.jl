@@ -2,6 +2,7 @@
 #
 # Its commands are in main.jl.
 
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg with_pool
@@ -41,10 +42,21 @@ left!(e) = begin
   e
 end
 
+const FRONT_WATCHERS = WeakKeyDict{Any,Function}()
+
 "Have macOS tell `e` when its window `w` comes to the front, and when it stops being the front window. A window that isn't on the screen is never the front one."
 watch_front!(e, w) = begin
   isopen(w) || return w
-  on_focus!(w, front -> begin
+  prev = get(FRONT_WATCHERS, w, nothing)
+  if prev !== nothing
+    cbs = get(MiniFB.focus_callbacks, objectid(w), nothing)
+    if cbs !== nothing
+      for i in eachindex(cbs)
+        cbs[i] === prev && (deleteat!(cbs, i); break)
+      end
+    end
+  end
+  cb = front -> begin
     stale!(w)
     # A name of a page's module that acts on a window acts on the front one, when it shows the page
     front && (e.blink = time(); FRONT_WINDOW[] = e; LAST_FRONT[] = e; return)
@@ -54,7 +66,9 @@ watch_front!(e, w) = begin
       # A page that can't be written stays as it is, with its changes, for ⌘S to try
     end
     nothing
-  end)
+  end
+  FRONT_WATCHERS[w] = cb
+  on_focus!(w, cb)
   w
 end
 

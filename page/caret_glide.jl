@@ -279,7 +279,7 @@ paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
         w = window_of(e)
         if w !== nothing && isopen(w) && w.focus === e
           r = cur.caret_rect
-          set_ime_rect!(w, r[1] + 3.0, r[2] + 3.0, max(1.5, r[3] - 6.0), max(1.0, r[4] - 6.0))
+          set_ime_rect!(w, px(r[1] + 3.0), px(r[2] + 3.0), px(max(1.5, r[3] - 6.0)), px(max(1.0, r[4] - 6.0)))
         end
       end
       return NTuple{4,Float64}[]
