@@ -374,7 +374,7 @@ isn't on the screen.
 on_screen(node) = begin
   w = window_of(node)
   w === nothing && return false
-  isempty(w.glfw) || return true
+  isopen(w) && return true
   of = behind_of(w.ui)
   of !== nothing && on_screen(of)
 end

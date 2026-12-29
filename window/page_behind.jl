@@ -31,8 +31,6 @@
 # while nobody looks at it.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use GLFW
-@use GeometryBasics: Vec2
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll Screen
 @use "github.com/jkroso/UI.jl" px SemanticUI TextInput window_of focus frame redraw_in! detach! light
 @use "github.com/jkroso/UI.jl/Interface/abstract" DESCRIBING THEME
@@ -206,8 +204,8 @@ end
 
 "A window for `e` that isn't on the screen. With no screen, as on a computer that only runs tests, it has the size of a usual one."
 off_screen(e; kw...) =
-  if !haskey(kw, :screen) && GLFW.GetPrimaryMonitor().handle == C_NULL
-    Window(e; screen=Screen(GLFW.Monitor(C_NULL), Vec2{px}(1920px, 1080px), Vec2{px}(0px, 0px), Vec2{Float32}(2f0, 2f0), "virtual"), kw...)
+  if !haskey(kw, :screen) && isempty(screens())
+    Window(e; screen=virtual_screen(), kw...)
   else
     Window(e; kw...)
   end

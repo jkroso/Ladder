@@ -138,10 +138,10 @@ bar_wanted(e, w) = begin
     # A list, a menu or a tip that hangs from the bar keeps it. The path pinned in the bar doesn't: it shows whenever the bar does.
     any(p -> p.key != :title_trail && p.anchor[2] < TOPBAR_H, popups(w)) && return true
     # A window hears nothing when the mouse leaves it, so the bar looks where the mouse is for itself
-    isempty(w.glfw) || sync_mouse!(w)
+    isopen(w) && sync_mouse!(w)
     x, y = w.mouse
     on = inside(x, y) && y < TOPBAR_H + BAR_BELOW
-    on && !isempty(w.glfw) && redraw_in!(e, 0.2)
+    on && isopen(w) && redraw_in!(e, 0.2)
     return on
   end
   # A drag that reaches the top of the window, like one that selects lines, doesn't bring the bar out
@@ -154,7 +154,7 @@ bar_wanted(e, w) = begin
   since = bar.rest = something(bar.rest, time())
   time() - since < BAR_WAIT && return (redraw_in!(e, BAR_WAIT - (time() - since)); false)
   # The mouse may have gone on out of the window
-  isempty(w.glfw) || sync_mouse!(w)
+  isopen(w) && sync_mouse!(w)
   bar.rest = nothing
   at_edge()
 end

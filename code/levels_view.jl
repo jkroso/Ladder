@@ -857,7 +857,7 @@ slide!(m::Mode) = begin
   # A window hears nothing of a mouse that has left it, and the top bar is at its edge. So while the menu
   # is open, the window looks where the mouse is, and soon looks again.
   w = window_of(m)
-  l.open && w !== nothing && !isempty(w.glfw) && (sync_mouse!(w); redraw_in!(m, 0.2))
+  l.open && w !== nothing && isopen(w) && (sync_mouse!(w); redraw_in!(m, 0.2))
   l
 end
 

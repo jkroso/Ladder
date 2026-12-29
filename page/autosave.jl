@@ -2,7 +2,6 @@
 #
 # Its commands are in main.jl.
 
-@use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg with_pool
@@ -44,8 +43,8 @@ end
 
 "Have macOS tell `e` when its window `w` comes to the front, and when it stops being the front window. A window that isn't on the screen is never the front one."
 watch_front!(e, w) = begin
-  isempty(w.glfw) && return w
-  GLFW.SetWindowFocusCallback(w.glfw[1], (_, front) -> begin
+  isopen(w) || return w
+  on_focus!(w, front -> begin
     stale!(w)
     # A name of a page's module that acts on a window acts on the front one, when it shows the page
     front && (e.blink = time(); FRONT_WINDOW[] = e; LAST_FRONT[] = e; return)

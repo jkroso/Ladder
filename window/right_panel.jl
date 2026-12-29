@@ -316,7 +316,7 @@ back when the window leaves full screen.
 screen_tick!(e) = begin
   w = window_of(e)
   # A window that isn't on the screen can't fill one. Its setting stays as it is, so a test can set it.
-  (w === nothing || isempty(w.glfw)) && return
+  (w === nothing || !isopen(w)) && return
   on = fills_screen(w)
   on == e.full_screen && return
   e.screened_from = cleared(e)

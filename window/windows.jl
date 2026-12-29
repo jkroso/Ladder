@@ -2,7 +2,6 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use GLFW
 @use "github.com/jkroso/UI.jl" inputs epoch track_world padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput popups paint_key
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
@@ -926,7 +925,7 @@ hold!(e::Editor, line, top) = (next_frame(e).hold = (Int(line), convert(px, top)
 hold!(e::Editor, ::Nothing) = (next_frame(e).hold = nothing; nothing)
 
 "True when `win` is the front window on screen (or an off-screen test window)."
-window_front(win) = isempty(win.glfw) || GLFW.GetWindowAttrib(win.glfw[1], GLFW.FOCUSED) != 0
+window_front(win) = !isopen(win) || is_focused(win)
 
 # --- notifications of the Mac --------------------------------------------------------
 #
@@ -979,13 +978,7 @@ notices_tick!(e) = begin
 end
 
 "Bring the window `win` to the front, out of the Dock if it's there"
-raise!(win) = begin
-  isempty(win.glfw) && return nothing
-  GLFW.GetWindowAttrib(win.glfw[1], GLFW.ICONIFIED) != 0 && GLFW.RestoreWindow(win.glfw[1])
-  # GLFW.jl has no function for this
-  ccall((:glfwFocusWindow, GLFW.libglfw), Cvoid, (GLFW.Window,), win.glfw[1])
-  nothing
-end
+raise!(win) = (isopen(win) && front!(win); nothing)
 
 # --- a notification when an agent has finished ---------------------------------------
 #

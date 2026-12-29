@@ -287,7 +287,7 @@ export_diagram!(v::D2View, format::Symbol, w=nothing; dest=nothing) = begin
   e = editor(v)
   if dest === nothing
     # A window that isn't on the screen, like one a test makes, has no panel to ask with
-    (e !== nothing && w !== nothing && Sys.isapple() && !isempty(w.glfw)) || return nothing
+    (e !== nothing && w !== nothing && Sys.isapple() && isopen(w)) || return nothing
     dest = save_panel(e, export_stem(v) * "." * String(format))
     # The panel took the keyboard, so the window never heard the keys that opened it come up
     w.keys = Keys(0)

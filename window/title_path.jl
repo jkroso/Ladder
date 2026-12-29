@@ -550,7 +550,7 @@ title_trail!(e, t) = begin
   # A top bar that hides moves the path while it slides out, and a move closes the search. So the search waits for the bar.
   asked && placed && !bar_sliding(e) && ask_search!(e, w, kept)
   # A window hears nothing when the mouse leaves it, so the path looks for itself. A pinned path stays, so it looks only while the mouse is on it.
-  isempty(w.glfw) || (pinned && !ishovered(t)) || (sync_mouse!(w); redraw_in!(e, 0.2))
+  !isopen(w) || (pinned && !ishovered(t)) || (sync_mouse!(w); redraw_in!(e, 0.2))
   nothing
 end
 

@@ -12,7 +12,6 @@
 # thing and ends, so a session with it starts it again for each turn.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use GLFW
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw scene popups window_tool draw_tool draw_tool_under redraw_in! window_of save_png stop!

@@ -1247,7 +1247,7 @@ end
 export_html!(e, w) = begin
   e.buf.view == :markdown || return nothing   # only a Markdown file is a page
   # A window that isn't on the screen, like one a test makes, has no panel to ask with
-  (Sys.isapple() && !isempty(w.glfw)) || return nothing
+  (Sys.isapple() && isopen(w)) || return nothing
   path = save_panel(e, title(e.buf.path) * ".html")
   # The panel took the keyboard, so the window never heard the keys that opened it come up
   w.keys = Keys(0)

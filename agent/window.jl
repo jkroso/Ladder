@@ -42,7 +42,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
-@use GLFW
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of handled draw draw_enter draw_exit ishovered cursor redraw_in! nswindow paint_key
 @use "github.com/jkroso/UI.jl/Interface/abstract" UI
@@ -604,11 +604,15 @@ A window that isn't on the screen stays solid.
 """
 see_through!(e, w, on::Bool) = begin
   state_of(e, AgentMode).see_through = false
-  (Sys.isapple() && w !== nothing && !isempty(w.glfw)) || return nothing
+  (Sys.isapple() && w !== nothing && isopen(w)) || return nothing
   try
     win = nswindow(w)
     metal = is_metal_window(w)
-    context = metal ? C_NULL : ccall((:glfwGetNSGLContext, GLFW.libglfw), Ptr{Cvoid}, (GLFW.Window,), w.glfw[1])
+    context = if metal || isempty(w.glfw)
+      C_NULL
+    else
+      ccall((:glfwGetNSGLContext, MiniFB.GLFWBackend.GLFW.libglfw), Ptr{Cvoid}, (MiniFB.GLFWBackend.GLFW.Window,), w.glfw[1])
+    end
     (!metal && context == C_NULL) && return nothing
     with_pool() do
       if metal
@@ -641,7 +645,7 @@ glass_window!(e) = begin
   c = glass_colour(e)
   state_of(e, AgentMode).glass_set == c && return nothing
   w = window_of(e)
-  (w === nothing || isempty(w.glfw)) && return nothing
+  (w === nothing || !isopen(w)) && return nothing
   with_pool() do
     colour = ccall((:objc_msgSend, libobjc), Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Cdouble, Cdouble, Cdouble, Cdouble),
                    cls("NSColor"), sel("colorWithSRGBRed:green:blue:alpha:"), c.r, c.g, c.b, c.alpha)

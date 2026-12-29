@@ -538,7 +538,7 @@ end
 
 "Open a macOS `NSSavePanel` with `default_name`; returns `nothing` in headless runs or on cancel."
 choose_save_path(w, default_name::AbstractString; dir::AbstractString="") = begin
-  (Sys.isapple() && w !== nothing && hasproperty(w, :glfw) && !isempty(w.glfw)) || return nothing
+  (Sys.isapple() && w !== nothing && isopen(w)) || return nothing
   path = try
     with_pool() do
       panel = msg(cls("NSSavePanel"), "savePanel")

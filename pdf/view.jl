@@ -6341,18 +6341,11 @@ end
 
 function _ensure_resize_cursors!()
   mod = parentmodule(cursor)
-  (isdefined(mod, :cursor_shapes) && isdefined(mod, :GLFW)) || return nothing
+  isdefined(mod, :cursor_shapes) || return nothing
   shapes = getfield(mod, :cursor_shapes)
-  glfw = getfield(mod, :GLFW)
-  if !haskey(shapes, :resize_y) && isdefined(glfw, :RESIZE_NS_CURSOR)
-    shapes[:resize_y] = getfield(glfw, :RESIZE_NS_CURSOR)
-  end
-  if !haskey(shapes, :resize_nwse) && isdefined(glfw, :RESIZE_NWSE_CURSOR)
-    shapes[:resize_nwse] = getfield(glfw, :RESIZE_NWSE_CURSOR)
-  end
-  if !haskey(shapes, :resize_nesw) && isdefined(glfw, :RESIZE_NESW_CURSOR)
-    shapes[:resize_nesw] = getfield(glfw, :RESIZE_NESW_CURSOR)
-  end
+  get!(shapes, :resize_y, :ns_resize)
+  get!(shapes, :resize_nwse, :nwse_resize)
+  get!(shapes, :resize_nesw, :nesw_resize)
   nothing
 end
 

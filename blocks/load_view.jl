@@ -288,7 +288,7 @@ end
 "Ask for the key that the load block `v` names, and keep it in the Keychain"
 ask_load_key!(v::FilterView, w) = begin
   name = load_key(v)
-  (Sys.isapple() && !isempty(w.glfw) && !isempty(name)) || return v
+  (Sys.isapple() && isopen(w) && !isempty(name)) || return v
   key = key_panel(name)
   # The panel took the keyboard, so the window never heard the keys that opened it come up
   w.keys = Keys(0)

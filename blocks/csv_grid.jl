@@ -952,7 +952,7 @@ grid_key!(v, e, K, w, command) = begin
   command == :copy && return copy_cells!(v, w)
   command == :cut && edits && return cut_cells!(v, w)
   # In the app the copy is the Mac's, and a window that isn't on the screen, as in a test, keeps its own
-  command == :paste && edits && return paste_cells!(v, Sys.isapple() && !isempty(w.glfw) ? Pasteboard.text() : clipboard(w))
+  command == :paste && edits && return paste_cells!(v, Sys.isapple() && isopen(w) ? Pasteboard.text() : clipboard(w))
   # A key that would change the text of the page that a table is part of does nothing while the table has cells selected
   in_part(v) && (command in (:cut, :paste) || (plain && K in (Keys.enter, Keys.backspace, Keys.delete))) && return handled
   nothing

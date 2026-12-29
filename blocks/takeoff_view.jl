@@ -326,7 +326,7 @@ end
 "Ask which file holds the plan, with macOS's own panel"
 choose_plan!(v::TakeoffView, w) = begin
   # A window that isn't on the screen, like one a test makes, has no panel to ask with
-  (Sys.isapple() && !isempty(w.glfw)) || return handled
+  (Sys.isapple() && isopen(w)) || return handled
   path = with_pool() do
     panel = msg(cls("NSOpenPanel"), "openPanel")
     msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(docdir(editor(v)))))

@@ -400,8 +400,8 @@ check_pages(dir) = begin
   for name in Facts.WELCOME_PAGES
     empty!(problems)
     e = build_editor(joinpath(dir, name))
-    w = if GLFW.GetPrimaryMonitor().handle == C_NULL
-      Window(e; title="check", size=(1100px, 800px), screen=MiniFB.Screen(GLFW.Monitor(C_NULL), Vec2{px}(1920px, 1080px), Vec2{px}(0px, 0px), Vec2{Float32}(2f0, 2f0), "virtual"))
+    w = if isempty(MiniFB.screens())
+      Window(e; title="check", size=(1100px, 800px), screen=MiniFB.virtual_screen())
     else
       Window(e, title="check", size=(1100px, 800px))
     end
@@ -770,7 +770,7 @@ build_startup_exts!(code::AbstractString) = begin
 end
 
 """
-Precompile the startup, real-window (MiniFB/GLFW/Skia GPU), extension-cache,
+Precompile the startup, real-window (MiniFB/Skia GPU), extension-cache,
 and extension-registration paths that `warm_up()`'s headless window doesn't
 reach, so the built app opens without first-launch JIT stalls.
 """
@@ -881,7 +881,7 @@ export start
   finally
     rm(dir; recursive=true, force=true)
   end
-  # Precompile real-window MiniFB / GLFW / Skia GPU / event-loop signatures without opening an onscreen window
+  # Precompile real-window MiniFB / Skia GPU / event-loop signatures without opening an onscreen window
   precompile(MiniFB.show!, (Window,))
   precompile(MiniFB.draw!, (Window,))
   precompile(MiniFB.redraw, (Window,))
@@ -893,17 +893,24 @@ export start
   precompile(MiniFB.drop_gpu!, (Window,))
   precompile(MiniFB.onopen, (Window,))
   precompile(MiniFB.onclose, (Window,))
+  precompile(MiniFB.onbuffer_resize, (Window, Tuple{Int, Int}))
   precompile(MiniFB.onbuffer_resize, (Window, NamedTuple{(:width, :height), Tuple{Int32, Int32}}))
   precompile(MiniFB.initial_pos, (Vec2{px}, NamedTuple{(:left, :top, :right, :bottom), NTuple{4, Int32}}, NamedTuple{(:x, :y, :width, :height), NTuple{4, Int64}}, Tuple{Float32, Float32}))
-  precompile(MiniFB.handle_key!, (Window, GLFW.Key, Int32, GLFW.Action, Int32))
-  precompile(MiniFB.modifiers!, (Window, Int32))
+  precompile(MiniFB.on_focus!, (Window, Function))
+  precompile(MiniFB.on_closing!, (Window, Function))
+  precompile(MiniFB.set_ime_rect!, (Window, px, px, px, px))
+  precompile(MiniFB.cmd_sides, (Window,))
+  precompile(MiniFB.is_focused, (Window,))
+  precompile(MiniFB.front!, (Window,))
+  precompile(MiniFB.MacOS.show!, (Window,))
+  precompile(MiniFB.MacOS.redraw, (Window,))
+  precompile(MiniFB.MacOS.shut!, (Window,))
+  precompile(MiniFB.MacOS.drain_events!, ())
+  precompile(MiniFB.MacOS.dispatch_event!, (MiniFB.MacOS.MacEvent, String))
+  precompile(MiniFB.MacOS.modifiers!, (Window, UInt32))
   precompile(MiniFBSkia.gpu!, (Window,))
   precompile(MiniFBSkia.make_gpu_surface!, (MiniFBSkia.GPU, Tuple{Int, Int}))
   precompile(MiniFBSkia.draw_with_gpu, (Function, MiniFBSkia.GPU, Window))
-  precompile(GLFW.CreateWindow, (Int, Int, String))
-  precompile(GLFW.SetWindowPos, (GLFW.Window, Int, Int))
-  precompile(GLFW.SetWindowFocusCallback, (GLFW.Window, Function))
-  precompile(GLFW.SetWindowCloseCallback, (GLFW.Window, Function))
   precompile(Base.isopen, (Window,))
   precompile(Base.:(&), (Keys, Keys))
   precompile(Base.indexed_iterate, (Vec2{Float32}, Int))
@@ -911,7 +918,7 @@ export start
   precompile(Libdl.dlsym, (Ptr{Cvoid}, Symbol))
   precompile(LadderMod.fills_screen, (Window,))
   precompile(UIDraw.emit, (EditorTypeMod.Editor, MouseMove))
-  # Precompile KeyPress/KeyRelease dispatch across every GLFW-mapped key so typing or pressing any shortcut
+  # Precompile KeyPress/KeyRelease dispatch across every mapped key so typing or pressing any shortcut
   # never JIT-stalls (~35-60ms/key) in Editor, TextInput, or interactive widgets.
   key_widgets = (
     EditorTypeMod.Editor, TextInput, TitlePathMod.TitleSearch, TermViewMod.TerminalView,
@@ -919,7 +926,7 @@ export start
     WebBrowserMod.Browser, EmailViewMod.SentPage, PdfViewMod.PDFEditorView,
     JsonViewMod.JSONTree, MenuMod.MenuCard,
   )
-  for k in unique!(collect(values(MiniFB.keymap)))
+  for k in unique!(vcat(collect(values(MiniFB.MacOS.MAC_KEYMAP)), collect(values(MiniFB.GLFWBackend.keymap))))
     precompile(KeyPress{k}, (Int, Window))
     precompile(KeyRelease{k}, (Int, Window))
     precompile(MiniFB.onkey, (Window, KeyPress{k}))
@@ -1020,33 +1027,18 @@ export start
     precompile(UIDraw.ishovered, (LadderMod.OutlinePane,))
     precompile(UIAbstract.same, (LadderMod.OutlinePane, EditorTypeMod.TopBar))
   end
-  # Precompile MiniFB.show! GLFW callback closures, to_draw/wait_for_input closures, and autosave/startup closures
+  # Precompile MiniFB event-loop closures (`to_draw`/`wait_for_input`) and autosave/startup closures
   world = Base.get_world_counter()
-  glfw_sigs = (
-    (GLFW.Window, Int32, Int32),
-    (GLFW.Window, GLFW.Key, Int32, GLFW.Action, Int32),
-    (GLFW.Window, Char),
-    (GLFW.Window, Float64, Float64),
-    (GLFW.Window, GLFW.MouseButton, GLFW.Action, Int32),
-    (GLFW.Window, Float32, Float32),
-    (GLFW.Window, Vector{String}),
-    (GLFW.Window, Bool),
-  )
-  for nm in names(MiniFB; all=true)
-    s = String(nm)
-    (startswith(s, "#show!##") || startswith(s, "#to_draw##") || startswith(s, "#wait_for_input##")) || continue
-    v = getfield(MiniFB, nm)
-    if startswith(s, "#show!##") && v isa UnionAll
-      ct = try v{Window} catch; nothing end
-      ct isa DataType || continue
-      for args in glfw_sigs
-        sig = Tuple{ct, args...}
-        try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
-      end
-    elseif v isa DataType && isconcretetype(v) && v <: Function
-      for args in ((Window,),)
-        sig = Tuple{v, args...}
-        try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+  for mod in unique((MiniFB, parentmodule(MiniFB.to_draw)))
+    for nm in names(mod; all=true)
+      s = String(nm)
+      (startswith(s, "#to_draw##") || startswith(s, "#wait_for_input##")) || continue
+      v = getfield(mod, nm)
+      if v isa DataType && isconcretetype(v) && v <: Function
+        for args in ((Window,),)
+          sig = Tuple{v, args...}
+          try !isempty(Base._methods_by_ftype(sig, 1, world)) && precompile(sig) catch end
+        end
       end
     end
   end
@@ -1056,7 +1048,7 @@ export start
     v = getfield(AutosaveMod, nm)
     if v isa UnionAll
       ct = try v{EditorTypeMod.Editor, Window} catch; nothing end
-      ct isa DataType && try precompile(Tuple{ct, GLFW.Window, Bool}) catch end
+      ct isa DataType && try precompile(Tuple{ct, Bool}) catch end
     end
   end
   # Precompile the async startup_page worker and MiniFB event-loop closures without triggering network update checks
@@ -1694,11 +1686,13 @@ warm_up_features() = begin
       press(Keys.backslash, Keys.cmd); frame(w); frame(w)
       press(Keys.backslash, Keys.cmd); frame(w)
 
-      # 7f. Real GLFW key dispatch + Sleeping blocks (`blocks/sleep.jl`) warmup in temp cache folder
-      MiniFB.handle_key!(w, GLFW.KEY_A, Int32(0), GLFW.PRESS, Int32(0))
-      MiniFB.handle_key!(w, GLFW.KEY_A, Int32(0), GLFW.RELEASE, Int32(0))
-      MiniFB.handle_key!(w, GLFW.KEY_Z, Int32(0), GLFW.PRESS, Int32(GLFW.MOD_SUPER))
-      MiniFB.handle_key!(w, GLFW.KEY_Z, Int32(0), GLFW.RELEASE, Int32(GLFW.MOD_SUPER))
+      # 7f. Backend-agnostic key dispatch + Sleeping blocks (`blocks/sleep.jl`) warmup in temp cache folder
+      MiniFB.onkey(w, KeyPress{Keys.a}(0, w))
+      MiniFB.onkey(w, KeyRelease{Keys.a}(0, w))
+      w.keys |= Keys.cmd
+      MiniFB.onkey(w, KeyPress{Keys.z}(0, w))
+      MiniFB.onkey(w, KeyRelease{Keys.z}(0, w))
+      w.keys ⊻= Keys.cmd
       frame(w)
       was_sleep_dir = SleepMod.SLEEP_FOLDER[]
       SleepMod.SLEEP_FOLDER[] = joinpath(dir, "sleep-cache")
@@ -1918,9 +1912,8 @@ Engines.stop_all!()
 
 if building
   relocate!()
-  # GLFW.Init during the build sets INITIALIZED, and the image keeps that.
-  # The next process would skip glfwInit, then the first window call fails.
-  GLFW.Terminate()
+  # Cleanly shut down the active windowing backend before saving the image.
+  MiniFB.terminate!()
   scrub_for_image!()
 end
 

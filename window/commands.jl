@@ -6,7 +6,6 @@
 # file adds its own commands with it.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled hide_menu! ishovered cursor toggle_inspector! tabstop
 @use "../markdown" Kind MATH wide_above indented_code opens_indented closes_indented
@@ -1121,15 +1120,13 @@ hint(e, name::Symbol) = (list = keys_now(e).of[name]; isempty(list) ? "" : "  " 
 """
 Which ⌘ keys are down in the window `w`: `:right` for the one at the right of
 the space bar, `:both`, or else `:left`. A key press says only that ⌘ is down,
-but GLFW knows each of the two keys. A window that isn't on the screen has no
-keyboard to ask, so a test says which ⌘ keys are down with `CMD_KEYS`.
+so this asks the OS for each of the two keys. A window that isn't on the screen
+has no keyboard to ask, so a test says which ⌘ keys are down with `CMD_KEYS`.
 """
 cmd_keys(w) = begin
   w isa AbstractWindow || return :left
-  isempty(w.glfw) && return CMD_KEYS[]
-  g = w.glfw[1]
-  right, left = Sys.isapple() ? (GLFW.GetKey(g, GLFW.KEY_RIGHT_SUPER), GLFW.GetKey(g, GLFW.KEY_LEFT_SUPER)) :
-                                (GLFW.GetKey(g, GLFW.KEY_RIGHT_CONTROL), GLFW.GetKey(g, GLFW.KEY_LEFT_CONTROL))
+  isopen(w) || return CMD_KEYS[]
+  left, right = cmd_sides(w)
   right && left ? :both : right ? :right : :left
 end
 

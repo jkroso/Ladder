@@ -392,7 +392,7 @@ end
 
 act!(v::SaveView, action, w) = begin
   # A window that isn't on the screen, like one a test makes, has no panel to ask with
-  asks = Sys.isapple() && !isempty(w.glfw)
+  asks = Sys.isapple() && isopen(w)
   if action == :key
     asks && !isempty(strip(v.spec.key)) || return handled
     key = key_panel(String(strip(v.spec.key)))

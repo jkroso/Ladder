@@ -22,7 +22,6 @@
 # when ⌘W closes it, and when Ladder quits.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use GLFW
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode Theme describe version window_of focus tabstop tabbed! with_theme handled hittest rect popup! close_popup! cursor redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/abstract" USUAL_PX
@@ -756,15 +755,13 @@ onkey(::CloseAsk, ::KeyPress{Keys.mouse_left}) = handled
 
 "Have macOS ask `e` before its window `w` closes: by its red button, and when Ladder quits"
 watch_close!(e, w) = begin
-  isempty(w.glfw) && return w
-  GLFW.SetWindowCloseCallback(w.glfw[1], _ -> begin
-    stays = try
-      !Base.invokelatest(closes!, e, w)
+  isopen(w) || return w
+  on_closing!(w, () -> begin
+    try
+      Bool(Base.invokelatest(closes!, e, w))
     catch
-      false   # a window that can't ask closes
+      true   # a window that can't ask closes
     end
-    stays && GLFW.SetWindowShouldClose(w.glfw[1], false)
-    nothing
   end)
   w
 end

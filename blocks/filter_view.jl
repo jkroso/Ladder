@@ -1285,7 +1285,7 @@ act!(v::FilterView, action, w) = begin
   action == :key && return (ask_load_key!(v, w); handled)
   action == :save || return handled
   # A window that isn't on the screen, like one a test makes, has no panel to ask with
-  (Sys.isapple() && !isempty(w.glfw)) || return handled
+  (Sys.isapple() && isopen(w)) || return handled
   path = save_panel(editor(v), save_name(v))
   # The panel took the keyboard, so the window never heard the keys that opened it come up
   w.keys = Keys(0)

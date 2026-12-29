@@ -377,7 +377,7 @@ end
 "Ask which file to put on the sheet, with the Mac's own panel: its path, or nothing"
 SheetEditor.choose_file(v::Designs.DesignView, kinds) = begin
   w = window_of(v)
-  (Sys.isapple() && w !== nothing && !isempty(w.glfw)) || return nothing
+  (Sys.isapple() && w !== nothing && isopen(w)) || return nothing
   path = with_pool() do
     panel = msg(cls("NSOpenPanel"), "openPanel")
     msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(dirname(v.path))))
@@ -393,7 +393,7 @@ end
 "Ask where to write a file called `name`, with the Mac's own panel: its path, or nothing"
 SheetEditor.choose_save(v::Designs.DesignView, name) = begin
   w = window_of(v)
-  (Sys.isapple() && w !== nothing && !isempty(w.glfw)) || return nothing
+  (Sys.isapple() && w !== nothing && isopen(w)) || return nothing
   path = with_pool() do
     panel = msg(cls("NSSavePanel"), "savePanel")
     msg(panel, "setNameFieldStringValue:", nsstring(name))

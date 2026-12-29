@@ -606,7 +606,7 @@ zoom_tick!(e) = begin
   v.grab === nothing || w === nothing || Keys.mouse_left in w.keys || let_go!(v, w)
   # A window that left its screen another way, as the green button does, has its video fill the window again.
   # macOS takes a moment to make a window fill a screen, so the first seconds don't count.
-  v.screen && w !== nothing && !isempty(w.glfw) && time() - v.screen_at > 2 && !fills_screen(w) && screen!(v, false)
+  v.screen && w !== nothing && isopen(w) && time() - v.screen_at > 2 && !fills_screen(w) && screen!(v, false)
   m = changing(v)
   if m !== nothing && w !== nothing
     m.joining === nothing || Keys.mouse_left in w.keys || Diagrams.let_go_at!(m, picture_spot(v, w.mouse)...)

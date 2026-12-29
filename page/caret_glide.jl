@@ -106,10 +106,13 @@ caret(ctx, e, f::Flow, x, y, col) = begin
   moving = g.from != g.to && time() - g.left_at < GLIDE_TIME
   # The window draws each frame as soon as it can until the caret arrives
   moving && (w.animating = true)
+  cx0, cy0, ch = left + px(at[1]) - 0.75px, top + px(at[2]), px(at[3])
+  # Anchor OS IME / press-and-hold accents / emoji pickers to the active primary caret
+  !ghost && e.gliding == 1 && isopen(w) && set_ime_rect!(w, cx0, cy0, 1.5px, ch)
   # A caret that's moving doesn't blink, and nor does a ghost
   since = time() - e.blink
   (ghost || moving || since < 0.5 || mod(since - 0.5, 1.0) >= 0.5) || return
-  rectangle(ctx, left + px(at[1]) - 0.75px, top + px(at[2]), 1.5px, px(at[3]), background=ghost ? RGBA(colours.ink, GHOST) : colours.ink, border=0px)
+  rectangle(ctx, cx0, cy0, 1.5px, ch, background=ghost ? RGBA(colours.ink, GHOST) : colours.ink, border=0px)
 end
 
 "True when the caret is currently on in its blink cycle at `now`."
@@ -271,6 +274,14 @@ paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
       return out
     end
     if prev.caret_on == cur.caret_on && prev.glide_t == 0.0 && cur.glide_t == 0.0
+      if cur.caret_rect !== nothing
+        e = editor(d)
+        w = window_of(e)
+        if w !== nothing && isopen(w) && w.focus === e
+          r = cur.caret_rect
+          set_ime_rect!(w, r[1] + 3.0, r[2] + 3.0, max(1.5, r[3] - 6.0), max(1.0, r[4] - 6.0))
+        end
+      end
       return NTuple{4,Float64}[]
     end
     out = NTuple{4,Float64}[]

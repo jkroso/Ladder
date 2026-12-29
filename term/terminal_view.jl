@@ -152,7 +152,7 @@ term_part(e) = begin
   term_look!(v, e)
   w = window_of(e)
   # The shell's output is read on another thread, which wakes the window to show it. A window that isn't on a screen has nothing to wake.
-  v.wake = () -> (w === nothing || isempty(w.glfw) || MiniFB.wake!(); nothing)
+  v.wake = () -> (w === nothing || !isopen(w) || MiniFB.wake!(); nothing)
   if w !== nothing
     (w.focus === e || w.focus === nothing) && e.popup == :none && focus(v)
     w.focus === v && e.popup != :none && focus(e)   # what floats over the page, like the command palette, has the keys

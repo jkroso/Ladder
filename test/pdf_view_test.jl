@@ -19,10 +19,8 @@
 @use "../pdf/agent" => PDFTools
 @use "../agent/for_agents" => Offer
 @use "../agent/repl" => Repls
-@use "github.com/jkroso/MiniFB.jl" Window Screen KeyPress KeyRelease MouseMove Typed Keys onkey onmouse ontype onscroll
+@use "github.com/jkroso/MiniFB.jl" Window Screen virtual_screen KeyPress KeyRelease MouseMove Typed Keys onkey onmouse ontype onscroll
 @use "github.com/jkroso/UI.jl"...
-@use GLFW
-@use GeometryBasics: Vec2
 @use "./drive" drive middle
 
 const REPO_ROOT = dirname(@__DIR__)
@@ -120,7 +118,7 @@ end
     try
       Screen()
     catch
-      Screen(GLFW.Monitor(C_NULL), Vec2{px}(1440px, 900px), Vec2{px}(0px, 0px), Vec2{Float32}(1f0, 1f0), "Headless")
+      virtual_screen(size=(1440px, 900px), scale=(1f0, 1f0), name="Headless")
     end
   end
 

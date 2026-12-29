@@ -208,7 +208,7 @@ down from the top of the window, and the window waits until you print or cancel.
 A window that isn't on the screen, like one a test makes, shows no panel.
 """
 print_panel!(e, w, bytes, title) = begin
-  (Sys.isapple() && !isempty(w.glfw)) || return
+  (Sys.isapple() && isopen(w)) || return
   # PDFKit draws a PDF for the Mac's printing. AppKit doesn't load it by itself.
   Base.Libc.Libdl.dlopen("/System/Library/Frameworks/PDFKit.framework/PDFKit")
   with_pool() do

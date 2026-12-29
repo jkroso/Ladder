@@ -801,7 +801,7 @@ function flatten_pdf_copy!(e)
   v = _current_pdf_view(e)
   v === nothing && return nothing
   w = window_of(e)
-  if w !== nothing && hasproperty(w, :glfw) && !isempty(w.glfw)
+  if w !== nothing && isopen(w)
     dir0 = isempty(v.path) ? "" : dirname(v.path)
     stem0 = isempty(v.path) ? "document" : splitext(basename(v.path))[1]
     dest = PDFViews.choose_save_file(w, stem0 * "-flattened.pdf"; dir=dir0)
@@ -823,7 +823,7 @@ function compress_pdf_cmd!(e)
   v = _current_pdf_view(e)
   v === nothing && return nothing
   w = window_of(e)
-  if w !== nothing && hasproperty(w, :glfw) && !isempty(w.glfw)
+  if w !== nothing && isopen(w)
     dir0 = isempty(v.path) ? "" : dirname(v.path)
     stem0 = isempty(v.path) ? "document" : splitext(basename(v.path))[1]
     dest = PDFViews.choose_save_file(w, stem0 * "-compressed.pdf"; dir=dir0)
