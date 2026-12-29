@@ -87,6 +87,7 @@ include("extensions.jl")
 @use "../cad/stage_metal" => CadStageMetalMod
 @use "../cad/ink" => CadInkMod
 @use "../cad/view" => CadViewMod
+@use "../cad/design_view" => DesignViewMod
 @use "../cad/engine" => Engines
 @use "../pdf/view" => PdfViewMod
 @use "../term/view" => TermViewMod
@@ -1788,13 +1789,28 @@ scrub_for_image!() = begin
   scrub_names!(ToastsMod, (:TOASTS,))
   scrub_names!(WebScriptMod, (:ON_POST_FRAME,))
   scrub_names!(WebLiveMod, (:NO_IFRAMES, :LIVE_FRAMES, :FRAME_TO_PARENT, :FRAME_TO_CHILD, :STALE_EL, :STYLE_SNAP))
-  scrub_names!(MiniFB, (:windows, :waiting, :drawn, :took, :metal_windows))
+  scrub_names!(MiniFB, (:windows, :waiting, :stale, :drawn, :took, :behind, :timed,
+                        :metal_windows, :focus_callbacks, :closing_callbacks))
+  isdefined(MiniFB, :unused_cursors) && isdefined(MiniFB, :unused_lock) &&
+    lock(() -> empty!(MiniFB.unused_cursors), MiniFB.unused_lock)
+  isdefined(MiniFB, :default_cursor) && isassigned(MiniFB.default_cursor) &&
+    (MiniFB.default_cursor[].handle = nothing)
+  if isdefined(MiniFB, :MacOS)
+    scrub_names!(MiniFB.MacOS, (:handle_to_window, :closing_windows))
+    MiniFB.MacOS.__init__()
+  end
   isdefined(MiniFB, :MetalBridge) && MiniFB.MetalBridge.reset!()
-  scrub_names!(MiniFBSkia, (:buffers, :room, :cpu_valid, :gpus, :no_gpu, :no_gpu_reason))
+  scrub_names!(MiniFBSkia, (:buffers, :room, :cpu_valid, :gpus, :no_gpu, :no_gpu_reason,
+                            :_textblob_cache, :_textwidth_cache))
   isdefined(MiniFBSkia, :metal_cache_initialized) && (MiniFBSkia.metal_cache_initialized[] = false)
   isdefined(MiniFBSkia, :current_gpu_ctx) && (MiniFBSkia.current_gpu_ctx[] = C_NULL)
+  isdefined(MiniFBSkia, :src_paint) && (MiniFBSkia.src_paint[] = C_NULL)
+  isdefined(MiniFBSkia, :_fill_paint) && (MiniFBSkia._fill_paint[] = C_NULL)
+  isdefined(MiniFBSkia, :_stroke_paint) && (MiniFBSkia._stroke_paint[] = C_NULL)
   isdefined(MiniFBSkia, :MetalBridge) && MiniFBSkia.MetalBridge.reset!()
   isdefined(MiniFBSkia, :clear_gpu_cache_fns!) && MiniFBSkia.clear_gpu_cache_fns!()
+  scrub_names!(AutosaveMod, (:FRONT_WATCHERS,))
+  scrub_names!(DesignViewMod, (:CLOSE_WATCHERS,))
   scrub_names!(WebStyle, (:EXPAND_CACHE, :PROP_VALUE_CACHES, :USED_VARS_CACHE, :INLINE_USED_VARS, :INHERIT_NON_INH,
                           :LAST_CLEAN_ROOTS, :UNPAINTED_RUNS, :SHEET_CACHE, :SINGLE_SHEET_CACHE, :STARTING_INDEX_CACHE,
                           :ACTIVE_ANIMS, :PENDING_ANIMS, :TRACKED_DIRTY, :TRACKED_SELF, :TRACKED_ATTRS, :TRACKED_CHILDREN,
