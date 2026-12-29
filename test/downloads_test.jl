@@ -133,6 +133,10 @@ end
   @test chosen() == ["installer.dmg"]
   key(Keys.a, Keys.cmd)
   @test length(chosen()) == 6
+  # The chosen lines of a group are next to each other, so they make one shape. The words of the next group are between two shapes.
+  shapes = [length(c.children) for c in K.describe(view()).children if c isa Column && c.name == "Chosen"]
+  groups = split(join(l isa K.MacPages.ListItem ? "i" : " " for l in view().lines))
+  @test length(groups) > 1 && any(>(1), shapes) && shapes == length.(groups)
 end
 
 @testset "two clicks show a file, and Return does too" begin

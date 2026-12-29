@@ -1,6 +1,7 @@
 # Tests for the menu of a folder's page, for a right-click where no row is:
 # under the rows, on the folder's name, or beside the page. See "the menu of
-# the folder" in folders/folder_table.jl. Run them with
+# the folder" in folders/folder_table.jl. A click in the same places chooses
+# no rows: see "choosing rows" there. Run them with
 # `test/hot test/folder_blank_menu_test.jl`. They right-click, type and press
 # keys in a window that isn't on the screen, so the menu is the one that
 # Ladder draws, not the Mac's own.
@@ -34,7 +35,7 @@ const e = K.build_editor(folder)
 K.open!(e, folder)   # a folder opens on its newest page, and these tests want the folder's own page with its table
 e.panel && K.toggle_panel!(e)
 const w = Window(e, size=(1100px, 760px))
-const (; frames, at, click, typed, key) = drive(w, frames=3, pressed=1, latest=true)
+const (; frames, at, press, release, click, typed, key, shot) = drive(w, frames=3, pressed=1, latest=true)
 frames()
 
 const t = e.nodes[(:folder_table, folder)]
@@ -311,4 +312,78 @@ end
   typed("Plans")
   key(Keys.enter)
   @test isdir(joinpath(repo, "Plans")) && e.buf.path == repo
+end
+
+"The places on a folder's own page that aren't on a row of its table `table`: its name, under the rows, and beside the table at its left and its right"
+blank_places(table) = begin
+  r = rect(table)
+  left, top, right, under = K.num(r.left), K.num(r.top), K.num(r.left) + K.num(r.width), K.num(r.top) + K.num(r.height)
+  [(left + 60, top - 40), (left + 200, under + 60), (left - 15, top + 40), (right + 15, top + 40), (left - 15, under + 60)]
+end
+
+@testset "a click anywhere on a folder's page but on a row chooses none: $(basename(at_path))" for (at_path, kind) in [(folder, :folder_page), (repo, :repo)]
+  K.open!(e, at_path)
+  frames()
+  @test rect(e.nodes[(kind, at_path)]) !== nothing
+  table = e.nodes[(:folder_table, at_path)]
+  K.clear_filters!(table)
+  frames()
+  a, b = table.shown[1:2]
+  for place in blank_places(table)
+    click(middle(table.rows[(:item, a)]), Keys.cmd)
+    click(middle(table.rows[(:item, b)]), Keys.cmd)
+    @test table.chosen == Set([a, b]) && w.focus === table
+    click(place)
+    @test isempty(table.chosen) && w.focus === e
+    @test e.buf.path == at_path
+  end
+end
+
+@testset "a drag from under a repository's rows draws a box, and chooses the rows that it touches" begin
+  page, table = e.nodes[(:repo, repo)], e.nodes[(:folder_table, repo)]
+  r = rect(table)
+  left, under = K.num(r.left), K.num(r.top) + K.num(r.height)
+  last_row = table.rows[(:item, last(table.shown))]
+  press((left + 300, under + 80))
+  at((left + 200, under + 200))
+  @test table.band && isempty(table.chosen)
+  # The box goes under the rows, with the mouse, and the page doesn't get longer for it
+  @test K.table_band(table)[4] ≈ K.num(r.height) + 200 atol=1
+  @test K.num(page.scroll.content_height) <= K.num(page.scroll.viewport) + 1
+  at(middle(last_row))
+  @test table.chosen == Set([last(table.shown)])
+  shot("repo-box")
+  release()
+  @test K.table_band(table) === nothing && table.chosen == Set([last(table.shown)]) && e.buf.path == repo
+  key(Keys.escape)
+  @test isempty(table.chosen)
+end
+
+@testset "chosen rows that are next to each other make one shape" begin
+  for name in ["a.md", "b.md", "c.md", "d.md", "e.md"]
+    write(joinpath(repo, name), "# $name\n")
+  end
+  table = e.nodes[(:folder_table, repo)]
+  table.sort, table.desc, table.read = :name, false, 0.0
+  frames()
+  row(name) = table.rows[(:item, joinpath(repo, name))]
+  "Every box that the last frame drew in `r`, and in what it holds"
+  drawn(r, out=Any[]) = (push!(out, r); hasproperty(r, :children) && foreach(c -> drawn(c, out), r.children); out)
+  "The names of the rows in each shape that has the colour of chosen rows, from the top"
+  shapes() = begin
+    boxes = [r for r in drawn(rect(table)) if hasproperty(r, :from) && hasproperty(r.from, :name) && r.from.name == "Chosen"]
+    holds(b, path) = b.top <= middle(table.rows[(:item, path)])[2] * px <= b.top + b.height
+    [[basename(p) for p in table.shown if holds(b, p)] for b in boxes]
+  end
+  choose_rows(names...) = (key(Keys.escape); foreach(n -> click(middle(row(n)), Keys.cmd), names))
+  choose_rows("a.md", "b.md", "c.md", "e.md")
+  @test shapes() == [["a.md", "b.md", "c.md"], ["e.md"]]
+  # The colour is the shape's alone: one on a row too would be darker, and would show a line where two rows meet
+  @test all(n -> K.describe(row(n)).background.color == K.clear, ["a.md", "b.md", "c.md", "e.md"])
+  shot("repo-rows-joined")
+  # The one in the middle goes, so the rows beside it are shapes of their own
+  click(middle(row("b.md")), Keys.cmd)
+  @test shapes() == [["a.md"], ["c.md"], ["e.md"]]
+  key(Keys.escape)
+  @test isempty(shapes())
 end

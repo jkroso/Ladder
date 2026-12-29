@@ -553,15 +553,15 @@ folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   r
 end
 
-# A chosen row has the colour of chosen text. The row that the mouse is over is darker, unless a drag is on. The
-# folder that dragged rows would go into has a line round it. Every row has room for that line, so nothing moves.
+# The colour of a chosen row is behind it: see `chosen_shapes`. The row that the mouse is over is darker, unless a drag is on.
+# The folder that dragged rows would go into has a line round it. Every row has room for that line, so nothing moves.
 describe(r::TableRow) = begin
   t = r.table
   e = editor(t)
   into = r.path == drag_over(e)
   dragging = t.band || rows_dragged(e)
   Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), radius(6px), child_gap=8px, clip=true, name="Line",
-      background(into ? colours.active : r.path in t.chosen ? colours.select : !dragging && ishovered(r) ? colours.hover : clear),
+      background(into ? colours.active : !(r.path in t.chosen) && !dragging && ishovered(r) ? colours.hover : clear),
       border(1px, :solid, into ? colours.accent : clear), r.parts...)
 end
 
@@ -618,6 +618,7 @@ describe(t::FolderTable) = begin
        page_button!(t, :clear, _ -> (clear_filters!(t); nothing), icon="funnel", words="Show All")),) : ()
   n_shown = length(shown)
   row_nodes = Any[]
+  rows(ks) = chosen_shapes([folder_item_row(t, e, shown[k]) for k in ks], [shown[k].path in t.chosen for k in ks], colours.select)
   if n_shown > 40 && !t.band
     s = table_scroll(t.parent)
     scroll_y = num(s.offset)
@@ -640,15 +641,10 @@ describe(t::FolderTable) = begin
     end
     sizehint!(row_nodes, (hi - lo + 1) + (lo > 1) + (hi < n_shown))
     lo > 1 && push!(row_nodes, Box(width(grow=grow), height(PAGE_ROW_H * (lo - 1))))
-    for k in lo:hi
-      push!(row_nodes, folder_item_row(t, e, shown[k]))
-    end
+    append!(row_nodes, rows(lo:hi))
     hi < n_shown && push!(row_nodes, Box(width(grow=grow), height(PAGE_ROW_H * (n_shown - hi))))
   else
-    sizehint!(row_nodes, n_shown)
-    for it in shown
-      push!(row_nodes, folder_item_row(t, e, it))
-    end
+    append!(row_nodes, rows(1:n_shown))
   end
   # The row of a link that's being made, under the others, with the field to type what it leads to
   link = link_row(t)
@@ -692,11 +688,12 @@ cursor(::FolderTable) = :arrow
 # row from the one that was chosen last. A drag from the rest of a row, past
 # its name, or from under the rows on a folder's page, draws a box, and the
 # rows that the box touches are chosen, with the ones that were chosen before
-# when ⌘ or ⇧ is held. A click under the rows with no key held chooses none. A
-# chosen row has the colour of chosen text. While rows are chosen, the table
-# has the keyboard: ⌘A chooses every row, ⌘⌫ moves the chosen rows to the
-# Trash, and esc chooses none. A right-click on one of several chosen rows
-# shows a menu for them all.
+# when ⌘ or ⇧ is held. A click anywhere else on the page with no key held, like
+# under the rows, beside them or on the folder's name, chooses none. A chosen
+# row has the colour of chosen text, and chosen rows that are next to each
+# other make one shape. While rows are chosen, the table has the keyboard: ⌘A
+# chooses every row, ⌘⌫ moves the chosen rows to the Trash, and esc chooses
+# none. A right-click on one of several chosen rows shows a menu for them all.
 #
 # A drag from a row's icon or name moves the row, with the other chosen rows
 # when it's one of them, as the Finder's list does: see "moving rows".
@@ -706,15 +703,18 @@ table_at(t::FolderTable, pos) = (r = rect(t); r === nothing ? nothing : (num(pos
 
 """
 The box that a drag in the table `t` draws, as its left, top, right and
-bottom from the table's top left corner, or nothing. It stays in the table,
-or in the folder's page under it when the table is on one.
+bottom from the table's top left corner, or nothing. It can go under the
+table, as far as the space at the foot of the page.
 """
 table_band(t::FolderTable) = begin
   (t.press === nothing || !t.band) && return nothing
   r = rect(t)
   r === nothing && return nothing
-  page = t.parent isa FolderPage ? rect(t.parent) : nothing
-  edge = (num(r.width), page === nothing ? num(r.height) : num(page.top) + num(page.height) - num(r.top))
+  page = rect(t.parent)
+  # A repository's page has a scroll of its own, so the space at its foot is in it. A folder's page ends over that space.
+  foot = table_scroll(t.parent) === editor(t).scroll ? 0.0 : num(PAGE_BOTTOM)
+  low = page === nothing ? 0.0 : num(page.top) + num(page.height) - foot - num(r.top)
+  edge = (num(r.width), max(num(r.height), low))
   a, b = clamp.(t.press.at, 0.0, edge), clamp.(t.press.at .+ t.moved, 0.0, edge)
   (min(a[1], b[1]), min(a[2], b[2]), max(a[1], b[1]), max(a[2], b[2]))
 end

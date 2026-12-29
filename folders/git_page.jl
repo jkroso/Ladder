@@ -159,7 +159,11 @@ describe(v::RepoView) = begin
 end
 
 cursor(::RepoView) = :arrow
-# A right-click on the repository's name, under the rows or beside the table shows the menu of the folder, as on any folder's page: see "the menu of the folder"
+# A click or a drag on the repository's name, under the rows or beside the table is the table's, as on any folder's page: see "choosing rows"
+onkey(v::RepoView, ev::KeyPress{Keys.mouse_left}) = onkey(folder_table!(editor(v), v, v.path), ev)
+onmouse(v::RepoView, ev::MouseMove) = onmouse(folder_table!(editor(v), v, v.path), ev)
+onkey(v::RepoView, ev::KeyRelease{Keys.mouse_left}) = onkey(folder_table!(editor(v), v, v.path), ev)
+# A right-click there shows the menu of the folder: see "the menu of the folder"
 onkey(v::RepoView, ev::KeyPress{Keys.mouse_right}) = onkey(folder_table!(editor(v), v, v.path), ev)
 # The page of a repository has its own scroll, so a search of its table scrolls that: see "searching the table"
 table_scroll(v::RepoView) = v.scroll

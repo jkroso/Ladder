@@ -30,7 +30,7 @@ export own!, node!, with_children!, MARKDOWN, window_size, PICTURES, MODELS, SOL
        series_colours, trouble, held_keys, only_held, unmodified, HELD, PRIMARY, platform_keys, commas, file_menu, several_menu, FOR_ONE, menu_ticks,
        ignore_item, changed_in_git, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
-       page_note, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
+       page_note, chosen_shapes, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
        on_screen, behind_of, whole_picture, MEDIA_CACHE, media_dir, tilde, title, held, not_pictures,
        picture_key, SETTINGS_FILE, settings_file, BROWSER_FOLDER, browser_folder, path_of, HOME,
        home_folder, go_home!, KEY_KEEPER, PAGE_GETTER, TRUE_PATHS, truepath, PASSING, show_beside!
@@ -302,6 +302,25 @@ page_heading(s) = Box(width(grow=grow), height(30px), padding(8px, 0px), Alignme
 "A line of a folder's own page that only says something, like that a list is empty"
 page_note(s) = Box(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), Alignment.Start,
                    Row(height(grow=grow), Box(label(s, 13px, color=colours.faint))))
+
+"""
+The rows of a list of files, `rows`, with one background of `colour` behind
+the chosen rows that are next to each other, so they make one shape. A
+background for each row would show a line where two rows meet, since the
+colour of chosen rows is see-through. `picked[i]` is true when row `i` is chosen.
+"""
+chosen_shapes(rows, picked, colour) = begin
+  shapes, i = Any[], 1
+  while i <= length(rows)
+    j = i
+    while picked[i] && j < length(rows) && picked[j+1]
+      j += 1
+    end
+    push!(shapes, picked[i] ? with_children!(Column(width(grow=grow), Alignment.Start, radius(6px), background(colour), name="Chosen"), rows[i:j]) : rows[i])
+    i = j + 1
+  end
+  shapes
+end
 
 """
 A button of a folder's own page, like the one that unpacks a zip file. The

@@ -229,7 +229,7 @@ filelist_line(v::FileList, e, i, over, budget) = begin
   key = filelist_icon(e, it.path, budget)
   picture = key === nothing ? Icon(it.folder ? "folder" : file_icon(it.path), size=15px, color=colours.dim) : Image(key, fixed(20px), height(20px))
   Row(width(grow=grow), height(px(LIST_ROW_H)), padding(8px, 0px), radius(6px), child_gap=10px, clip=true, name="Item",
-      background(it.name in v.chosen ? colours.active : over ? colours.hover : clear),
+      background(over && !(it.name in v.chosen) ? colours.hover : clear),   # the colour of a chosen line is behind it: see `chosen_shapes`
     Box(width(20px), picture),
     Row(width(grow=grow), height(grow=grow), clip=true, child_gap=10px,
       Box(label(name, 13px)), (isempty(note) ? () : (Box(label(note, 12px, color=colours.faint)),))...),
@@ -258,6 +258,8 @@ describe(v::FileList) = begin
      page_button!(v, :finder, _ -> show_in_finder(v.path), icon="folder2-open", words="Show in Finder"))
   access = isempty(v.problem) || !v.trash ? () :
     (page_button!(v, :access, _ -> (open_url(FULL_ACCESS_SETTINGS); nothing), words="Open the Mac's settings"),)
+  picked(l) = l isa ListItem && l.name in v.chosen
+  lines = chosen_shapes([filelist_line(v, e, i, i == over, budget) for i in lo+1:hi], [picked(v.lines[i]) for i in lo+1:hi], colours.active)
   Column(width(grow=grow), Alignment.Start, name="List",
     Column(width(grow=grow), height(px(filelist_head_h(v))), Alignment.Start, justify=Alignment.Start, clip=true,
       page_title(v.trash ? "trash" : "download", v.trash ? "Trash" : basename(v.path), about),
@@ -266,7 +268,7 @@ describe(v::FileList) = begin
              (isempty(v.said) ? () : (Box(label(v.said, 12px, color=git_colour(:deleted))),))...),))...),
     (isempty(v.problem) ? () : (page_note(v.problem), Row(padding(8px, 6px), access...)))...,
     (isempty(v.problem) && n == 0 ? (page_note(v.trash ? "The Trash is empty." : "This folder is empty."),) : ())...,
-    spacer(px(LIST_ROW_H * lo)), [filelist_line(v, e, i, i == over, budget) for i in lo+1:hi]..., spacer(px(LIST_ROW_H * (n - hi))))
+    spacer(px(LIST_ROW_H * lo)), lines..., spacer(px(LIST_ROW_H * (n - hi))))
 end
 
 cursor(::FileList) = :arrow
