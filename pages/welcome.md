@@ -115,7 +115,7 @@ On a page with a `schedule` block, an item that repeats has a bar for each time 
 |------|--------------|
 | ⌘N | Opens a new window on this folder. The page shows the folder, so you can choose a file there. |
 | ⌘O | Finds a file, folder or project by name. With nothing typed, the places that you opened last come first, the newest at the top, then the pages of this folder. As you type, it searches recent places, anything within the current directory, and your project directories, biasing results towards project directories and the current directory. A place outside the current folder says at its right which folder it is in. The command Open Project lists only projects: the folders that you made favourites, then the git repositories in your home folder, newest first. |
-| ⌘P | Prints the page, or saves it as a PDF. When a SolidCraft drawing shows, it prints every sheet. |
+| ⌘P | Prints the page, or saves it as a PDF. When a SolidCraft drawing shows, it prints every sheet. A DXF drawing prints at its real size when that fits on the paper, and smaller when it doesn't. |
 | ⌘⇧P | Opens the command palette. It lists the commands that have a use where you are. Type a command's name and press Return to run it. While you choose a Theme or a Text Size with ↑ or ↓, the page shows each choice at once, and Esc puts it back. |
 | ⌘⌥← and ⌘⌥→ | Go back to the line or the file that showed before, and forward again |
 | ⌘F | Searches the page from the top bar, with the words you selected. In a file of code, it opens a bar that finds text, and Return goes to the next place that has it. |

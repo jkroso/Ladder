@@ -51,7 +51,7 @@ export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_
        art_page, art_shown, image_shown, images, unsaved_images, close_images!, leave_image!, image_tick!, art_preview,
        folder_pages!, find_object_again!, folder_preview_path,
        file_object, unmade_object, has_file_view, file_view_label, file_preview, file_embed, embeds_unmade, embed_names, embed_names_version, embed_waits, embed_will_give, embed_tables, embed_html, embed_fills, embed_costly, embed_reads, embed_files, embed_ready, embed_state, embed_state!,
-       leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!,
+       leave_file_view!, reload_file_view!, file_view_bytes, file_view_at!, file_view_history, file_view_history!, file_prints, file_pdf,
        drawing_active!, drawing_live_send!, drawing_agent_ready, drawing_full_size, drawing_snapshot,
        tab_editor, page_editor, bring_back!, bring_all_back!, end_left!
 
@@ -1352,6 +1352,21 @@ Called after a step up from the bytes or the bits of the file of `o` to its
 can select what that byte is part of.
 """
 file_view_at!(e, @nospecialize(o), at::Int) = nothing
+
+"True when ⌘P prints the `:file` view of `o`, as it prints a drawing: `file_pdf` then makes what goes on the paper"
+file_prints(@nospecialize(o)) = false
+
+"""
+The bytes of a PDF of the `:file` view of `o`, or nothing when there's nothing
+to print. Its pages have the size `room` in points, (wide, tall), or that size
+on its side: it's the part of the paper that the printer can print on, so what
+reaches the edge of a page still prints.
+
+The Mac's print panel shows the PDF at the size that it has, so a drawing
+keeps its scale. `pdf_of` in page/printing.jl makes a PDF of what a function
+draws. This is only asked of a file for which `file_prints` is true.
+"""
+file_pdf(e, @nospecialize(o), room) = nothing
 
 "Record `v` as the last interacted drawing block (`SketchView` or `CanvasView`) on editor `e`."
 drawing_active!(e, v) = nothing

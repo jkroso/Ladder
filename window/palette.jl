@@ -31,7 +31,7 @@
 @use "../page/editing" exports...
 @use "./commands" exports...
 @use "./startup_page" exports...
-@use "../page/printing" shows_drawing
+@use "../page/printing" prints
 
 export Argument, CHOICE_ENDS, CommandPalette, OMNI_BAR_X, OMNI_BAR_Y, OMNI_BLUR, OMNI_BOTTOM, OMNI_CHIP_H,
        OMNI_CHOICES_MOST, OMNI_DARK, OMNI_FADE, OMNI_FIELD_H, OMNI_FONT_FILES, OMNI_GAP, OMNI_GO,
@@ -535,8 +535,8 @@ works_here(e, @nospecialize(::Val)) = true
 # that it would work on, as Add To Favourites is only for a folder that isn't a favourite yet.
 works_here(e, @nospecialize(v::Val), focus) = works_here(e, v)
 works_here(e, ::Union{Val{:bold},Val{:italic},Val{:export},Val{:slides},Val{:insert}}) = e.buf.view == :markdown
-# A SolidCraft design's drawing prints as well as a page
-works_here(e, ::Val{:print}) = e.buf.view == :markdown || shows_drawing(e)
+# A drawing prints as well as a page: see page/printing.jl
+works_here(e, ::Val{:print}) = prints(e)
 works_here(e, ::Val{:save}) = writes(e.buf)
 works_here(e, ::Val{:back}) = !isempty(e.back) || step_words(e) !== nothing
 works_here(e, ::Val{:forward}) = !isempty(e.ahead) || step_words(e, e.ahead) !== nothing

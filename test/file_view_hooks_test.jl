@@ -439,3 +439,39 @@ end
     rm(dir, recursive=true, force=true)
   end
 end
+
+const PaperFile = FS.File{:demoext_paper}
+
+@testset "a file view that prints" begin
+  dir = mktempdir()
+  try
+    path = joinpath(dir, "sheet.demoext_paper")
+    write(path, "room living\n")
+    o = FS.File(path)
+    @test !K.file_prints(o) && K.file_pdf(nothing, o, K.A4) === nothing
+    K.has_file_view(::PaperFile) = true
+    e = K.build_editor(path)
+    # A view that has no way to print isn't offered Print
+    @test e.buf.view == :file && !K.works_here(e, Val(:print))
+    asked = Any[]
+    K.file_prints(::PaperFile) = true
+    K.file_pdf(e, ::PaperFile, room) = (push!(asked, room); K.pdf_of((canvas, n) -> nothing, "sheet", [room, reverse(room)]))
+    @test K.works_here(e, Val(:print))
+    shown = Any[]
+    K.print_panel!(e::K.Editor, w, bytes, title; exact=false) = (push!(shown, (bytes, title, exact)); nothing)
+    K.print!(e, nothing)
+    @test asked == [K.print_room()] && length(shown) == 1 && shown[1][2] == "sheet"
+    # The panel must not change the size of a drawing. What the printer can't print on is a small part of the paper.
+    @test shown[1][3] && all(K.paper_size() .- 150 .< K.print_room() .<= K.paper_size() .- 28)
+    # Each page has its own size
+    pdf = String(copy(shown[1][1]))
+    @test startswith(pdf, "%PDF-") && length(collect(eachmatch(r"/MediaBox", pdf))) == 2
+    # The file's text isn't its view
+    K.file_level!(e, :text)
+    @test !K.works_here(e, Val(:print))
+    K.print!(e, nothing)
+    @test length(shown) == 1
+  finally
+    rm(dir, recursive=true, force=true)
+  end
+end

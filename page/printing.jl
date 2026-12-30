@@ -15,8 +15,8 @@
 @use "../window/toasts" exports...
 @use "./page_async" with_sync_page
 
-export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_size, print!,
-       print_listener, print_panel!, print_pdf, printed, PrintedPDF, blank, pages, print_drawing!, shows_drawing
+export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_size, print!, print_room,
+       print_listener, print_panel!, print_pdf, pdf_of, printed, PrintedPDF, blank, pages, print_drawing!, shows_drawing, prints
 
 # --- printing ------------------------------------------------------------------------------
 #
@@ -31,6 +31,9 @@ export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_
 # A SolidCraft design's drawing prints too. SolidCraft writes every sheet of
 # it into a PDF, each sheet on a page of its own size, and the same panel
 # shows it: see `print_drawing!`.
+#
+# So does a file whose kind draws itself for paper, like a DXF drawing, which
+# an extension shows: see `file_prints` and `file_pdf` in host.jl.
 
 const PRINT_TEXT = 11.0   # the size of the page's text on paper, in points (1/72 of an inch)
 const PRINT_X = 60.0      # the margin left and right of the text, in points
@@ -49,6 +52,31 @@ paper_size() = begin
     ccall((:objc_msgSend, libobjc), NSSize, (Ptr{Cvoid}, Ptr{Cvoid}), msg(cls("NSPrintInfo"), "sharedPrintInfo"), sel("paperSize"))
   end
   s.width > 0 && s.height > 0 ? (s.width, s.height) : A4
+end
+
+struct NSRect
+  x::Float64
+  y::Float64
+  width::Float64
+  height::Float64
+end
+
+const LEAST_MARGIN = 14.0   # the least that a drawing leaves empty at each edge of the paper, in points, for a printer that can print right to the edge
+
+"""
+How wide and how tall the part of the paper is that the Mac's printer can
+print on, in points, unless you choose another printer or other paper. A laser
+printer can leave 14 mm of A4 empty at the bottom, and 6 mm at the other edges.
+"""
+print_room() = begin
+  wide, tall = paper_size()
+  room = (wide - 2LEAST_MARGIN, tall - 2LEAST_MARGIN)
+  # An Intel Mac gives a struct of this size in another way
+  (Sys.isapple() && Sys.ARCH === :aarch64) || return room
+  r = with_pool() do
+    ccall((:objc_msgSend, libobjc), NSRect, (Ptr{Cvoid}, Ptr{Cvoid}), msg(cls("NSPrintInfo"), "sharedPrintInfo"), sel("imageablePageBounds"))
+  end
+  r.width > 0 && r.height > 0 ? min.(room, (r.width, r.height)) : room
 end
 
 "True when item `it` is a line with nothing on it"
@@ -125,6 +153,35 @@ clip!(canvas, left, top, right, bottom) = begin
 end
 
 """
+The bytes of a PDF called `title`. `draw_page(canvas, n)` draws its page `n`,
+which has the size `sizes[n]`, (wide, tall) in points.
+"""
+pdf_of(draw_page, title::AbstractString, sizes) = begin
+  title, creator, none = String(title), "Ladder", ""
+  never = Skia.sk_date_time_t(0, 0, 0, 0, 0, 0, 0, 0)
+  stream = Skia.sk_dynamic_memory_wstream_new()
+  try
+    # Skia copies the text of the PDF's details as it makes the PDF
+    doc = GC.@preserve title creator none begin
+      about = Ref(Skia.sk_metadata_t(pointer(title), pointer(none), pointer(none), pointer(none), pointer(creator),
+                                     pointer(creator), never, never, 72f0, 0f0, Cint(101)))
+      GC.@preserve about Skia.sk_document_make_pdf(Skia.sk_dynamic_memory_wstream_as_wstream(stream),
+                                                   Base.unsafe_convert(Ptr{Skia.sk_metadata_t}, about))
+    end
+    for (n, (wide, tall)) in enumerate(sizes)
+      draw_page(Skia.sk_document_begin_page(doc, Float32(wide), Float32(tall)), n)
+      Skia.sk_document_end_page(doc)
+    end
+    Skia.sk_document_close(doc)
+    bytes = Vector{UInt8}(undef, Skia.sk_dynamic_memory_wstream_bytes_written(stream))
+    Skia.sk_dynamic_memory_wstream_read(stream, bytes, Csize_t(0), Csize_t(length(bytes)))
+    bytes
+  finally
+    Skia.sk_dynamic_memory_wstream_delete(stream)
+  end
+end
+
+"""
 Draw the page's text into a PDF for paper that's `paper` points wide and tall,
 and return the bytes of the PDF. The editor is left as it was.
 """
@@ -132,7 +189,6 @@ print_pdf(e, paper=paper_size()) = with_sync_page() do
   pw, ph = paper
   b = e.buf
   caret, anchor, wrapped = b.caret, b.anchor, e.wrap
-  stream = Skia.sk_dynamic_memory_wstream_new()
   try
     # With the caret on no line, each line hides its markup and each live block shows what it made
     b.caret = b.anchor = (0, 0)
@@ -151,17 +207,8 @@ print_pdf(e, paper=paper_size()) = with_sync_page() do
     total = isempty(e.layout) ? 0px : lowest(e, e.layout)
     # A live block's code can load the drawing methods of what it shows, so the newest methods are used
     scene = Base.invokelatest(describe, whole, (w, total))
-    title, creator, none = splitext(name(b))[1], "Ladder", ""
-    never = Skia.sk_date_time_t(0, 0, 0, 0, 0, 0, 0, 0)
-    # Skia copies the text of the PDF's details as it makes the PDF
-    doc = GC.@preserve title creator none begin
-      about = Ref(Skia.sk_metadata_t(pointer(title), pointer(none), pointer(none), pointer(none), pointer(creator),
-                                     pointer(creator), never, never, 72f0, 0f0, Cint(101)))
-      GC.@preserve about Skia.sk_document_make_pdf(Skia.sk_dynamic_memory_wstream_as_wstream(stream),
-                                                   Base.unsafe_convert(Ptr{Skia.sk_metadata_t}, about))
-    end
-    for (n, (top, bottom)) in enumerate(spans)
-      canvas = Skia.sk_document_begin_page(doc, Float32(pw), Float32(ph))
+    pdf_of(splitext(name(b))[1], fill(paper, length(spans))) do canvas, n
+      top, bottom = spans[n]
       Skia.sk_canvas_save(canvas)
       Skia.sk_canvas_translate(canvas, Float32(PRINT_X), Float32(PRINT_Y))
       Skia.sk_canvas_scale(canvas, Float32(scale), Float32(scale))
@@ -182,14 +229,8 @@ print_pdf(e, paper=paper_size()) = with_sync_page() do
         draw(canvas, (w, 20px), number)
         Skia.sk_canvas_restore(canvas)
       end
-      Skia.sk_document_end_page(doc)
     end
-    Skia.sk_document_close(doc)
-    bytes = Vector{UInt8}(undef, Skia.sk_dynamic_memory_wstream_bytes_written(stream))
-    Skia.sk_dynamic_memory_wstream_read(stream, bytes, Csize_t(0), Csize_t(length(bytes)))
-    bytes
   finally
-    Skia.sk_dynamic_memory_wstream_delete(stream)
     b.caret, b.anchor, e.wrap = caret, anchor, wrapped
     use!(getproperty(THEMES, theme_shown(e)))
     empty!(e.flows)
@@ -206,8 +247,13 @@ end
 Show the Mac's print panel over window `w`, with the PDF in `bytes`. It slides
 down from the top of the window, and the window waits until you print or cancel.
 A window that isn't on the screen, like one a test makes, shows no panel.
+
+A page is made smaller when it's too big for what the printer can print on the
+paper chosen in the panel. With `exact`, it keeps its size, in the middle of
+what the printer can print on, and what doesn't fit there is cut off: a
+drawing at its real size must stay so.
 """
-print_panel!(e, w, bytes, title) = begin
+print_panel!(e, w, bytes, title; exact::Bool=false) = begin
   (Sys.isapple() && isopen(w)) || return
   # PDFKit draws a PDF for the Mac's printing. AppKit doesn't load it by itself.
   Base.Libc.Libdl.dlopen("/System/Library/Frameworks/PDFKit.framework/PDFKit")
@@ -223,9 +269,9 @@ print_panel!(e, w, bytes, title) = begin
     # The PDF has its own margins, so the panel adds none
     info = msg(msg(msg(cls("NSPrintInfo"), "sharedPrintInfo"), "copy"), "autorelease")
     foreach(side -> send(info, "set$(side)Margin:", 0.0), ("Top", "Bottom", "Left", "Right"))
-    # Each page is made smaller if it's too big for the paper chosen in the panel (2 is kPDFPrintPageScaleDownToFit)
+    # 0 is kPDFPrintPageScaleNone, and 2 is kPDFPrintPageScaleDownToFit
     op = ccall((:objc_msgSend, libobjc), Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Int, Bool),
-               pdf, sel("printOperationForPrintInfo:scalingMode:autoRotate:"), info, 2, true)
+               pdf, sel("printOperationForPrintInfo:scalingMode:autoRotate:"), info, exact ? 0 : 2, true)
     op == C_NULL && return
     # The name that "Save as PDF" suggests
     msg(op, "setJobTitle:", nsstring(title))
@@ -271,10 +317,31 @@ function print_drawing! end
 "True when the page of `e` shows a SolidCraft design's drawing, which Print prints"
 shows_drawing(e) = e.buf.view == :file && design_file(e.buf.path) && top_way(e) == :drawing
 
-"Print the page: show the Mac's print panel with the page drawn for paper, or with the sheets of the drawing that shows"
+"The file that the page of `e` shows in a view that prints, like a DXF drawing, or nothing"
+printed_file(e) = begin
+  e.buf.view == :file || return nothing
+  o = page_object(e)
+  # An extension can have given its methods since this began to run, so the newest are used
+  o !== nothing && Base.invokelatest(file_prints, o) ? o : nothing
+end
+
+"True when Print has something to print in the window of `e`: a page of Markdown, or a drawing"
+prints(e) = e.buf.view == :markdown || shows_drawing(e) || printed_file(e) !== nothing
+
+"""
+Print the page: show the Mac's print panel with the page drawn for paper, with
+the sheets of the SolidCraft drawing that shows, or with what the view of the
+file makes for paper
+"""
 print!(e, w) = begin
   shows_drawing(e) && return print_drawing!(e, w)
-  # Only a Markdown file is a page
+  title = splitext(name(e.buf))[1]
+  o = printed_file(e)
+  if o !== nothing
+    bytes = Base.invokelatest(file_pdf, e, o, print_room())
+    return bytes === nothing ? nothing : print_panel!(e, w, bytes, title; exact=true)
+  end
+  # Any other file isn't a page
   e.buf.view == :markdown || return nothing
-  print_panel!(e, w, print_pdf(e), splitext(name(e.buf))[1])
+  print_panel!(e, w, print_pdf(e), title)
 end
