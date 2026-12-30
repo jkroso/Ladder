@@ -18,7 +18,7 @@
 @use "./drag_number" exports...
 @use "../blocks/day_view" exports...
 @use "../blocks/day_view" page_then
-@use "./marked_things" PointedThing
+@use "./marked_things" pointed_marks
 @use "../code/givers" exports...
 @use "./editing" exports...
 @use "./block_band" exports...
@@ -226,7 +226,7 @@ paint_key(d::Document, ui::ConcreteRect) = begin
      gone_now(e) !== nothing || page_band(e).from !== nothing ||
      page_then(e) !== nothing || shown_steps(e) !== nothing ||
      !isempty(state_of(e, ChecksState).found) || has_comments(e) ||
-     state_of(e, PointedThing).found !== nothing || !isempty(found(e))
+     !isempty(found(e))
     return :always
   end
   ci = doc_caret_info(e, text_left, text_top, now)
@@ -235,8 +235,10 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   w = window_of(e)
   win_focus = w !== nothing && w.focus === e
   ghost = w !== nothing && !win_focus && typing_to_agent(e)
-  win_mouse = w === nothing ? (0px, 0px) : w.mouse
-  win_keys = w === nothing ? Keys() : w.keys
+  # Of all that's drawn here, only the mark on the words under the mouse while ⌘ is held follows the mouse and the keys:
+  # see `mark_clickable`. What else does, like the byte under the mouse, is drawn on every frame, as the test above says.
+  # So a mouse that moves over the page, or a key that goes down, draws nothing of the page again.
+  pointing = w !== nothing && only_held(w, Keys.cmd) ? (w.mouse, e.popup) : nothing
   has_pair = !(caretless(b) || readonly(b)) && win_focus && caret_pair(e) !== nothing
   # The band is kept from the top of the text, not of the window. A part of the page that only moved, as in a list
   # that scrolls, keeps its key then, so the window can move what it drew and not draw it again. See `paint_dirty`.
@@ -245,8 +247,8 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   ks_id = objectid(kinds(b))
   (env=(objectid(b), b.path, b.view, b.reading, b.plain,
         e.width, e.theme, e.look, e.spill, sideways(e), e.shade, e.numbers, e.guide,
-        e.spelling, SPELL_EPOCH[], win_focus, ghost, win_mouse, win_keys,
-        colours.bg, colours.ink, colours.select, colours.line, colours.dim),
+        e.spelling, SPELL_EPOCH[], win_focus, ghost, pointing,
+        colours.bg, colours.ink, colours.select, colours.line, colours.dim, colours.accent),
    ver=b.version,
    nlines=length(b.lines),
    caret=b.caret,
@@ -257,6 +259,7 @@ paint_key(d::Document, ui::ConcreteRect) = begin
    line_rect=line_rect,
    sheet_geom=sheet_geom,
    scroll=e.scroll.offset,
+   marks=pointed_marks(e),
    caret_on=caret_on,
    caret_rect=caret_rect,
    glide_t=moving ? now : 0.0)
@@ -273,7 +276,17 @@ same_colours(was, now, i::Int) = was === now || begin
   length(a) == length(b) && same_chars(a, 1, b, 1, i - 1) && same_chars(a, i + 1, b, i + 1, length(a) - i)
 end
 
+# The mouse over a row of a table marks the same thing in the rest of the page: only the marks that come and go are
+# drawn again, so a page that scrolls under the mouse doesn't draw all of itself as each table goes by.
 paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
+  out = text_dirty(d, ui, prev, cur)
+  (out === nothing || prev.marks == cur.marks) && return out
+  left, top = num(ui.left + editor(d).spill), num(ui.top)
+  [out; [(left + x, top + y, wide, tall) for ((x, y, wide, tall), _) in symdiff(prev.marks, cur.marks)]]
+end
+
+"What of the page's text is to be drawn again, less its marks of `pointed_marks`, or nothing when that's all of it"
+text_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
   (prev isa NamedTuple && cur isa NamedTuple && prev.env == cur.env) || return nothing
   same_doc_state = prev.ver == cur.ver && prev.caret == cur.caret && prev.anchor == cur.anchor && prev.has_pair == cur.has_pair
   if same_doc_state

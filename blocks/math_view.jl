@@ -11,7 +11,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe draw ui show_tooltip! Mermaid
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe draw paint_key paint_bounds ui show_tooltip! Mermaid
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" problem
 @use "../markdown" Kind Span words
 @use "./sheet" shown
@@ -117,6 +117,10 @@ draw(ctx, size, ui::ConcreteRect, m::Equation) = begin
   Maths.paint(ctx, f, num(x), num(y), something(m.colour, colours.ink), colours.accent)
   nothing
 end
+
+# It's drawn again only when it looks different, or is somewhere else. A letter that leans can reach a little out of its box.
+paint_key(m::Equation, ui::ConcreteRect) = (m.tex, m.size, m.display, m.mid, something(m.colour, colours.ink), colours.accent)
+paint_bounds(::Equation, ui::ConcreteRect) = (num(ui.left) - 4, num(ui.top) - 4, num(ui.width) + 8, num(ui.height) + 8)
 
 # The mouse over a formula that has a command that Ladder doesn't know says which. Two lines with the
 # same text show the same formula, so the words go under the mouse, not under where the formula was drawn.

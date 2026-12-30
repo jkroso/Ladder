@@ -281,31 +281,40 @@ end
 # Keep only the current viewport, never a history of scrolled-out blocks.
 blocks(d::Document, items) = begin
   e = editor(d)
-  can_cache = gone_now(e) === nothing && slideshow(e) === nothing &&
-              items isa SubArray && parent(items) === e.layout && parentindices(items) == (e.shown,)
-  stable = can_cache && (reusable_text(e) || hosted(e) !== nothing)
-  pc = page_cache(e)
-  old = can_cache ? pc.visible_blocks : nothing
-  if stable && old !== nothing && old.layout.value === e.layout && old.version == e.buf.version &&
-     old.shown == e.shown && old.document === d
+  old = blocks_before(d, items)
+  # What `items` came to in the frame before is what they come to now, when nothing of the page has changed
+  if old !== nothing && (reusable_text(e) || hosted(e) !== nothing) && old.layout.value === e.layout &&
+     old.version == e.buf.version && old.shown == e.shown
     for x in old.parts
       x isa Block && own!(d, x)
     end
     return old.parts
   end
-  # Allow reusing unchanged static blocks across edits too (not just same-version scrolls)
-  same_doc = can_cache && old !== nothing && old.document === d && old.path == e.buf.path &&
-             old.view == e.buf.view && !bytes_page(e.buf)
-  prev_parts = same_doc ? old.parts : nothing
-  same_ver = same_doc && old.version == e.buf.version
-  parts = build_blocks(d, items, prev_parts, same_ver)
-  if can_cache
-    pc.visible_blocks = (layout=WeakRef(e.layout), version=e.buf.version, shown=e.shown,
-                         document=d, parts=parts, path=e.buf.path, view=e.buf.view)
-  else
-    pc.visible_blocks = nothing
-  end
+  parts = blocks(d, items, old)
+  keep_blocks!(d, items, parts)
   parts
+end
+
+"The blocks of `run`, some of the items of the page. The ones of `old`, the frame before, that show the same are used again."
+blocks(d::Document, run, old) =
+  old === nothing || bytes_page(editor(d).buf) ? build_blocks(d, run) : build_blocks(d, run, old.parts, old.version == editor(d).buf.version)
+
+"True when the blocks of `items` can be used again: they're the items that the window shows, with nothing between them"
+keeps_blocks(e, items) = gone_now(e) === nothing && slideshow(e) === nothing &&
+                         items isa SubArray && parent(items) === e.layout && parentindices(items) == (e.shown,)
+
+# Unchanged blocks are used again across edits too, and not just while the page scrolls
+blocks_before(d::Document, items) = begin
+  e = editor(d)
+  old = keeps_blocks(e, items) ? page_cache(e).visible_blocks : nothing
+  old !== nothing && old.document === d && old.path == e.buf.path && old.view == e.buf.view ? old : nothing
+end
+
+keep_blocks!(d::Document, items, parts) = begin
+  e = editor(d)
+  page_cache(e).visible_blocks = !keeps_blocks(e, items) ? nothing :
+    (layout=WeakRef(e.layout), version=e.buf.version, shown=e.shown, document=d, parts=parts, path=e.buf.path, view=e.buf.view)
+  nothing
 end
 
 build_blocks(d, items, prev_parts=nothing, same_ver::Bool=true) = begin

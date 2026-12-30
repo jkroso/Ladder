@@ -17,6 +17,7 @@
 @use "../menu" => Menus
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Typed Keys onkey onmouse onscroll ontype
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use "github.com/jkroso/MiniFB.jl/skia" gpus GPU srgb with_metal_surface metal_offscreen_context metal_offscreen_read! metal_available
 @use ModernGL...
 @use Skia
@@ -1941,6 +1942,50 @@ if Engines.available()
     until(() -> full.model !== nothing && !isempty(full.model.shapes) && !Models.busy(full.model))
     @test haskey(full.parts, :ribbon) && full.model.engine !== nothing
     K.close_designs!(e2)
+  end
+
+  @testset "a design that's only shown is painted once, and a scroll of the page moves it" begin
+    still = joinpath(dir, "still.sc")
+    cp(file, still)
+    page = joinpath(dir, "still.md")
+    write(page, "# A design\n\n```view\nstill.sc\n```\n" * "\nA line of words.\n"^60)
+    e2 = K.build_editor(page)
+    w2 = Window(e2, size=(900px, 700px))
+    painted() = (frame(w2); frame_stats(w2).dirty_area)
+    until(done) = for _ in 1:1500
+      frame(w2)
+      done() && break
+      sleep(0.01)
+    end
+    block() = e2.nodes[(:block, K.VIEW_BLOCK, page, 1)]
+    until(() -> haskey(e2.nodes, (:block, K.VIEW_BLOCK, page, 1)) && block().crumb.viewer isa V.DesignView)
+    d = block().crumb.viewer
+    until(() -> d.model !== nothing && !isempty(d.model.shapes) && d.model.engine === nothing)
+    until(() -> painted() == 0)
+    @test painted() == 0
+    # A turn paints it again
+    first_eye = d.eye
+    d.eye = Scenes.Eye(d.eye.target, d.eye.turn + 0.5, d.eye.tilt, d.eye.distance, d.eye.wide)
+    @test painted() > 0.1
+    @test painted() == 0
+    d.eye = first_eye
+    @test painted() > 0.1
+    # The page moves what's painted, and the mouse is read at the new place of the design
+    top = d.area[2]
+    e2.scroll.offset = 60px
+    frame(w2); frame(w2)
+    @test d.area[2] ≈ top - 60 && d.area[2] ≈ K.num(rect(d.parts[:scene]).top)
+    shown = copy(frame(w2))
+    skipping[] = false
+    try
+      empty!(e2.flows)
+      fresh = copy(frame(w2))
+      bytes(p) = Int.(reinterpret(NTuple{4,UInt8}, reinterpret(UInt32, p)))
+      @test all(maximum(abs.(bytes(a) .- bytes(b))) <= 2 for (a, b) in zip(shown, fresh) if a != b)   # a shade apart at an edge, at most
+    finally
+      skipping[] = true
+    end
+    close(w2)
   end
 
   @testset "a design in a view block takes the page's numbers by the names of its parameters" begin

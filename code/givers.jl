@@ -394,8 +394,18 @@ named_sums(text::AbstractString) = begin
   out
 end
 
+# The name that the code of each sum gives, by the code. A key pressed on a page asks for the name of each of its sums
+# more than once, and Julia takes longer to read their code than all else that the key does to the page's run.
+const SUM_NAMES = Dict{String,Union{Nothing,Symbol}}()
+const SUM_NAMES_LOCK = ReentrantLock()
+
 "The name that the code of a sum gives, like `:farm` for `farm = 2GW`, or nothing"
-sum_name(code::AbstractString) = begin
+sum_name(code::AbstractString) = lock(SUM_NAMES_LOCK) do
+  length(SUM_NAMES) >= 4096 && empty!(SUM_NAMES)
+  get!(() -> read_sum_name(code), SUM_NAMES, String(code))
+end
+
+read_sum_name(code::AbstractString) = begin
   ex = try Meta.parse(code, raise=false) catch; nothing end
   ex isa Expr && ex.head == :(=) && length(ex.args) == 2 && ex.args[1] isa Symbol ? ex.args[1] : nothing
 end
@@ -535,63 +545,74 @@ versioned_names(e, lang, T, lines, n, v) = begin
 end
 
 """
+How far down `given_and_sums` has read a page, and what it found. Each sheet of
+a page asks for the names over it, so each goes on from where the one before it
+stopped, and the page is read once for all of them.
+"""
+mutable struct GivenScan
+  line::Int                                # the next line to read
+  counts::Dict{String,Int}                 # how many blocks of each language are over that line
+  out::Vector{Tuple{String,String}}        # each name so far, with the expression for its value
+  ends::Vector{Int}                        # the last line of the part that gives each of them
+  spots::Vector{Tuple{Int,String,Int}}     # for each name that a sum gives, its place in `out`, the sum's code and its ordinal
+end
+GivenScan() = GivenScan(1, Dict{String,Int}(), Tuple{String,String}[], Int[], Tuple{Int,String,Int}[])
+
+"Read the page of `e` on from where `s` stopped, down to the parts that are all over line `upto`"
+scan_given!(s::GivenScan, e, upto::Int, sums::Bool) = begin
+  b = e.buf
+  ks = kinds(b)
+  while s.line <= length(ks) && s.line < upto
+    i = s.line
+    k = ks[i]
+    t = i
+    if k.kind == Kind.fence && k.level == 0
+      t = codeblock(b, i)[2]
+      if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
+        t < upto || break
+        if haskey(BLOCKS, k.lang)
+          n = get(s.counts, k.lang, 0) + 1
+          T = BLOCKS[k.lang]
+          lines = b.lines[i+1:t-1]
+          v = given_version(e, k.lang, T, n)
+          got = v == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : versioned_names(e, k.lang, T, lines, n, v)
+          s.counts[k.lang] = n
+          append!(s.out, got)
+          append!(s.ends, fill(t, length(got)))
+        end
+      else
+        t = i
+      end
+    elseif sums && !(k.kind in (Kind.fence, Kind.code)) && occursin(INLINE, @inbounds(b.lines[i]))
+      for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
+        push!(s.out, (name, expr))
+        push!(s.ends, i)
+        push!(s.spots, (length(s.out), code, ordinal(e, i, col, code)))
+      end
+    end
+    s.line = t + 1
+  end
+  s
+end
+
+"""
 `page_given`, and where each name that a sum gives is: its place in that
 list, and the code and the ordinal that `made` keeps the sum by.
 """
 given_and_sums(e, upto::Int, sums::Bool) = begin
   b = e.buf
-  ver = block_names_ver(e)
+  now = (b.version, block_names_ver(e))
   slot = (:given_sums, b.path, upto, sums)
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == (b.version, ver) && return hit[2]
-  blocks = block_instances(e)
-  inlines = sums ? inline_lines(e, b) : Int[]
-  out = Tuple{String,String}[]
-  spots = Tuple{Int,String,Int}[]
-  if !isempty(blocks) || !isempty(inlines)
-    ks = kinds(b)
-    if isempty(blocks)
-      for i in inlines
-        i < upto || break
-        k = @inbounds ks[i]
-        k.kind in (Kind.fence, Kind.code) && continue
-        for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
-          push!(out, (name, expr))
-          push!(spots, (length(out), code, ordinal(e, i, col, code)))
-        end
-      end
-    else
-      counts = Dict{String,Int}()
-      i = 1
-      while i <= length(ks)
-        k = ks[i]
-        if k.kind == Kind.fence && k.level == 0
-          t = codeblock(b, i)[2]
-          if t > i && ks[t].kind == Kind.fence && ks[t].level == 1
-            if haskey(BLOCKS, k.lang)
-              n = counts[k.lang] = get(counts, k.lang, 0) + 1
-              T = BLOCKS[k.lang]
-              if t < upto
-                lines = b.lines[i+1:t-1]
-                v = given_version(e, k.lang, T, n)
-                got = v == UInt(0) ? get!(() -> in_latest(block_names, T, e, lines, n), e.flows, (:block_names, k.lang, lines)) : versioned_names(e, k.lang, T, lines, n, v)
-                isempty(got) || append!(out, got)
-              end
-            end
-            i = t
-          end
-        elseif i < upto && sums && !(k.kind in (Kind.fence, Kind.code)) && occursin(INLINE, @inbounds(b.lines[i]))
-          for (name, expr, code, col) in get!(() -> named_sums(b.lines[i]), e.flows, (:named_sums, b.lines[i]))
-            push!(out, (name, expr))
-            push!(spots, (length(out), code, ordinal(e, i, col, code)))
-          end
-        end
-        i += 1
-      end
-    end
-  end
-  res = (out, spots)
-  e.flows[slot] = ((b.version, ver), res)
+  hit isa Tuple && hit[1] == now && return hit[2]
+  read = (:given_scan, b.path, sums)
+  had = get(e.flows, read, nothing)
+  scan = had isa Tuple && had[1] == now ? had[2]::GivenScan : GivenScan()
+  e.flows[read] = (now, scan)
+  isempty(block_instances(e)) && !(sums && !isempty(inline_lines(e, b))) || scan_given!(scan, e, upto, sums)
+  k = searchsortedlast(scan.ends, upto - 1)
+  res = (scan.out[1:k], scan.spots[1:searchsortedlast(scan.spots, k, by=first)])
+  e.flows[slot] = (now, res)
   res
 end
 

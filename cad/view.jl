@@ -85,7 +85,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" gpus wrap_metal_texture
 @use "github.com/jkroso/Font.jl" ["units" px]
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch register_image has_image drag_window! onpinch TextInput click_starts! click_ends!
-@use "github.com/jkroso/UI.jl/Interface/abstract" scale
+@use "github.com/jkroso/UI.jl/Interface/abstract" scale paint_key
 @use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" => TextInputs
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue
 @use Skia
@@ -4048,12 +4048,33 @@ const BUILT_ORANGE = colorant"rgb(232,150,72)"
 const SIZE_PINK = colorant"rgb(226,160,222)"
 const MARK_RED = colorant"rgb(226,138,96)"
 
+"Keep where the picture of `v` is in the window, which the mouse and the marks over the design are placed by"
+placed!(v::DesignView, ui) = (v.area = (num(ui.left), num(ui.top), max(num(ui.width), 1.0), max(num(ui.height), 1.0)); v)
+
+"""
+All that the picture of a design that's only shown is drawn from, so that a
+page with a design in it paints the design again only when it changes. A
+design that you edit has forms, tools and marks over it, so it's painted on
+each frame, and so is one that still coasts after a drag. A scroll of the page
+can move the picture without a `draw`, so its place is kept here too.
+"""
+paint_key(scene::Scene, ui) = begin
+  v = scene.of
+  m = v.model
+  (!v.readonly || v.form !== nothing || v.coast != (0.0, 0.0)) && return :always
+  placed!(v, ui)
+  (m === nothing || !isempty(m.problem)) && return :none
+  t, d = theme(scene), v.drag
+  (m.version, v.eye, v.hover, hash(v.picked), palette(t), t.accent, t.surface, t.dim, v.fill, v.slice, shown_section(v), visual_style(v),
+   Designs.origin_shown(m, "O"), d isa Drag && d.kind == :turn ? d.pivot : nothing)
+end
+
 draw(ctx, size, ui::ConcreteRect, scene::Scene) = begin
   v = scene.of
   m = v.model
   (m === nothing || !isempty(m.problem)) && return
   t = theme(scene)
-  v.area = (num(ui.left), num(ui.top), max(num(ui.width), 1.0), max(num(ui.height), 1.0))
+  placed!(v, ui)
   coast!(v, time())
   empty!(v.spots)
   area = (v.area[3], v.area[4])

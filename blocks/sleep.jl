@@ -49,6 +49,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" px Box Stack Row Text Alignment padding radius border background shadow Image width height SemanticUI ConcreteRect GeometricUI describe draw rect handled cursor redraw_in! ishovered window_of forget_image!
+@use "github.com/jkroso/UI.jl/Interface/abstract" paint_key
 @use Skia
 @use SHA: sha1
 @use Colors: RGBA
@@ -294,6 +295,7 @@ end
 describe(s::SleepView) = begin
   picture = isempty(s.picture) ? () : (Image(s.picture, width(grow=grow), height(grow=grow)),)
   s.waking || return Box(width(grow=grow), height(s.tall), picture...)
+  redraw_in!(s, 1 / 30)   # the ring of its card turns, and the page looks whether the block is ready
   live = s.live === nothing ? () : (s.live,)
   Box(width(grow=grow), height(s.tall), clip=true,
     Stack(width(grow=grow), height(grow=grow), live..., Box(width(grow=grow), height(grow=grow), picture...),
@@ -349,11 +351,14 @@ draw(ctx, size, ui::ConcreteRect, ::LoadingRing) = begin
   Skia.sk_paint_delete(arc)
 end
 
-draw(ctx, size, ui::ConcreteRect, s::SleepView) = begin
-  # A block with no picture starts as you scroll to it
-  isempty(s.picture) && s.of isa Sleeper && s.of.wake == :none && wake!(s.of, :start)
-  s.waking && redraw_in!(s, 1 / 30)   # the ring of its card turns
-end
+"True for a sleeping block with no picture, which starts as you scroll to it"
+starts_on_sight(s::SleepView) = isempty(s.picture) && s.of isa Sleeper && s.of.wake == :none
+
+# A sleeping block paints nothing of its own, so its picture isn't painted again on each frame. One that starts on
+# sight is, so that its `draw` runs as soon as it's on the screen.
+paint_key(s::SleepView, ui) = starts_on_sight(s) ? :always : :none
+
+draw(ctx, size, ui::ConcreteRect, s::SleepView) = (starts_on_sight(s) && wake!(s.of, :start); nothing)
 
 # --- what the page asks of a block ----------------------------------------------------------------
 #

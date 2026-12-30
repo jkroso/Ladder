@@ -14,7 +14,7 @@
 @use "./blocks/sheet" sheetcells parts shown
 @use "./blocks/spreadsheet" spreadcells
 @use "./blocks/math" => Maths
-@use "./host" scrub_preview
+@use "./host" scrub_preview page_runs run_shown
 @use "./look" exports...
 @use "./flow" exports...
 @use "./buffer" exports...
@@ -671,16 +671,23 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i))::Flow = begin
   # The last line of a field that has a button at its end leaves room for the button. It's laid out afresh each time.
   i == length(e.buf.lines) && (room = end_room(e)) > 0px && return laid(e, text, line, is_raw, i; open, tail=room)
   # What inline code made can change its size, so lines with embedded inline nodes are laid out again each time.
-  # Pure-text inline sums only change when the buffer version or `sums_run[]` changes.
+  # A line whose sums all show text is laid out again when one of them shows something else, and not for each key that's
+  # typed elsewhere. What they show is only looked at when the text of the page has changed, or some sum has run.
   if !is_raw && occursin(INLINE, text) && !(line.kind in (Kind.code, Kind.fence, Kind.rule))
     pv = scrub_preview(e)
     pv !== nothing && pv.line == i && return laid(e, text, line, is_raw, i; open)
     spare_flows!(e)
     slot = (:inline_flow, text, line, open, e.buf.path)
     hit = get(e.flows, slot, nothing)
-    hit isa Tuple && hit[1] == (e.buf.version, sums_run[]) && return hit[2]::Flow
+    now = (e.buf.version, sums_run[])
+    hit isa Tuple && hit[1] == now && return hit[2]::Flow
+    says = line_sums(e, i, text)
+    if hit isa Tuple && hit[3] == says
+      e.flows[slot] = (now, hit[2], says)
+      return hit[2]::Flow
+    end
     f = laid(e, text, line, is_raw, i; open)
-    any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines) || (e.flows[slot] = ((e.buf.version, sums_run[]), f))
+    any(vl -> any(s -> s.node !== nothing, vl.segs), f.lines) || (e.flows[slot] = (now, f, says))
     return f
   end
   spare_flows!(e)
@@ -743,6 +750,17 @@ flow(e, i::Int, raw::Bool=israw(e.buf, i))::Flow = begin
   end
   key = (text, line, is_raw, open)
   get!(() -> laid(e, text, line, is_raw, i; open), e.flows, key)::Flow
+end
+
+"What each sum in `text`, line `i` of the page, shows, and whether it's grey while the sum waits for its new value: see `inline`"
+line_sums(e, i::Int, text::AbstractString) = begin
+  runs_sums(e) || return nothing
+  runs = page_runs(e)
+  map(eachmatch(INLINE_CODE, text)) do m
+    code = String(m[1])
+    k = ordinal(e, i, length(text, 1, m.offset) + 1, code)
+    runs ? run_shown(e, code, k) : (made(e, code, k), false)
+  end
 end
 
 """

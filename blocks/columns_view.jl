@@ -239,7 +239,21 @@ column_flow(e, c::PageColumn, i::Int, raw::Bool) = begin
   finally
     s.busy = false
   end
-  shifted(f, c.left)
+  c.left == 0px && return f
+  # The line keeps its layout from frame to frame, so this copy of it, in its place across the page, is kept too. A
+  # paragraph whose lines are the same objects as in the frame before isn't described or drawn again: see `blocks`.
+  kept, slot = column_cache(s, c), (:column_line, i, c.left)
+  had = get(kept, slot, nothing)
+  had isa Tuple && had[1] === f && return had[2]::Flow
+  moved = shifted(f, c.left)
+  kept[slot] = (f, moved)
+  moved
+end
+
+"What the item `it` of the column `c` shows, placed as if the left edge of the column were the left edge of the page's text"
+in_place(s::PageColumns, c::PageColumn, it::Item) = begin
+  had = c.left == 0px ? nothing : get(column_cache(s, c), (:column_line, it.first, c.left), nothing)
+  had isa Tuple && had[2] === it.content ? had[1]::Flow : shifted(it.content, -c.left)
 end
 
 """
@@ -368,9 +382,12 @@ another, with the columns of a group side by side. Each column describes its
 blocks while the page's text is as wide as the column.
 """
 page_parts(d::Document, e, items) = begin
-  parts(run) = Any[x isa Item ? describe(e, x) : x for x in blocks(d, run)]
+  shown(xs) = Any[x isa Item ? describe(e, x) : x for x in xs]
   s = laid_columns(e)
-  s === nothing && return parts(items)
+  s === nothing && return shown(blocks(d, items))
+  # The blocks over a group, those of each column and those under it are made apart, and kept together for the next frame
+  before, now = blocks_before(d, items), Any[]
+  parts(run) = (xs = blocks(d, run, before); append!(now, xs); shown(xs))
   out, run = Any[], Item[]
   k, n = 1, length(items)
   while k <= n
@@ -388,7 +405,7 @@ page_parts(d::Document, e, items) = begin
       while k <= n && items[k].first <= c.last
         it = items[k]
         # Its text is drawn from the column's own left edge
-        push!(mine, Item(it.first, it.last, it.top, it.tall, shifted(it.content, -c.left)))
+        push!(mine, Item(it.first, it.last, it.top, it.tall, in_place(s, c, it)))
         k += 1
       end
       push!(columns, in_column(() -> Column(fixed(c.wide), Alignment.Start, name="Column", parts(mine)...), e, s, c))
@@ -397,6 +414,7 @@ page_parts(d::Document, e, items) = begin
     push!(out, Row(width(grow=grow), Alignment.Start, child_gap=column_gap(e), name="Columns", columns...))
   end
   append!(out, parts(run))
+  keep_blocks!(d, items, now)
   out
 end
 

@@ -418,7 +418,7 @@ code_ran!(path) = begin
   CODE_RUNS[] += 1
   epoch[] += 1
   # The page's `result` blocks run again, since the code could have made a name that they use
-  isempty(path) || (key = page_key(path); PAGE_RUNS[key] = get(PAGE_RUNS, key, 0) + 1)
+  isempty(path) || count_run!(path)
   loaded_module(page_key(path)) === nothing || redraw_windows!()
   nothing
 end

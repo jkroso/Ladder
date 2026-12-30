@@ -14,7 +14,7 @@ export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_
        bar_corner, touch!, show_line!, page_day, save_settings!, rerun!, page_room, page_tables,
        layout!, command_of, click_page!, text_object, say_result!, say_failure!, lowered, rewrap!, loaded_module,
        fillable, diagram_html, outcome_face, calendar_today, marked, chat_page, scroll_page!,
-       keep_talk!, follow_host!, lowest, component, unscaled, command_kind, another_day, blocks,
+       keep_talk!, follow_host!, lowest, component, unscaled, command_kind, another_day, blocks, blocks_before, keep_blocks!,
        chat_shown, code_offered, code_start, complete!, design_field_of, escaped, folder_pages,
        follow_wiki!, hiding_named, same_settings!, ispicture, mark_colour, markdown_app, name_at,
        name_notes, page_covered, page_given, page_text, page_then, part_lines, part_texts,
@@ -204,6 +204,12 @@ function another_day end
 
 "The items as the nodes of the document"
 function blocks end
+
+"The blocks that the page of the document `d` showed in the frame before, for `items` of its layout to use again, or nothing"
+function blocks_before end
+
+"Keep `parts`, the blocks that `items` of the layout of the document `d` came to in this frame, for the next frame: see `blocks_before`"
+function keep_blocks! end
 
 "True when the page shows a session's file as the session"
 function chat_shown end

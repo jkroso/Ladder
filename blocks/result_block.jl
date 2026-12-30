@@ -74,7 +74,7 @@
 @use "../code/levels_view" BLOCK_LEVELS page_block
 @use "../window/showed_before" in_tab!
 
-export RESULT, ResultBlock, PAGE_RUNS, RESULT_MODULES, result_named, page_sums, lasting,
+export RESULT, ResultBlock, PAGE_RUNS, count_run!, RESULT_MODULES, result_named, page_sums, lasting,
        made_name, used_names, ends_lasting, result_module, result_run, file_uses, given_names_of, glb_bytes,
        reloading_shown, result_fills, result_content, result_html, RESULT_LEVELS, code_part
 
@@ -109,6 +109,21 @@ end
 
 "How many times the `julia` code of each page has run with ⌘Return, by the page's path as `page_key` gives it. A `result` block runs again when it's more."
 const PAGE_RUNS = Dict{String,Int}()
+
+# What `code_runs` found in it for the path of each page, until code of some page runs again. One frame asks for the
+# number dozens of times, and each time the key took a look at the disk to find the file's real path.
+const RUNS_FOUND = Dict{String,Int}()
+const RUNS_LOCK = ReentrantLock()
+
+"Count a run of the code of the page at `path`"
+count_run!(path::AbstractString) = begin
+  key = page_key(path)
+  lock(RUNS_LOCK) do
+    PAGE_RUNS[key] = get(PAGE_RUNS, key, 0) + 1
+    empty!(RUNS_FOUND)
+  end
+  nothing
+end
 
 "The module that the Julia file of a `result` block runs in, for each page and file: see `result_module`"
 const RESULT_MODULES = Dict{Tuple{String,String},Module}()
@@ -491,7 +506,9 @@ given_names_of(code) = begin
 end
 
 "How many times the code of the page of `e` has run with ⌘Return"
-code_runs(e) = isempty(e.buf.path) ? 0 : get(PAGE_RUNS, page_key(e.buf.path), 0)
+code_runs(e) = isempty(e.buf.path) ? 0 : lock(RUNS_LOCK) do
+  get!(() -> get(PAGE_RUNS, page_key(e.buf.path), 0), RUNS_FOUND, e.buf.path)
+end
 
 # The code runs again when its file is saved, and when the page's code has run. While the page shows the block's lines,
 # what the view last read of them holds, so code that you're still typing doesn't run.

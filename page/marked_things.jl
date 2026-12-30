@@ -16,7 +16,7 @@
 @use "../blocks/chart_view" exports...
 @use "../blocks/columns_view" item_under
 
-export item_table, named_rows, pointed_line, row_name, PointedThing, point_tick!
+export item_table, named_rows, pointed_line, row_name, PointedThing, point_tick!, pointed_marks
 
 # --- one thing in many parts of the page -------------------------------------------------------
 #
@@ -192,31 +192,41 @@ marked(e::Editor, name::AbstractString) = (p = pointed(e); p !== nothing && p ==
 marked(part, name::AbstractString) = marked(editor(part), name)
 
 """
-Mark the thing that the mouse is on where the page's text has it too: a soft
-box behind each to-do item and each row of a table that has its name. The line
-that the mouse is on has none. The page's text is at `ui`.
+Where the page's text has the thing that the mouse is on too: a box for each
+to-do item and each row of a table that has its name. The line that the mouse
+is on has none. Each is a box from the top left corner of the text, and how
+round its corners are.
 """
-mark_pointed(ctx, e, ui) = begin
+pointed_marks(e) = begin
+  out = Tuple{NTuple{4,Float64},Int}[]
   p = state_of(e, PointedThing).found
-  p === nothing && return
+  p === nothing && return out
   from, name = p
-  fill = tint(colours.accent, MARK_FILL)
   todos = nothing
   for it in @view e.layout[e.shown]
     across, wide = item_room(e, it)
-    left, top = num(ui.left + across), num(ui.top + it.top)
+    left, top = num(across), num(it.top)
     f = it.content
     if shows_box(f) && it.first != from
       todos === nothing && (todos = page_todos(e))
       k = findfirst(t -> t.line == it.first, todos)
-      k !== nothing && plain_name(todos[k].key) == name && round_box(ctx, left - 6, top, num(wide) + 12, num(it.tall), 5; fill)
+      k !== nothing && plain_name(todos[k].key) == name && push!(out, ((left - 6, top, num(wide) + 12, num(it.tall)), 5))
     elseif f isa Union{Grid,Sheet}
       # A table that's wider than the page's text starts left of the text
-      out = f isa Grid ? num(min(f.left, 0px)) : 0.0
+      over = f isa Grid ? num(min(f.left, 0px)) : 0.0
       long = f isa Grid ? num(max(f.left, 0px) + sum(f.widths, init=0px) + 1px * (length(f.widths) + 1)) : num(wide)
       for (r, (row, y, high)) in enumerate(named_rows(e, it))
-        plain_name(row) == name && it.first + r != from && round_box(ctx, left + out, top + num(y), long, num(high), 0; fill)
+        plain_name(row) == name && it.first + r != from && push!(out, ((left + over, top + num(y), long, num(high)), 0))
       end
     end
+  end
+  out
+end
+
+"Draw a soft box behind each of `pointed_marks`. The page's text is at `ui`."
+mark_pointed(ctx, e, ui) = begin
+  fill = tint(colours.accent, MARK_FILL)
+  for ((x, y, wide, tall), corner) in pointed_marks(e)
+    round_box(ctx, num(ui.left) + x, num(ui.top) + y, wide, tall, corner; fill)
   end
 end

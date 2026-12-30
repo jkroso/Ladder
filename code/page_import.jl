@@ -34,6 +34,10 @@ A page's run starts again when its own count goes up: see `outside_came!`.
 """
 const IMPORTS_CHANGED = Dict{String,Int}()
 
+# What `imports_changed` found in it for the path of each page, until it changes. A frame asks more than once, and the
+# key took a look at the disk each time to find the file's real path.
+const IMPORTS_FOUND = Dict{String,Int}()
+
 const PAGE_IMPORT_LOCK = ReentrantLock()
 
 "Stack of canonical paths currently being evaluated, for cycle detection."
@@ -48,12 +52,15 @@ clear_page_import_caches!() = lock(PAGE_IMPORT_LOCK) do
   empty!(DISK_PAGE_VARS)
   empty!(PAGE_DEPS)
   empty!(IMPORTS_CHANGED)
+  empty!(IMPORTS_FOUND)
   nothing
 end
 
 "How many times a page that the page at `path` imports gave new values: see `IMPORTS_CHANGED`"
 imports_changed(path::AbstractString) =
-  isempty(path) ? 0 : lock(() -> get(IMPORTS_CHANGED, page_key(path), 0), PAGE_IMPORT_LOCK)
+  isempty(path) ? 0 : lock(PAGE_IMPORT_LOCK) do
+    get!(() -> get(IMPORTS_CHANGED, page_key(path), 0), IMPORTS_FOUND, String(path))
+  end
 
 "The keys of the pages that import `key`, and of the pages that import those, and so on. Call it with `PAGE_IMPORT_LOCK` held."
 importers_of(key::String) = begin
@@ -188,6 +195,7 @@ publish_page_vars!(e::Editor, pairs) = begin
     if changed
       delete!(DISK_PAGE_VARS, key)
       IMPORTS_VERSION[] += 1
+      empty!(IMPORTS_FOUND)
       # Only the pages that import this one run again. A page's own new values don't make it run again,
       # nor do another page's that it doesn't import, so two pages whose values differ on each run don't wake each other forever.
       for k in importers_of(key)
