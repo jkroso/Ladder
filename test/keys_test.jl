@@ -152,6 +152,103 @@ end
   @test b.lines[9] == "Some words"
 end
 
+"Select from `from` to `to`, with the caret at `to`"
+select!(e, w, from, to) = (e.buf.anchor = from; e.buf.caret = to; K.touch!(e); frame(w))
+
+@testset "Tab and shift-Tab move each line of the selection in and out, and keep its text" begin
+  items = ["- agent-tools", "- Applications", "- **snapshots**"]
+  e, w = window(join(["Leave these out:"; ""; items; ""; "Some words"; "and more"; ""; "# Head"], "\n"), name="tab.md")
+  b = e.buf
+  for plain in (false, true), (from, to) in (((3, 6), (5, 15)), ((5, 15), (3, 6)))
+    b.plain = plain
+    select!(e, w, from, to)
+    key(w, Keys.tab)
+    @test b.lines[3:5] == "  " .* items
+    @test (b.anchor, b.caret) == ((from[1], from[2] + 2), (to[1], to[2] + 2))   # the same text is still selected
+    # A second step would make a block of code of the list, so it stays a list
+    key(w, Keys.tab)
+    @test b.lines[3:5] == "  " .* items
+    key(w, Keys.tab, shift)
+    @test b.lines[3:5] == items && (b.anchor, b.caret) == (from, to)
+    key(w, Keys.tab, shift)                      # items at the edge of the page have no further out to go
+    @test b.lines[3:5] == items && (b.anchor, b.caret) == (from, to)
+  end
+  b.plain = false
+  # One ⌘Z takes back the whole move
+  select!(e, w, (3, 6), (5, 15))
+  key(w, Keys.tab); key(w, Keys.z, cmd)
+  @test b.lines[3:5] == items
+  # Under an item that isn't selected, they go in as far as you like
+  select!(e, w, (4, 2), (5, 15))
+  key(w, Keys.tab); key(w, Keys.tab)
+  @test b.lines[3:5] == [items[1], "    " * items[2], "    " * items[3]]
+  key(w, Keys.tab, shift); key(w, Keys.tab, shift)
+  @test b.lines[3:5] == items
+  # So do lines of text, also with only a word of one selected. A heading stays.
+  select!(e, w, (7, 5), (8, 3))
+  key(w, Keys.tab)
+  @test b.lines[7:8] == ["  Some words", "  and more"]
+  key(w, Keys.tab, shift)
+  @test b.lines[7:8] == ["Some words", "and more"]
+  select!(e, w, (7, 0), (7, 4))
+  key(w, Keys.tab)
+  @test b.lines[7] == "  Some words" && (b.anchor, b.caret) == ((7, 2), (7, 6))
+  key(w, Keys.tab, shift)
+  before = copy(b.lines)
+  select!(e, w, (10, 2), (10, 6))
+  key(w, Keys.tab)
+  @test b.lines == before
+  # A selection that ends at the start of a line leaves that line where it is
+  select!(e, w, (7, 0), (8, 0))
+  key(w, Keys.tab)
+  @test b.lines[7:8] == ["  Some words", "and more"]
+  key(w, Keys.tab, shift)
+  @test b.lines == before
+  # Blocks that are selected as whole blocks stay selected
+  K.select_blocks!(b, 3, 5); K.touch!(e); frame(w)
+  key(w, Keys.tab)
+  @test b.lines[3:5] == "  " .* items && K.block_selection(b) == (3, 5)
+  key(w, Keys.tab, shift)
+  @test b.lines == before && K.block_selection(b) == (3, 5)
+end
+
+@testset "what's in an item moves with it, and code that's in no item stays as it is" begin
+  text = ["- a", "", "  more of a", "", "  ```julia", "  if x", "    y", "  end", "  ```", "- b", "  - c", "", "Words", "", "```julia", "if x", "  y", "end", "```"]
+  e, w = window(join(text, "\n"), name="in_item.md")
+  b = e.buf
+  select!(e, w, (1, 2), (13, 3))
+  key(w, Keys.tab)
+  @test b.lines[1:13] == [isempty(l) ? l : "  " * l for l in text[1:13]]
+  key(w, Keys.tab, shift)
+  @test b.lines == text
+  # c comes out from under b. What's in a stays in it, since a has no further out to go.
+  key(w, Keys.tab, shift)
+  @test b.lines == [text[1:10]; "- c"; text[12:end]]
+  key(w, Keys.z, cmd)
+  @test b.lines == text
+  # The words move, and the block of code under them doesn't
+  select!(e, w, (13, 0), (18, 2))
+  key(w, Keys.tab)
+  @test b.lines[13:19] == ["  Words"; text[14:19]]
+  key(w, Keys.tab, shift)
+  @test b.lines == text
+  # In the block alone, it's the code that moves
+  select!(e, w, (16, 0), (18, 2))
+  key(w, Keys.tab)
+  tab = K.indentation(e, K.CodeBlock)
+  @test b.lines[15:19] == [text[15]; tab .* text[16:18]; text[19]]
+  key(w, Keys.tab, shift)
+  @test b.lines == text
+end
+
+@testset "shift-Tab takes a tab off an item that a tab moved in" begin
+  e, w = window("- a\n\t- b\n\t- c", name="tabbed.md")
+  b = e.buf
+  select!(e, w, (2, 3), (3, 4))
+  key(w, Keys.tab, shift)
+  @test b.lines == ["- a", "- b", "- c"]
+end
+
 @testset "a shortcut that two commands have runs the first one that has a use on the page" begin
   # Code from the startup page gives ⌘] a command too, like one that shows the next email
   went = Ref(0)

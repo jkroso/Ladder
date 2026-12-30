@@ -90,7 +90,7 @@ Copy a whole block of a page and paste it into another page, and Ladder pastes a
 
 1. Press Return at the end of this line. The next number is typed for you.
 2. Press Return on an empty item to end the list.
-3. Press Tab to move an item in, and shift-Tab to move it back out.
+3. Press Tab to move an item in, and shift-Tab to move it back out. With several items selected, they all move.
 
 - A long item wraps onto the next line, and the text of that line starts under the text of the first line, not under the bullet.
   - Items can sit inside other items.

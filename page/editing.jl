@@ -4,7 +4,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font light describe window_of ui skia_font
-@use "../markdown" Kind spans words opens_callout wide_above indented_code
+@use "../markdown" Kind LISTED classify is_more spans words opens_callout wide_above indented_code
 @use "../code/highlight" tokens
 @use "../blocks/sheet" SHEET parts sheetcells
 @use "../blocks/spreadsheet" SPREADSHEET moved
@@ -31,7 +31,7 @@ export CLOSING, ENDING, OPENERS, OPENING, PAIRS, PAIR_REACH, SLIDE_TIME, backste
        parts_of, pass, quotes, screen_edge, shift_lines!, sidebar_room!, sliding, surround!,
        text_size, typed_code, word_step, zoom!, BracketsState, after, opens, toggle_panel!,
        with_others, code_span, code_step, tab_indented, opens_tag, opened_tag, block_closer, EMPTY_TAGS,
-       TAG_LANGS, code_lead, pasted_code, copied_text
+       TAG_LANGS, code_lead, pasted_code, copied_text, touched
 
 # --- editing -----------------------------------------------------------------------------
 
@@ -753,99 +753,144 @@ glow_bracket_pair(ctx, e, ui) = begin
   Skia.sk_paint_delete(lit)
 end
 
-"Tab moves text in, and shift-Tab moves it back out. What they move depends on the block the caret is in."
+"The first and last line that the selection touches. A selection that ends at the start of a line doesn't touch that line."
+touched(b::Buffer) = begin
+  run = picked(b)
+  run === nothing || return run   # all the lines of the part that the caret is on as a whole
+  lo, hi = minmax(b.caret, b.anchor)
+  (lo[1], hi[2] == 0 && hi[1] > lo[1] ? hi[1] - 1 : hi[1])
+end
+
+"""
+Tab moves text in, and shift-Tab moves it back out. With text selected, they
+move each line that the selection is on. With none, what they move depends on
+the block the caret is in.
+"""
 indent!(e, out::Bool) = begin
   b = e.buf
   insheet(b, b.caret[1]) && return sheet_tab!(e, out)
   isempty(rowcells(b, b.caret)) || return next_cell!(e, out)
-  indent!(e, out, block(b, b.caret[1]))
+  selecting(b) ? indent_lines!(e, out) : indent!(e, out, block(b, b.caret[1]))
 end
 
 indent!(e, out::Bool, block) = out ? nothing : type!(e, STEP)
 
-# In code, Tab goes to the next step. With a selection, or with shift, it moves every line the selection touches.
-# In a file that's indented with tabs, a step is a tab.
+# In code, Tab goes to the next step, and shift-Tab moves the line out. In a file that's indented with tabs, a step is a tab.
 indent!(e, out::Bool, ::Type{CodeBlock}) = begin
-  b = e.buf
+  out && return indent_lines!(e, out)
   tab = code_step(e)   # as many spaces as the settings page says, or a tab
-  out || selecting(b) || return type!(e, tab == "\t" ? tab : " " ^ (length(tab) - b.caret[2] % length(tab)))
-  shift_lines!(e, out, tab, ==(Kind.code))
+  type!(e, tab == "\t" ? tab : " " ^ (length(tab) - e.buf.caret[2] % length(tab)))
+end
+
+"In a list, Tab moves the item in and shift-Tab moves it back out"
+indent!(e, out::Bool, ::Type{List}) = indent_lines!(e, out)
+
+"""
+Where each of the lines `s` to `t` of a block of code takes a step: after the
+indent that makes it code, so no line moves out of its block. It's nothing for
+a line that stays, like one that opens or closes the block.
+"""
+code_steps(b::Buffer, s::Int, t::Int) =
+  Union{Int,Nothing}[k.kind != Kind.code ? nothing : indented_code(k) ? k.prefix : 0 for k in view(kinds(b), s:t)]
+
+"""
+Where each of the lines `s` to `t` of the page takes a step, or nothing for a
+line that stays. The items of a list and the lines of text move. What's
+indented under an item, like a block of code, moves when the item does, so it
+stays in the item. Anything else stays, since a heading with spaces before it
+is no heading, and code with more of them is other code.
+"""
+text_steps(b::Buffer, s::Int, t::Int, out::Bool) = begin
+  ks = kinds(b)
+  item = nothing   # whether the item that the line is under moves, or nothing under none that's selected
+  fence = false    # whether the line that opened the block of code moves
+  map(s:t) do i
+    line, text = ks[i], b.lines[i]
+    inset = startswith(text, r"[ \t]")
+    moves = if line.kind in LISTED
+      item = !out || inset
+    elseif (line.kind == Kind.code && !indented_code(line)) || (line.kind == Kind.fence && line.level == 1)
+      fence
+    elseif inset
+      something(item, line.kind == Kind.paragraph)
+    else
+      line.kind == Kind.blank || is_more(text, line, i == 1 ? nothing : ks[i-1]) || (item = nothing)
+      !out && line.kind == Kind.paragraph
+    end
+    line.kind == Kind.fence && line.level == 0 && (fence = moves)
+    moves ? 0 : nothing
+  end
+end
+
+"How many characters of `step` the line `text` starts with. A tab is a whole step, whichever way the step is written."
+step_in(text::AbstractString, step::AbstractString) =
+  startswith(text, '\t') ? 1 : step == "\t" ? 0 : findfirst(!=(' '), first(text, length(step)) * ".") - 1
+
+"""
+Move the lines from `s` in by `step`, or with `out` back out by as much of
+`step` as each starts with. `steps` has the column where each line takes the
+step, or nothing for a line that stays. A line with nothing in it stays too. The
+caret and the selection keep their place in the text.
+"""
+shift_lines!(e, out::Bool, step::AbstractString, s::Int, steps) = begin
+  b = e.buf
+  caret, anchor, whole = b.caret, b.anchor, block_selection(b)
+  t = s + length(steps) - 1
+  new = b.lines[s:t]
+  moved((i, col), at, from, n) = i == at ? (i, max(from, col + n)) : (i, col)
+  for (k, from) in enumerate(steps)
+    (from === nothing || isempty(new[k])) && continue
+    text = rest(new[k], from)
+    n = out ? -step_in(text, step) : length(step)
+    n == 0 && continue
+    new[k] = head(new[k], from) * (out ? rest(text, -n) : step * text)
+    caret, anchor = moved(caret, s + k - 1, from, n), moved(anchor, s + k - 1, from, n)
+  end
+  new == view(b.lines, s:t) && return
+  out || !makes_code(b, s, new) || return
+  edit!(b, (s, 0), line_end(b, t), join(new, '\n'))
+  b.caret, b.anchor = caret, anchor
+  # Blocks that are selected as whole blocks stay selected that way
+  whole === nothing || select_blocks!(b, whole...)
+  touch!(e)
 end
 
 """
-Move each line that the caret or the selection is on in by `step`, or with
-`out` back out by as much of `step` as it starts with. Only the lines whose
-kind `takes` move, and a line with nothing in it stays as it is. The indent that
-makes a line code stays, so no line moves out of its block.
+True when the lines `new`, in place of as many lines of the page from `s`,
+would make code of a line that's text now, as four spaces under an empty line
+do. A list or a paragraph can only move in as far as it's still one.
 """
-shift_lines!(e, out::Bool, step::AbstractString, takes) = begin
-  b = e.buf
-  caret = b.caret
-  anchor = b.anchor
-  lo, hi = minmax(caret, anchor)
+makes_code(b::Buffer, s::Int, new) = begin
+  (b.view == :markdown && !foreign(b.path)) || return false
   ks = kinds(b)
-  tab_ch = step == "\t" ? '\t' : ' '
-  step_n = length(step)
-  changed = false
-  replaced = Vector{String}(undef, hi[1] - lo[1] + 1)
-  for i in lo[1]:hi[1]
-    line = b.lines[i]
-    if !isempty(line) && takes(ks[i].kind)
-      from = indented_code(ks[i]) ? ks[i].prefix : 0
-      if out
-        n = 0
-        for c in rest(line, from)
-          (c == tab_ch && n < step_n) || break
-          n += 1
-        end
-        if n > 0
-          changed = true
-          replaced[i - lo[1] + 1] = head(line, from) * rest(line, from + n)
-          caret[1] == i && (caret = (i, max(from, caret[2] - n)))
-          anchor[1] == i && (anchor = (i, max(from, anchor[2] - n)))
-          continue
-        end
-      elseif step_n > 0
-        changed = true
-        replaced[i - lo[1] + 1] = head(line, from) * step * rest(line, from)
-        caret[1] == i && (caret = (i, caret[2] + step_n))
-        anchor[1] == i && (anchor = (i, anchor[2] + step_n))
-        continue
-      end
-    end
-    replaced[i - lo[1] + 1] = line
-  end
-  changed && edit!(b, (lo[1], 0), line_end(b, hi[1]), join(replaced, '\n'))
-  b.caret, b.anchor = caret, anchor
-  touch!(e)
+  lines = copy(b.lines)
+  lines[s:s+length(new)-1] = new
+  then = classify(lines)
+  any(i -> indented_code(then[i]) && !indented_code(ks[i]), s:s+length(new)-1)
 end
 
 """
 What ⌘] and ⌘[ do: they move the lines that the caret or the selection is on
 in or out a step, wherever the caret is in the line. In code a step is the
-indent that the settings page gives, and in a list it's a level of the list.
+indent that the settings page gives, and in a list it's a level of the list. A
+line of text moves only when some of it is selected.
 """
 indent_lines!(e, out::Bool) = begin
   b = e.buf
-  t = block(b, b.caret[1])
-  t === CodeBlock ? shift_lines!(e, out, code_step(e), ==(Kind.code)) :
-  t === List ? shift_lines!(e, out, STEP, in((Kind.bullet, Kind.ordered, Kind.todo))) : nothing
+  picked(b) === nothing || return   # the caret is on a part as a whole, like a chart, and not in its lines
+  i = b.caret[1]
+  s, t = touched(b)
+  kind = block(b, i)
+  if kind === CodeBlock && (code = codeblock(b, i); code[1] <= b.anchor[1] <= code[2])
+    shift_lines!(e, out, code_step(e), s, code_steps(b, s, t))
+  elseif kind === List || selecting(b)
+    shift_lines!(e, out, STEP, s, text_steps(b, s, t, out))
+  end
 end
 
 # ⌘] and ⌘[ have a use only on a page that you can change. On one that you can't, the keys go to another
 # command that has them, if code from the startup page added one. See `command_here`.
 works_here(e, ::Union{Val{:indent_line},Val{:outdent_line}}) = !readonly(e.buf) && !e.buf.fixed
-
-# In a list, Tab moves the item in and shift-Tab moves it back out
-indent!(e, out::Bool, ::Type{List}) = begin
-  b = e.buf
-  i, col = b.caret
-  selecting(b) && return out ? nothing : type!(e, STEP)
-  n = out ? min(2, kinds(b)[i].level) : 2
-  edit!(b, (i, 0), (i, out ? n : 0), out ? "" : "  ")
-  b.caret = b.anchor = (i, max(0, col + (out ? -n : n)))
-  touch!(e)
-end
 
 """
 Go to the next cell of a table and select what's in it, or with `back` the one

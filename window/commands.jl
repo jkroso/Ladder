@@ -67,7 +67,7 @@ export ADDED_ORDER, AT_EACH, AgentChoice, BUILDING_APP, BUNDLES, Bundle, COMMAND
        follow_lines!, in_order!, insert_block!, key_asking, key_bindings!, key_does!, keycap, keys!,
        keys_now, lost_note!, move_lines!, number_plus, pressed!, put_commands!, read_shortcuts,
        read_stroke, rebind!, select_lines!, select_next!, select_word!, side_button!, side_key!, right_cmd, cmd_keys, CMD_KEYS, step_value!,
-       stop_asking_keys!, switch_agent!, toggle_comment!, touched, past_code!, typing_key, with_added, TreeTook,
+       stop_asking_keys!, switch_agent!, toggle_comment!, past_code!, typing_key, with_added, TreeTook,
        tree_took!, KeysState, KeysAsked, written
 
 # --- key bindings ------------------------------------------------------------------------
@@ -326,14 +326,6 @@ past_code!(e, name::Symbol) = begin
   else
     false
   end
-end
-
-"The first and last line that the selection touches. A selection that ends at the start of a line doesn't touch that line."
-touched(b::Buffer) = begin
-  run = picked(b)
-  run === nothing || return run   # all the lines of the part that the caret is on as a whole
-  lo, hi = minmax(b.caret, b.anchor)
-  (lo[1], hi[2] == 0 && hi[1] > lo[1] ? hi[1] - 1 : hi[1])
 end
 
 "Put the caret at `caret` and the other end of the selection at `anchor`, each `by` lines further down, after their lines moved"
