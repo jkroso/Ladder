@@ -1011,6 +1011,13 @@ forget_picture(key::AbstractString) = begin
   forget_image!(k)
 end
 
+"Let go of every picture that was read from one of `files`, whole paths"
+forget_pictures!(files) = begin
+  # The key of a picture is the path of its file, or it has the path between two colons: see `stamp`
+  foreach(forget_picture, files)
+  foreach(k -> any(f -> occursin(string(':', f, ':'), k), files) && forget_picture(k), collect(keys(PICTURE_LRU)))
+end
+
 """
 Where the photo in the file at `path` was taken, as a latitude and a
 longitude, or nothing when the file doesn't say. A camera or a phone writes

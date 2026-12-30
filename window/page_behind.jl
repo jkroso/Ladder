@@ -47,6 +47,7 @@
 @use "../agent/ask" asked_page
 @use "./toasts" TOASTS
 @use "./tabs" tab_at tabs_at all_tabs active_tab close_html_node!
+@use "./free_memory" names_path
 
 export part_page, behind_tick!, page_buffer, page_leaves!, send_behind!, off_screen, agent_works_on, PagesBehind, BEHIND_STAYS
 
@@ -69,9 +70,6 @@ They stay with the window when the page goes behind it.
 const STAYS = Set([:chat, :read, :go, :pick, :trail, :media_row, :video_folder_row, :tick_change, :put_back, :file_tick,
                    :commit, :commit_line, :commit_way, :git_branch, :git_button, :git_grip, :git_panel,
                    :pull_envelope, :pull_more, :pull_way])
-
-"True when the key `k` of a window's parts has the path `path` in it, at any depth"
-names_path(k, path) = k isa AbstractString ? k == path : k isa Tuple && any(x -> names_path(x, path), k)
 
 "True when `k` is the key of the project that the page of the folder `path` shows: a video's or a picture's, whose file is in the folder"
 project_of(k, path) = k isa Tuple{Symbol,AbstractString} && k[1] in (:video, :image, :media_rows) && dirname(k[2]) == path

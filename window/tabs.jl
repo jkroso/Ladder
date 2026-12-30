@@ -26,6 +26,7 @@
 @use "../page/editing" exports...
 @use "../folders/git_marks" git_top GitBranch GitMark
 @use "../folders/file_changes" exports...
+@use "./free_memory" exports...
 
 export tabs_at, TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!, close_tab_agent!,
        drop_gone_tabs!, fill_tabs!, focus_panel!, new_tab, new_tab!, tab_left!, own_scroll!, own_side_menu,
@@ -365,7 +366,12 @@ remember_replaced!(e, path) = begin
   nothing
 end
 
-"Drop unmodified buffers, cached layouts, and per-file viewer nodes for a closed tab `path`"
+"""
+Let go of all that the window of `e` keeps for the page at `path`, whose tab
+has closed: its text unless it has changes, its lines as they were laid out,
+its blocks and its viewers. Its memory goes back to the Mac soon after: see
+free_memory.jl.
+"""
 evict_closed!(e, path) = begin
   (isempty(path) || path == e.buf.path || has_tab(e, path)) && return nothing
   filter!(!=(path), state_of(e, TabsState).replaced)
@@ -374,6 +380,8 @@ evict_closed!(e, path) = begin
   b = get(e.buffers, path, nothing)
   if b !== nothing
     dirty(b) ? reset_page_cache!(b.cache, UInt(0), -1) : delete!(e.buffers, path)
+    forget_buffer!(e, b)
+    forget_page_pictures!(b)
   end
   objs = get(e.nodes, :tab_objects, nothing)
   objs isa Dict && delete!(objs, path)
@@ -383,20 +391,22 @@ evict_closed!(e, path) = begin
     region !== nothing && region.path == path && delete!(e.nodes, key)
   end
   close_html_node!(pop!(e.nodes, (:html, path), nothing))
+  views = Any[v for (_, at, v) in block_registry(e) if at == path]
   evict_blocks!(e, path)
+  isempty(views) || forget_views!(e.flows, views)
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:outcomes, path),
             (:page_values, path), (:run_gave, path), (:folder_page, path), (:folder_table, path),
             (:video_page, path), (:sound, path), (:transcribe, path), (:read, path), (:outline, path),
             (:carried_sums, path), (:repo, path), (:git_panel, path), (:commit, path),
             (:notes, path), (:linked_from, path), (:d2_file, path), (:typst_file, path),
-            (:typeset_fill, path), (:table_side, path), (:diagram_tab, path), (:media_rows, path))
+            (:typeset_fill, path), (:table_side, path), (:diagram_tab, path), (:media_rows, path), (:kpi_numbers, path))
     delete!(e.nodes, k)
   end
   dead_slots = Base.IdSet{Any}()
   for k in collect(keys(e.nodes))
     if k isa Tuple && length(k) >= 2 && k[2] == path &&
        (k[1] in (:live, :live_loading, :live_async, :live_gen, :pic_loading, :transclude_async,
-                 :check_calc, :sheet_cases, :sheet_calc,
+                 :check_calc, :sheet_cases, :sheet_calc, :sheet_rows,
                  :part, :inline, :amount, :html_lines, :julia, :sheet_run, :table_tab, :db_diagram, :file_table) ||
         (k[1] === :video && length(k) > 2))
       v = pop!(e.nodes, k, nothing)
@@ -409,11 +419,9 @@ evict_closed!(e, path) = begin
     slots = get(e.nodes, :calc_slots, nothing)
     slots isa Vector && filter!(s -> !(s in dead_slots), slots)
   end
-  for k in collect(keys(e.flows))
-    if k isa Tuple && ((length(k) >= 2 && k[2] == path) || (length(k) == 2 && k[1] === :opens && k[2] isa Tuple && length(k[2]) >= 2 && k[2][2] == path))
-      delete!(e.flows, k)
-    end
-  end
+  forget_layouts!(e.flows, path)
+  forget_drawings!(e)   # last: the parts that went are in none of the tables that it looks through
+  free_soon!(e)
   nothing
 end
 
