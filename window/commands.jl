@@ -593,7 +593,7 @@ end
 "What starts a comment in each language of code, by the language's name or the end of its file's name"
 const COMMENT_MARKS = Dict{String,String}(
   (lang => "#" for lang in ("jl", "julia", "ui", "py", "python", "rb", "ruby", "sh", "bash", "zsh", "fish", "toml", "yaml", "yml", "r", "perl", "pl", "make", "dockerfile"))...,
-  (lang => "//" for lang in ("js", "javascript", "jsx", "ts", "typescript", "tsx", "c", "h", "cpp", "hpp", "cc", "java", "swift", "rs", "rust", "go", "kt", "kotlin",
+  (lang => "//" for lang in ("js", "javascript", "jsx", "ts", "typescript", "tsx", "c", "h", "cpp", "hpp", "cc", "ino", "arduino", "java", "swift", "rs", "rust", "go", "kt", "kotlin",
                              "scala", "cs", "php", "dart", "zig"))...,
   (lang => "--" for lang in ("lua", "sql", "hs", "haskell", "elm"))...,
   (lang => ";" for lang in ("lisp", "el", "clj", "clojure", "scm", "scheme"))...,

@@ -8,7 +8,7 @@
 @use Test: @test, @testset
 @use Random: MersenneTwister
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl" => UI
 @use "./drive" drive
@@ -287,6 +287,23 @@ end
   K.edit!(b, (3, 0), (3, 0), "/*", typing=true)
   a, c = both()
   @test a == c && !haskey(a, "pumpkins")
+end
+
+@testset "⌘/ makes comments of the lines of a sketch, and takes the marks off again" begin
+  path = joinpath(dir, "marks.ino")
+  write(path, "void loop() {\n  read();\n  write();\n}\n")
+  e = K.build_editor(path)
+  w = Window(e, size=(900px, 600px))
+  (; frames, key) = drive(w, latest=true)
+  w.focus = e
+  frames()
+  b = e.buf
+  b.anchor, b.caret = (2, 0), (3, 3)
+  K.touch!(e); frames()
+  key(Keys.slash, Keys.cmd)
+  @test b.lines[1:4] == ["void loop() {", "  // read();", "  // write();", "}"] && has(e, 2, "// read();", :comment)
+  key(Keys.slash, Keys.cmd)
+  @test b.lines[1:4] == ["void loop() {", "  read();", "  write();", "}"]
 end
 
 @testset "the bytes of a comment of several lines have its colour" begin
