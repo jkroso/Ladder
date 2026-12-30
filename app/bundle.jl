@@ -217,8 +217,9 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
 
   # Kip normally keeps a compiled cache of each file it loads. Julia can't make
   # those while it builds an app, so Kip includes the files directly instead.
+  kip_dir = package_links(packages)
   ENV["KIP_FROZEN"] = "1"
-  ENV["KIP_DIR"] = package_links(packages)
+  ENV["KIP_DIR"] = kip_dir
   ENV["APP_REGISTERED"] = registered_manifest_uuids(project)
   bundle_stage = mktempdir()
   ENV["APP_BUNDLE_DIR"] = bundle_stage
@@ -244,6 +245,8 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
     end
   finally
     delete!(ENV, "APP_BUNDLE_DIR")
+    delete!(ENV, "KIP_DIR")
+    try rm(kip_dir, recursive=true, force=true) catch end
   end
 
   mkpath(contents)
@@ -607,7 +610,8 @@ self_test(contents, executable) = begin
   for _ in 1:20
     output, errors = IOBuffer(), IOBuffer()
     cmd = if Sys.isapple()
-      addenv(`sandbox-exec -p $sandbox $executable --self-test --libraries`, "JULIA_DEPOT_PATH" => depot)
+      addenv(`sandbox-exec -p $sandbox $executable --self-test --libraries`,
+             "JULIA_DEPOT_PATH" => depot, "KIP_DIR" => nothing, "KIP_FROZEN" => nothing)
     else
       addenv(`$executable --self-test --libraries`,
              "JULIA_DEPOT_PATH" => depot,

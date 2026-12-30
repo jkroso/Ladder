@@ -109,3 +109,7 @@ skill_dir(dir=support_dir()) = joinpath(dir, "skills", "page")
 "Ladder's folder for app data (Application Support on macOS, AppData\\Local on Windows)"
 support_dir() = Sys.iswindows() ? joinpath(get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local")), APP_NAME) :
                                   joinpath(homedir(), "Library", "Application Support", APP_NAME)
+
+"Names of all Bootstrap SVG icons in UI.jl's Icons folder, excluding the combined sprite sheet"
+bundled_icons(dir::AbstractString) =
+  sort!([splitext(f)[1] for f in readdir(dir) if endswith(f, ".svg") && f != "bootstrap-icons.svg"])

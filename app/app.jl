@@ -23,6 +23,7 @@ include("extensions.jl")
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/Font.jl/units" px
 @use "github.com/jkroso/UI.jl" window_of focus popups frame load_icon rect register_image TextInput
+@use "github.com/jkroso/UI.jl/Interface/Semantic/Icon" => UIIcon
 @use "github.com/jkroso/UI.jl/Interface/abstract" => UIAbstract
 @use "github.com/jkroso/UI.jl/Interface/fonts" => UIFonts
 @use "github.com/jkroso/UI.jl/Interface/draw" => UIDraw
@@ -150,7 +151,9 @@ import LibCURL, NetworkOptions, Sockets, Dates, Base64, Random, Libdl, SQLite, T
 building && start_packages()
 
 # Icons are read from UI.jl's Icons folder the first time they're drawn. Reading
-# them now keeps them in the app, so it doesn't need that folder.
+# every icon in that folder now keeps them all in the app (including any that
+# `.lad` extensions or live blocks use), so it never needs that folder at runtime.
+foreach(load_icon, Facts.bundled_icons(UIIcon.icons_dir))
 foreach(load_icon, ["arrow-return-left", "check", "chevron-down", "chevron-right", "chevron-up", "copy", "file-earmark", "file-earmark-text", "folder", "eye", "bell-fill", "bell",
                     "ladder", "layout-sidebar", "pause-fill", "play-fill", "record-fill", "search", "stop-fill", "text-center", "text-left",
                     "text-paragraph", "text-right", "x-lg", SIDEBAR_ICONS..., FILE_ICONS..., PLAN_ICONS..., SCHEDULE_ICONS..., BLOCK_ICONS...])
@@ -2076,6 +2079,10 @@ self_test() = begin
   isempty(strip(read(user_proj, String))) || error("fresh env/Project.toml should be empty")
   # Run unpack a second time to exercise the stamped fast path too
   unpack(dir) == welcome || error("Stamped unpack returned a different welcome path")
+  # Extensions and live blocks can draw any Bootstrap icon without reading UI.jl's build-time Icons folder
+  (length(UIIcon.icon_cache) >= 2000 && haskey(UIIcon.icon_cache, "cpu")) ||
+    error("UI.icon_cache is missing bundled Bootstrap icons (has $(length(UIIcon.icon_cache)))")
+  load_icon("cpu")
   check_pages(dirname(welcome))
   check_startup(dir)
   isempty(readdir(extensions)) || error("Bundled packages leaked into settings/extensions: ", join(readdir(extensions), ", "))
