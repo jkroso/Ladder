@@ -749,8 +749,32 @@ can_cache() = begin
 end
 
 include("ext_cache.jl")
+include("learned.jl")
 
 ext_cache_dir() = joinpath(support(), "ext-cache")
+learned_dir() = joinpath(support(), "learned")
+
+"The packages that hold the compiled extensions that the startup page's `code` loads"
+ext_packages(code::AbstractString) = begin
+  depot, out = joinpath(ext_cache_dir(), "depot"), Base.PkgId[]
+  for dir in ext_dirs_in_code(code)
+    resolved = resolve_ext_cache(dir, UNPACK_STAMP)
+    resolved !== nothing && _has_ext_cache(depot, resolved[2]) && push!(out, resolved[2])
+  end
+  out
+end
+
+"Load the machine code that the app has learned, with the extensions that the startup page's `code` loads"
+load_learned_code!(code::AbstractString) = load_learned!(learned_dir(), UNPACK_STAMP, ext_packages(code), ext_cache_dir())
+
+"Compile what the app has learned since, in the background, and use it now when the extensions came from their caches"
+learn_code!(code::AbstractString) = begin
+  exts = ext_packages(code)
+  learn!(learned_dir(), UNPACK_STAMP, exts, ext_cache_dir()) || return nothing
+  all(x -> haskey(Base.loaded_modules, x), exts) || return nothing
+  load_learned!(learned_dir(), UNPACK_STAMP, exts, ext_cache_dir())
+  nothing
+end
 
 preload_startup_exts!(code::AbstractString) = begin
   cache_root = ext_cache_dir()
@@ -1863,7 +1887,7 @@ scrub_for_image!() = begin
   scrub_names!(DatabaseMod, (:SEEN, :SHAPES))
   scrub_names!(DatabaseViewMod, (:ER_CODES, :DB_UNDO, :DB_REDO))
   scrub_names!(TakeoffViewMod, (:plan_lines,))
-  scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RESULT_MODULES))
+  scrub_names!(ResultBlockMod, (:PAGE_RUNS, :RUNS_FOUND, :RESULT_MODULES))
   scrub_names!(PageGaveMod, (:SCOPES,))
   scrub_names!(CanvasViewMod, (:card_wraps, :page_glances))
   CanvasViewMod.__init__()
@@ -2101,6 +2125,9 @@ open_ladder(args) = begin
   if can_cache()
     EXT_CACHE_PRELOAD[] = preload_startup_exts!
     EXT_CACHE_BUILD[] = build_startup_exts!
+    LEARNED_LOAD[] = load_learned_code!
+    LEARN[] = learn_code!
+    trace_compiles!(learned_dir())
   end
   # The window opens the files that macOS asks for: one you double-clicked to start the app, and any after that
   Opened.listen()

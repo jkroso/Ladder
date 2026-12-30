@@ -285,6 +285,41 @@ Warm medians from `KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl` (u
 
 On the 7,081-line `test/benchmarks/source_layout.jl` benchmark (`KIP_FROZEN=1 julia --project=.`), steady frames drop to **0.082–0.091 ms** (105–111 KB) and type-and-delete pairs drop to **1.52–1.60 ms** (630–660 KB).
 
+## 9. Stage 9 pages with blocks: paint keys, one read of the page, learned code, and less garbage (implemented)
+
+Stages 1 to 8 were measured on pages of text and of code. Stage 9 measured the pages that people build: `welcome.md`, a page of prose with 100 inline sums and columns, and a design page of 551 lines with `fea`, `beam`, `simulation`, `pressbrake`, `view` and `sheet` blocks. Those pages stayed slow for six reasons, and each has its own fix:
+
+1. **Parts that were painted on each frame.** A node with its own `draw` and no `paint_key` is painted on each frame, with all that's under it.
+   - The page's own key had the place of the mouse and the keys that are down in it, so each move of the mouse painted the whole page. [page/caret_glide.jl](../page/caret_glide.jl) now has them in the key only while ⌘ alone is held, which is when a mark follows the mouse.
+   - `Equation` ([blocks/math_view.jl](../blocks/math_view.jl)), a design that's only shown ([cad/view.jl](../cad/view.jl)), a sleeping block ([blocks/sleep.jl](../blocks/sleep.jl)), `Checkbox` and `Toggle` (UI.jl), and the pictures of Beam.lad, FEA.lad and PressBrake.lad have a `paint_key` now.
+2. **A scroll that painted the whole window.** A scroll moves the pixels that the last frame drew, and paints only what came into view.
+   - `try_scroll_blit!` in UI.jl gave that up when under 40% of the height looked the same, so one tall block with a button under the mouse was enough. `moved_dirty!` now finds the part of the block that changed, and the scroll moves pixels unless more than 60% of the area must be painted.
+   - The mouse on a row of a table marks the same thing in the rest of the page, and the page was painted on each frame while it did. The marks (`pointed_marks` in [page/marked_things.jl](../page/marked_things.jl)) are in the page's key now, and only those that come and go are painted.
+   - A key must not hold where its part is on the screen. A part that only moved then keeps its key. What a `draw` records for the mouse, like the box of a picture, is set in `paint_key` too, because a scroll doesn't call `draw`.
+3. **The page was read once for each sheet, and for each key.** [code/givers.jl](../code/givers.jl) reads the page once for all of its sheets (`GivenScan`), and keeps the name that each sum gives (`SUM_NAMES`). [blocks/result_block.jl](../blocks/result_block.jl) and [code/page_import.jl](../code/page_import.jl) keep the counts of a page's runs by its path, where each question looked at the disk before.
+4. **Layout and blocks that weren't used again.** A line with sums is laid out again only when one of its sums shows something else (`line_sums` in [rich.jl](../rich.jl)), and a page with columns uses its unchanged blocks again, as other pages do ([blocks/columns_view.jl](../blocks/columns_view.jl), [page/page_draw.jl](../page/page_draw.jl)).
+5. **Julia compiled code while the page opened.** The app's image holds the machine code for what its build ran. It can't know which blocks a person uses, with which values. [app/learned.jl](../app/learned.jl) has Julia write down each method that it compiles, and how long that took. The next start compiles the slow ones in the background, into a package that each start after that loads with the extensions. A method that an extension makes as it starts is in no file, so no package can hold its code. The app learns the methods that it calls in its place. It's all in `~/Library/Application Support/Ladder/learned`, and stays on the Mac.
+6. **Garbage of the solver's thread stopped the window.** Julia stops all its threads to collect garbage. FEA.lad's mesher made 2.7 million big integers for one part, and its solver a small list for each point of the mesh, so each of about 85 stops took 11 ms and up to 57 ms. The exact tests of [predicates.jl](../../FEA.lad/predicates.jl) now write over sets of numbers that they use again, and `Blocks` in [solve.jl](../../FEA.lad/solve.jl) builds the matrix's pattern with no lists. The mesh and the results are the same to the last bit, and a stop takes 2.5 ms.
+
+### Stage 9 measured results
+
+Two built apps on one Mac with 14 cores, one before (d3f6adb5) and one after, each in a window that isn't on the screen. Such a window draws with the CPU. The one on the screen draws with the GPU, so its frames are shorter. A number is the usual time of a frame in ms. The mouse is over the page for all of them. A screen of 120 Hz has 8.3 ms for a frame.
+
+| Page and window | Still | Mouse moves | Scroll | Type a letter | Backspace |
+|---|---:|---:|---:|---:|---:|
+| Design page, 3840 × 1620 | 10.3 → **3.1** | 20.4 → **3.8** | 22.0 → **9.7** | 16.2 → **8.7** | 13.3 → **5.5** |
+| Design page, 1600 × 1000 | 8.9 → **2.8** | 12.7 → **3.5** | 12.8 → **7.0** | 17.2 → **10.4** | 14.7 → **6.3** |
+| `welcome.md`, 1600 × 1000 | 6.5 → **3.0** | 7.8 → **3.2** | 8.2 → **5.2** | 15.0 → **9.2** | 12.8 → **6.5** |
+| `space-data-centres.md`, 1600 × 1000 | 2.7 → **1.7** | 5.4 → **1.5** | 5.1 → **4.0** | 16.4 → **6.5** | 14.5 → **4.3** |
+
+At 3840 × 1620, the frames over 40 ms while the design page opened added up to 3.4 to 5.5 s, and to 0.7 to 1.2 s on the first way down the page. Once the app has learned what the page needs, they add up to 0.65 s and 0.1 s, and the page is complete 0.9 s after the start. The first start after an update is as slow as before, because the app learns then.
+
+### What to keep in mind
+
+- Give a node with its own `draw` a `paint_key`, with all that `draw` reads and without its place on the screen. See [test/still_page_test.jl](../test/still_page_test.jl) for how to check that the window still shows the right thing.
+- Measure in a window of the size that people use, with the mouse over the page.
+- A thread that makes many small objects slows the window, however little the window itself does.
+
 ### 5.6 Persistent text storage (deferred)
 
 Keep `Vector{String}` as the baseline until the priorities above are addressed or measurements isolate array/line-copy cost on 500k+ line files or multi-megabyte single lines. Today's chunked undo, `change_since`, incremental `classify`, and `FileLayout` already keep edits on 1k–50k line files fast. When evaluated later, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat shared undo chunks without regressing ordinary typing or small-file memory.

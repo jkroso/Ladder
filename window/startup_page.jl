@@ -450,6 +450,7 @@ run_startup!(path=startup_page()) = begin
       for ext in startup_extensions(path)
         run_startup_extension!(m, path, ext)
       end
+      app_step!(LEARNED_LOAD, startup_cache_code(path))
       sync_page_ext_deps!(path)
       Base.invokelatest(run_page!, m, path)
     end
@@ -461,6 +462,13 @@ run_startup!(path=startup_page()) = begin
   words = STARTUP[][1]
   isempty(words) ? untoast!(:startup) : toast!(:startup, "The startup page stopped", words)
   m
+end
+
+"Run a callback of the built app, like `LEARN`, with the startup page's `code`. It only makes the app faster, so nothing depends on it."
+app_step!(step::Ref, code::AbstractString) = begin
+  f = step[]
+  f === nothing || isempty(code) || try Base.invokelatest(f, code) catch end
+  nothing
 end
 
 """
@@ -563,6 +571,8 @@ run_startup_bg!(path::String, ordered, updater, looking, ext_first, exts, m::Mod
   catch err
     (trouble(err), time())
   end
+  # The code that earlier runs had to compile, before the window shows what the extensions draw
+  isempty(result[1]) && app_step!(LEARNED_LOAD, all_code)
   # Precompile newly registered hooks off the UI thread so frame handoff doesn't stall
   precompile_startup_hooks!()
   @lock STARTUP_BG_LOCK (STARTUP_BG_RESULT[] = result)
@@ -576,6 +586,7 @@ run_startup_bg!(path::String, ordered, updater, looking, ext_first, exts, m::Mod
   if isempty(result[1]) && builder !== nothing && !isempty(all_code)
     try Base.invokelatest(builder, all_code) catch end
   end
+  isempty(result[1]) && app_step!(LEARN, all_code)
   nothing
 end
 

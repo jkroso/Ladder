@@ -20,7 +20,7 @@ export drop!, dragging, click_twice!, settle!, answer!, commit!, stop_asking!, f
        page_bottom, holds_words, move!, open_palette!, show_code!,
        SyncDict, StagedSyncDict, flush_staged!, in_latest, HookCache, hook_is_default, IconCacheProxy, ICON_CACHE_PROXY, flush_icons!,
        STARTUP_LOADING, STARTUP_WAKE, STARTUP_BUILTIN_BAR_KEYS, working!, SUMS_AGAIN,
-       EXT_CACHE_PRELOAD, EXT_CACHE_BUILD
+       EXT_CACHE_PRELOAD, EXT_CACHE_BUILD, LEARNED_LOAD, LEARN
 
 "A drag on the part `v` ended: what moved is written down"
 function drop! end
@@ -405,6 +405,12 @@ const EXT_CACHE_PRELOAD = Ref{Any}(nothing)
 
 "Optional callback `(code::AbstractString) -> nothing` to compile `.lad` extension caches in the background after startup finishes."
 const EXT_CACHE_BUILD = Ref{Any}(nothing)
+
+"Optional callback `(code::AbstractString) -> nothing` to load the machine code that the app has learned, once the extensions are loaded: see app/learned.jl."
+const LEARNED_LOAD = Ref{Any}(nothing)
+
+"Optional callback `(code::AbstractString) -> nothing` to compile in the background what earlier runs of the app had to compile in use."
+const LEARN = Ref{Any}(nothing)
 
 """
 A thread-safe Dict for Ladder's extension tables (`EACH_FRAME`, `BAR_PARTS`,
