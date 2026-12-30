@@ -33,7 +33,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_round_clip image_source Icon STLViewer Mesh load! VideoPlayer
-@use "../files/pictures" picture thumbnail finder_icon pdf_pages
+@use "../files/pictures" picture thumbnail finder_icon pdf_pages forget_picture
 @use "../files/solids" solid! solid_made
 @use "../html" escape
 @use "../html_runtime" wrap_live

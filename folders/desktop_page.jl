@@ -35,7 +35,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of focus handled rect cursor open_url redraw_in! image_source image_aspect Icon
-@use "../files/pictures" picture thumbnail finder_icon
+@use "../files/pictures" picture thumbnail finder_icon forget_picture
 @use "../markdown" words
 @use "../blocks/spreadsheet" moved
 @use "../blocks/linkcard" => Cards
