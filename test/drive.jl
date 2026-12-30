@@ -36,6 +36,7 @@
 
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype
 @use "github.com/jkroso/UI.jl" SemanticUI rect frame save_png
+@use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use "github.com/jkroso/Font.jl/units" px
 @use GeometryBasics: Vec2
 
@@ -87,4 +88,25 @@ end
 drive(; options...) = begin
   names = (:frames, :at, :press, :release, :click, :typed, :key, :shot)
   NamedTuple{names}(map(name -> (w, args...) -> drive(w; options...)[name](args...), names))
+end
+
+"""
+How far the words drawn in the node `n` of the window `w` are from its left,
+right, top and bottom edges, in px. The node's own line at its edges doesn't count.
+"""
+room_round(w, n) = begin
+  path = tempname() * ".png"
+  save_png(path, w)
+  dots = pixels(path)
+  k = size(dots, 2) / num(w.size[1])   # dots to a px
+  r = rect(n)
+  edge = 4
+  cols = ceil(Int, (num(r.left) + edge) * k)+1:floor(Int, (num(r.left + r.width) - edge) * k)
+  rows = ceil(Int, (num(r.top) + edge) * k)+1:floor(Int, (num(r.top + r.height) - edge) * k)
+  inside = dots[rows, cols]
+  inked = findall(!=(inside[1, 1]), inside)
+  isempty(inked) && return nothing
+  top, bottom = extrema(i -> i[1], inked)
+  left, right = extrema(i -> i[2], inked)
+  (left=left / k + edge, right=(length(cols) - right) / k + edge, top=top / k + edge, bottom=(length(rows) - bottom) / k + edge)
 end

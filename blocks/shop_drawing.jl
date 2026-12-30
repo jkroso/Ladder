@@ -255,7 +255,7 @@ describe(v::ShopDrawingView) = begin
     words = v.made === nothing ? "SolidCraft is drawing $(basename(v.target))…" : v.made.problem
     # A whole sheet is as tall as most are, so that the page moves little when it has come
     still = v.made === nothing && isempty(v.views) ? (height(px(round(num(e.width) / sqrt(2)))),) : ()
-    return Column(block_look()..., still..., justify=Alignment.Center, name="Shop Drawing", block_note(words))
+    return Column(block_look()..., still..., justify=Alignment.Center, name="Shop Drawing", block_note(words, centred=v.made === nothing))
   end
   p = drawing_part(v)
   wide = isempty(v.views) ? num(e.width) : min(num(e.width), p.box[3] * PAPER_PX * MOST_PART * Float64(e.zoom))

@@ -623,9 +623,14 @@ inner_round(r, n) = radius(r == 1 ? BLOCK_ROUND - 1px : 0px, r == n ? BLOCK_ROUN
 "The row of buttons at the top of a block"
 block_bar(parts...) = Row(width(grow=grow), height(38px), padding(6px, 0px), child_gap=2px, Alignment.Center, background(colours.block), parts...)
 
-"A line of quiet words in a block that has nothing to show yet"
-block_note(words) = Row(width(grow=grow), padding(16px, 20px), Alignment.Center, clip=true,
-                        Box(width(grow=grow), Text(words, size=13px, family=SANS, color=colours.dim, wrap=WrapMode.words)))
+"""
+A line of quiet words in a block that has nothing to show yet. With `centred`,
+the words are in the middle of the block, for one that keeps the room of a
+picture while the picture is made.
+"""
+block_note(words; centred=false) = Row(width(grow=grow), padding(16px, 20px), Alignment.Center, clip=true,
+                                       Box(width(grow=grow), Text(words, size=13px, family=SANS, color=colours.dim, wrap=WrapMode.words,
+                                                                  align=centred ? TextAlign.Center : TextAlign.Left)))
 
 "A colour as CSS writes it, like #2a78d6"
 css_colour(c) = (c = RGBA(c); "#" * join(string(round(Int, 255x), base=16, pad=2) for x in (c.r, c.g, c.b)))

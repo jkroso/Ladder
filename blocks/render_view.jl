@@ -633,7 +633,7 @@ describe(v::RenderView) = begin
     words = v.made !== nothing ? v.made.problem : haskey(v.parts, :problem) ? v.parts[:problem] : rendering_words(v)
     # The room is as big as the picture will be, so the page doesn't move when it comes
     still = v.made === nothing ? (height(px(high)),) : ()
-    return Column(block_look()..., still..., justify=Alignment.Center, name="Render", block_note(words))
+    return Column(block_look()..., still..., justify=Alignment.Center, name="Render", block_note(words, centred=v.made === nothing))
   end
   shot = part!(() -> RenderShot(of=v), v, :shot)
   notes = Any[]

@@ -14,7 +14,7 @@
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use Colors: @colorant_str
 @use Skia
-@use "./drive" drive
+@use "./drive" drive room_round
 @use "../cad/sheet_editor" => Sheets
 
 K.SETTINGS_FILE[] = joinpath(mktempdir(), "settings")
@@ -175,6 +175,13 @@ else
     D = drive(w, frames=3, latest=true)
     D.frames()
     vs = [block(e, n) for n in 1:3]
+    # While SolidCraft draws the sheet, the words that say so are in the middle of its room
+    @test vs[1].made === nothing
+    room = room_round(w, vs[1])
+    @test room !== nothing && room.left > 100
+    @test room.left ≈ room.right atol=3
+    @test room.top ≈ room.bottom atol=6
+    D.shot("drawing_waiting")
     settle!(D, vs)
     whole, wrong, missing_sheet = vs
     s = K.drawing_sheet(whole)

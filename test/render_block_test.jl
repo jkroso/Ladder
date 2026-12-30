@@ -14,7 +14,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window Keys onscroll
 @use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl"...
-@use "./drive" drive
+@use "./drive" drive room_round
 @use Skia
 
 K.SETTINGS_FILE[] = joinpath(mktempdir(), "settings")
@@ -131,6 +131,31 @@ end
   @test K.shown_picked(b) && K.pick_look(b, K.num(rect(b).height)) == :shadow
   @test card !== nothing && K.num(card.height) > 0.9K.num(rect(b).height)
   D.shot("render_notes")
+end
+
+@testset "the words that show while a picture is made are in the middle of its room" begin
+  was = K.CALC_ASYNC[]
+  K.CALC_ASYNC[] = true
+  try
+    cp(joinpath(K.pages_dir[], "bracket.sc"), joinpath(dir, "bracket.sc"), force=true)
+    write(page, "# Renders\n\nThe holes are !`hole = 9mm` across.\n\n```render\nbracket.sc\n```\n")
+    e = K.build_editor(page)
+    w = Window(e, size=(1000px, 900px))
+    w.focus = e
+    D = drive(w, frames=1, latest=true)
+    # In the first frame the page has no numbers yet, so the block waits, and SolidCraft isn't asked for anything
+    D.frames()
+    v = block(e, 1)
+    @test v.made === nothing && v.job === nothing
+    room = room_round(w, v)
+    @test room !== nothing && room.left > 100
+    @test room.left ≈ room.right atol=3
+    @test room.top ≈ room.bottom atol=6
+    D.shot("render_waiting")
+    K.block_close!(v)
+  finally
+    K.CALC_ASYNC[] = was
+  end
 end
 
 @testset "a page that opens again shows its picture at once, and asks for one only with the page's numbers" begin
