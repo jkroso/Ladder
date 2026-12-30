@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of focus draw ui rect show_tooltip! hide_tooltip! ishovered cursor SVGPath Icon icon_cache click_starts! click_ends! handled paint_key paint_key_pure
-@use "../code/highlight" tokens left_open
+@use "../code/highlight" tokens line_opens
 @use "../blocks/sheet" parts
 @use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
 @use "github.com/jkroso/URI.jl/FS" AbstractDirectory
@@ -291,9 +291,8 @@ tip_code(lines, lang="julia"; high=17px, open='\0') = begin
   face(kind) = Face(codefont(), kind == :comment ? codeslant() : codestyle(), 12px,
                     kind == :plain ? TIP_INK : getfield(TIP_CODE, kind), false)
   rows = Any[]
-  for line in lines
+  for (line, open) in zip(lines, line_opens(lines, lang, open))
     parts = tokens(line, lang, open)
-    open = left_open(line, lang, open)
     push!(rows, Box(height(high), Row(Alignment.Start, [p for t in parts if !isempty(t.text) for p in spared(t.text, face(t.kind))]...)))
   end
   rows

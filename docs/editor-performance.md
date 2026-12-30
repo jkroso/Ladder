@@ -23,6 +23,8 @@ A closing `%%` or `$$` can activate an earlier opener. Front matter can become v
 
 The multiline scanner starts with the saved state entering the edit. It stops when it reaches unchanged text and kinds with the same incoming state. It shares the old quote vector until a value changes, since layout still needs the old colours for comparison. The Markdown layout cache checks the incoming syntax state as well as the text. Deleting a triple quote must recolour a following line even if that line's text stayed identical.
 
+C, C++ and Arduino code is read by tree-sitter, a whole block or file at a time: see [code/tree.jl](../code/tree.jl). After an edit it reads only the part that changed, and only the lines that it now reads in another way get new colours. These can be above the edit. So for these languages the layout compares every line of a piece that it keeps, and not only the piece's first line. A letter typed in a sketch of 1,867 lines costs about 1 ms more than before.
+
 This leaves some linear costs. Inserting a row can move array entries. Changing a kind or a quote can require a new array. An unclosed fence can affect the entire remaining document. A repeated full-frame layout still visits lines outside the viewport.
 
 ### How to measure

@@ -31,7 +31,7 @@
 @use "../html" escape
 @use "../html_runtime" wrap_live
 @use "../markdown" words
-@use "../code/highlight" tokens
+@use "../code/highlight" tokens bytree line_opens
 @use "./sheet" parts shown folded
 @use "./changes" => Diffs
 @use Colors: RGBA
@@ -231,13 +231,19 @@ laid(v::ChangesView, k, wide=diff_wide(v)) = get!(v.laid, (k, wide, beside(v, wi
   shown(r) = replace(r.text, '\t' => "  ")
   other, marks = Diffs.matched(h; text=shown)
   lang = lowercase(lstrip(splitext(h.file)[2], '.'))
+  # A language that tree.jl reads needs the lines around each line. The old lines are read together, and so are the new ones.
+  opens = fill('\0', length(h.rows))
+  for other_side in (bytree(lang) ? "+-" : "")
+    side = findall(r -> r.sign != other_side, h.rows)
+    opens[side] = line_opens([shown(h.rows[j]) for j in side], lang)
+  end
   texts = map(enumerate(h.rows)) do (j, r)
     chars = collect(shown(r))
     xs = zeros(length(chars) + 1)
     for (i, c) in enumerate(chars)
       xs[i+1] = xs[i] + (isascii(c) ? step : num(measure(face, string(c))))
     end
-    parts = [(t.col+1:t.col+length(t.text), t.kind) for t in tokens(String(chars), lang) if !all(isspace, t.text)]
+    parts = [(t.col+1:t.col+length(t.text), t.kind) for t in tokens(String(chars), lang, opens[j]) if !all(isspace, t.text)]
     word = findfirst(!isspace, chars)
     DiffText(chars, xs, parts, marks[j], word === nothing ? 0.0 : xs[word])
   end

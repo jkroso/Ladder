@@ -562,7 +562,7 @@ const OPENING, ENDING = "([{", ")]}"
 "What each character of line `i` is a part of: :code, :string or :comment"
 parts_of(b::Buffer, i::Int) = begin
   out = Symbol[]
-  for t in tokens(b.lines[i], shared_lang(kinds(b)[i].lang))
+  for t in tokens(b.lines[i], shared_lang(kinds(b)[i].lang), look_in_block(b, i))
     k = t.kind in (:string, :comment) ? t.kind : :code
     for _ in 1:length(t.text)
       push!(out, k)
@@ -575,11 +575,12 @@ end
 The brackets of `text` that are in its `part`: :code, :string or :comment. Each
 is the number of its character and the character, or it's nothing when there
 are none. `text` is the end of a line, after the line's first `pos` characters.
+`open` is what `tokens` needs for it.
 """
-line_brackets(text::AbstractString, lang::String, part::Symbol, pos::Int=0) = begin
+line_brackets(text::AbstractString, lang::String, part::Symbol, pos::Int=0, open::Char='\0') = begin
   any(c -> c in "()[]{}", text) || return nothing
   out = Tuple{Int,Char}[]
-  for t in tokens(text, lang)
+  for t in tokens(text, lang, open)
     k = t.kind in (:string, :comment) ? t.kind : :code
     if k == part
       for c in t.text
@@ -611,7 +612,7 @@ bracket_pair(b::Buffer) = begin
   before = :code
   after = :code
   pos = start
-  for t in tokens(code(i), lang_of(i))
+  for t in tokens(code(i), lang_of(i), row ? '\0' : look_in_block(b, i))
     k = t.kind in (:string, :comment) ? t.kind : :code
     n = length(t.text)
     if col > pos && col <= pos + n
@@ -629,7 +630,7 @@ bracket_pair(b::Buffer) = begin
   top, bottom = row ? (i, i) : code_span(b, i)
   top, bottom = part == :code ? (max(top, i - PAIR_REACH), min(bottom, i + PAIR_REACH)) : (i, i)
   # The characters of line `l` that are brackets of the caret's part, or nothing when it has none
-  brackets(l) = line_brackets(code(l), lang_of(l), part, start)
+  brackets(l) = line_brackets(code(l), lang_of(l), part, start, row ? '\0' : look_in_block(b, l))
   open = nothing
   closed = Char[]   # the brackets between the caret and here that close one before here
   for l in i:-1:top

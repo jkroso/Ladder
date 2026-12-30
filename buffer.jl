@@ -9,7 +9,8 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe version
 @use "./markdown" Kind Line classify front_matter reclassify looks_back
-@use "./code/highlight" left_open
+@use "./code/highlight" left_open bytree
+@use "./code/tree" Parsed isfresh parsed parse_again!
 @use "./shared" SyncDict WORKING WORKING_LOCK
 @use "./blocks/sheet" parts
 @use "./blocks/spreadsheet" moved
@@ -29,7 +30,7 @@
 export look, table_text, editable_text, text_source, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, PageCache, reset_page_cache!, Buffer, readonly, protected, isremote, web_link,
        foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
-       refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, same_chars, string_open,
+       refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, look_in_block, same_chars, string_open,
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, lines_of_file, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
@@ -529,6 +530,10 @@ end
 # lines inside it are all the colour of a string, though they have words like
 # for and end. Each line is coloured by itself, so the page keeps the quote of
 # the string that's open at the start of each line: see `string_opens`.
+#
+# C++ is read a whole block at a time, as tree.jl does it. There, what the page
+# keeps for a line is how the line reads in its block. An edit can change that
+# for any line of the block, also for one above the edit.
 
 "For the lines `lines` and their kinds `kinds`, of the version `version` of the file at `path` as `view` shows it: `at[i]` is the quote of a string in three quotes that's open at the start of line i, or '\\0'"
 struct Opens
@@ -537,7 +542,11 @@ struct Opens
   version::Int
   kinds::Vector{Line}
   at::Vector{Char}
+  quotes::Vector{Char}                # the same, but '\0' on each line of `blocks`
+  blocks::Vector{Tuple{Int,Parsed}}   # the first line of each block that tree.jl reads, and the block
 end
+Opens(path, view, version, kinds, at) = Opens(path, view, version, kinds, at, at, NO_BLOCKS)
+const NO_BLOCKS = Tuple{Int,Parsed}[]
 
 const OPENS = WeakKeyDict{Buffer,Opens}()
 
@@ -549,15 +558,18 @@ For each line of `b`, the quote of a string in three quotes that's open at the
 start of the line, like the middle of a docstring, or '\\0'. A code block of a
 page starts with none open. After a change, it's worked out again from the
 first line that changed, until a line after the change starts as it did before.
+For a line of a block that tree.jl reads, it's how the line reads in its block:
+see `line_opens` in highlight.jl.
 """
 string_opens(b::Buffer) = begin
   kept = get(OPENS, b, nothing)
-  kept !== nothing && kept.version == b.version && kept.path == b.path && kept.view == b.view && return kept.at
+  kept !== nothing && kept.version == b.version && kept.path == b.path && kept.view == b.view &&
+    all(((_, p),) -> isfresh(p), kept.blocks) && return kept.at
   # What was worked out for another file, or for another view of this one, is no help
   kept !== nothing && (kept.path != b.path || kept.view != b.view) && (kept = nothing)
   lines, ks = b.lines, kinds(b)
   n = length(lines)
-  was = kept === nothing ? Char[] : kept.at
+  was = kept === nothing ? Char[] : kept.quotes
   m = length(was)
   change = if kept === nothing
     nothing
@@ -589,8 +601,46 @@ string_opens(b::Buffer) = begin
     end
     q = leaves_open(lines[i], ks[i], q)
   end
-  OPENS[b] = Opens(b.path, b.view, b.version, ks, at)
+  blocks = tree_blocks(lines, ks, kept === nothing ? NO_BLOCKS : kept.blocks, n - m)
+  quotes = at
+  if !isempty(blocks)
+    at = copy(quotes)
+    for (first, p) in blocks
+      copyto!(at, first, p.looks, 1, length(p.looks))
+    end
+    # As above, the vector from before is shared while nothing in it changed
+    kept !== nothing && length(kept.at) == n && same_chars(at, 1, kept.at, 1, n) && (at = kept.at)
+  end
+  OPENS[b] = Opens(b.path, b.view, b.version, ks, at, quotes, blocks)
   at
+end
+
+"How line `i` of `b` reads in its block, for a language that tree.jl reads, or '\\0' for a line of any other"
+look_in_block(b::Buffer, i::Int) = (l = kinds(b)[i]; l.kind == Kind.code && bytree(shared_lang(l.lang)) ? string_opens(b)[i] : '\0')
+
+"""
+The blocks of the lines `lines` that tree.jl reads: the first line of each, and
+the block. `ks` are the lines' kinds. A block of `was`, the blocks before an
+edit that added `shift` lines, is read again only where it changed.
+"""
+tree_blocks(lines::Vector{String}, ks::Vector{Line}, was::Vector{Tuple{Int,Parsed}}, shift::Int) = begin
+  out, was = NO_BLOCKS, copy(was)
+  i, n = 1, min(length(ks), length(lines))
+  while i <= n
+    l = ks[i]
+    l.kind == Kind.code || (i += 1; continue)
+    j = i
+    while j < n && ks[j+1].kind == Kind.code && ks[j+1].lang == l.lang; j += 1 end
+    lang = shared_lang(l.lang)
+    if bytree(lang)
+      k = findfirst(((first, _),) -> first == i || first == i - shift, was)
+      p = k === nothing ? parsed(view(lines, i:j), lang) : parse_again!(popat!(was, k)[2], view(lines, i:j), lang)
+      out === NO_BLOCKS && (out = Tuple{Int,Parsed}[])
+      p === nothing || push!(out, (i, p))
+    end
+    i = j + 1
+  end
+  out
 end
 
 "True when the `n` characters of `a` from `i` are the ones of `b` from `j`. It compares them as memory, which is quick for the lines of a long file."

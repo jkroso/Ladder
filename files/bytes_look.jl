@@ -23,7 +23,7 @@
 
 @use "github.com/jkroso/Prospects.jl" ["Enum" @Enum]
 @use "github.com/jkroso/UI.jl" px
-@use "../code/highlight" tokens left_open
+@use "../code/highlight" tokens left_open bytree line_opens
 @use "../base" exports...
 
 export ByteKind, ByteFacts, byte_facts, byte_kind, kind_colour, byte_flow, byte_pitch, char_bytes, lines_from, tone_more!, all_toned
@@ -83,6 +83,7 @@ mutable struct ByteFacts
   lang::String
   done::Int
   open::Char
+  opens::Vector{Char}     # how each line reads among the others, for a language that tree.jl reads: see `line_opens`
 end
 
 """
@@ -118,7 +119,7 @@ read_facts(b::Buffer, kept::Union{ByteFacts,Nothing}) = begin
   end
   toned = kept === nothing ? Dict{Tuple{String,Char},Tuple{Vector{Symbol},Char}}() : kept.toned
   facts = ByteFacts(b.version, b.view, data, kinds, starts, spans, Symbol[], Int[], UnitRange{Int}[], nothing, Dict{Int,Flow}(), nothing, toned,
-                    SubString{String}[], "", 0, '\0')
+                    SubString{String}[], "", 0, '\0', Char[])
   # After a byte changes, each character keeps its colour until its line is read again, so nothing flashes
   tone!(facts, b.path, s, kept !== nothing && length(kept.tones) == n ? kept.tones : nothing)
 end
@@ -161,6 +162,7 @@ tone!(facts::ByteFacts, path, s::String, before) = begin
   (n - sound <= 3 && !any(==(ByteKind.high), view(facts.kinds, 1:sound))) || return facts
   facts.lang = shared_lang(file_lang(path))
   facts.text, facts.lines = lines_from(s)
+  bytree(facts.lang) && (facts.opens = line_opens(facts.text, facts.lang))
   facts.tones = before === nothing ? fill(:plain, n) : before
   # The lines that were read before are kept, so a change costs the reading of one line
   length(facts.toned) > 3length(facts.text) + 1000 && empty!(facts.toned)
@@ -181,7 +183,7 @@ tone_more!(facts::ByteFacts, seconds::Real) = begin
     i = facts.done + 1
     line, at = facts.text[i], facts.lines[i]
     if !isempty(line)
-      key = (String(line), facts.open)
+      key = (String(line), isempty(facts.opens) ? facts.open : facts.opens[i])
       found = get!(() -> line_tones(key[1], facts.lang, key[2]), facts.toned, key)
       len = min(length(found[1]), n - at + 1)
       if view(tones, at:at+len-1) != view(found[1], 1:len)

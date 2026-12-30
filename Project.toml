@@ -12,6 +12,8 @@ NamingConventions = "d2ef9726-cd01-476d-83ec-59819e6084ab"
 SQLite = "0aa819cd-b072-5ff4-a722-6bc24af294d9"
 Skia = "d59498f3-381e-4841-a765-4609d464ae1b"
 Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
+tree_sitter_cpp_jll = "db96dd59-cc3e-5205-9518-9f32d21f88e9"
+tree_sitter_jll = "695101d5-1b81-5434-9529-70430e482717"
 
 [extras]
 Skia_jll = "775d8421-ae54-5f59-bb96-f071f11d00ce"

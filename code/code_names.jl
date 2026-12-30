@@ -26,7 +26,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of
 @use "../markdown" Kind Line words MATTER TOML_MATTER MATH
-@use "./highlight" tokens
+@use "./highlight" tokens bytree hasnames
 @use "../blocks/sheet" parts shown
 @use "../base" exports...
 @use "../files/file_view" exports...
@@ -74,12 +74,12 @@ shared_lang(lang) = (l = lowercase(lang); l in JULIA || (haskey(BLOCKS, l) && in
 
 const NO_LINE_NAMES = Tuple{String,Int}[]
 
-"Extract `(name, col)` pairs from one code line `text` in language `lang`"
-line_names(text::String, lang::String) = begin
+"Extract `(name, col)` pairs from one code line `text` in language `lang`. `open` is what `tokens` needs for the line."
+line_names(text::String, lang::String, open::Char='\0') = begin
   isempty(text) && return NO_LINE_NAMES
   out = Tuple{String,Int}[]
-  for t in tokens(text, lang)
-    t.kind in (:plain, :call, :type) || continue
+  for t in tokens(text, lang, open)
+    hasnames(t, lang) || continue
     tt = t.text
     ascii_tt = isascii(tt)
     for m in eachmatch(NAME, tt)
@@ -96,6 +96,7 @@ mutable struct PageNamesCache
   ks::Vector{Line}
   per_line::Vector{Vector{Tuple{String,Int}}}
   found::Dict{String,Vector{Pos}}
+  opens::Union{Nothing,Vector{Char}}   # how each line reads in its block, for a language that tree.jl reads: see `string_opens`
 end
 
 "Each name in the page's code of the language `lang`, with the places it's written: a line and a column"
@@ -115,6 +116,8 @@ page_names(e, lang) = begin
     l = @inbounds ks[i]
     l.kind == Kind.code && !no_names(l.lang) && shared_lang(l.lang) == lang
   end
+  opens = bytree(lang) ? string_opens(b) : nothing
+  names(i) = wants(i) ? line_names(lines[i], lang, opens === nothing ? '\0' : opens[i]) : NO_LINE_NAMES
   if prev isa PageNamesCache
     old_lines = prev.lines
     old_per = prev.per_line
@@ -132,6 +135,14 @@ page_names(e, lang) = begin
     elseif !is_md && n > 0 && m > 0 && ks[1] != old_ks[1]
       head = tail = 0
     end
+    if opens !== nothing && opens !== prev.opens
+      # An edit can make a comment of lines that it didn't change
+      was = prev.opens
+      k = findfirst(k -> opens[k] != was[k], 1:head)
+      k === nothing || (head = k - 1)
+      k = findfirst(k -> opens[n-k+1] != was[m-k+1], 1:min(tail, n - head, m - head))
+      k === nothing || (tail = k - 1)
+    end
     if n == m && head == n
       prev.version = b.version
       return prev.found
@@ -140,7 +151,7 @@ page_names(e, lang) = begin
     if n == m && head + tail == n - 1
       i = head + 1
       old_entries = old_per[i]
-      new_entries = wants(i) ? line_names(lines[i], lang) : NO_LINE_NAMES
+      new_entries = names(i)
       if old_entries != new_entries
         found = prev.found
         for (nm, _) in old_entries
@@ -160,18 +171,19 @@ page_names(e, lang) = begin
       old_lines[i] = lines[i]
       prev.version = b.version
       prev.ks = is_md ? ks : prev.ks
+      prev.opens = opens
       return prev.found
     end
     per_line = Vector{Vector{Tuple{String,Int}}}(undef, n)
     head > 0 && copyto!(per_line, 1, old_per, 1, head)
     tail > 0 && copyto!(per_line, n - tail + 1, old_per, m - tail + 1, tail)
     for i in head+1:n-tail
-      @inbounds per_line[i] = wants(i) ? line_names(lines[i], lang) : NO_LINE_NAMES
+      per_line[i] = names(i)
     end
   else
     per_line = Vector{Vector{Tuple{String,Int}}}(undef, n)
     for i in 1:n
-      @inbounds per_line[i] = wants(i) ? line_names(lines[i], lang) : NO_LINE_NAMES
+      per_line[i] = names(i)
     end
   end
   found = Dict{String,Vector{Pos}}()
@@ -182,7 +194,7 @@ page_names(e, lang) = begin
       push!(get!(() -> Pos[], found, nm), (i, col))
     end
   end
-  pc.page_names = (lang, PageNamesCache(b.version, copy(lines), is_md ? ks : (n > 0 ? Line[ks[1]] : Line[]), per_line, found))
+  pc.page_names = (lang, PageNamesCache(b.version, copy(lines), is_md ? ks : (n > 0 ? Line[ks[1]] : Line[]), per_line, found, opens))
   found
 end
 
@@ -254,8 +266,8 @@ code_offered(e) = begin
   # What's after a dot is a part of a value, and the page doesn't know the parts of a value
   start > 0 && chars[start] == '.' && return nothing
   # Not in a string or a comment, and not for a word of the language
-  for t in tokens(b.lines[i], lang)
-    t.col < col <= t.col + length(t.text) && t.kind in (:string, :comment, :keyword, :number) && return nothing
+  for t in tokens(b.lines[i], lang, look_in_block(b, i))
+    t.col < col <= t.col + length(t.text) && t.kind in (:string, :comment, :keyword, :number) && !hasnames(t, lang) && return nothing
   end
   typed = lowercase(String(chars[start+1:col]))
   found = Tuple{Int,Int,Int,String}[]   # how well it fits, where it's from, how far away it is, and the name

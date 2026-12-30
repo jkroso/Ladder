@@ -27,7 +27,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon drag_window! TextInput click_starts! click_ends!
 @use "../markdown" words
-@use "../code/highlight" tokens left_open
+@use "../code/highlight" tokens line_opens
 @use "../blocks/sheet" parts shown
 @use "../blocks/spreadsheet" moved
 @use "../merge" changes
@@ -2427,13 +2427,12 @@ gone_now(e) = (g = state_of(e, DiffState).gone; g !== nothing && g.layout === e.
 
 "The lines `lines` that went from the file: red rows each `lh` tall, with the colours of code in the file's language"
 gone_rows(e, lines, lh) = begin
-  lang, open, size = file_lang(e.buf.path), '\0', code_size(e)
+  lang, size = file_lang(e.buf.path), code_size(e)
   face(kind) = Face(codefont(), kind == :comment ? codeslant() : codestyle(), size, kind == :plain ? colours.ink : getfield(colours, kind), false)
   rows = Any[]
-  for l in lines
-    text = replace(l, '\t' => " "^e.indent)
+  texts = [replace(l, '\t' => " "^e.indent) for l in lines]
+  for (text, open) in zip(texts, line_opens(texts, lang))   # a docstring of several lines goes on in the next line
     parts = [p for t in tokens(text, lang, open) if !isempty(t.text) for p in spared(t.text, face(t.kind))]
-    open = left_open(text, lang, open)   # a docstring of several lines goes on in the next line
     push!(rows, Row(width(grow=grow), height(lh), clip=true, background(RGBA(git_colour(:deleted), 0.13)), parts...))
   end
   Column(width(grow=grow), Alignment.Start, name="Gone", rows...)

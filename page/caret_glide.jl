@@ -243,7 +243,6 @@ paint_key(d::Document, ui::ConcreteRect) = begin
   line_rect = doc_line_band(e, 0px, b.caret[1])
   sheet_geom = doc_sheet_geom(e, b.caret[1])
   ks_id = objectid(kinds(b))
-  opens_id = b.view == :code ? objectid(string_opens(b)) : UInt(0)
   (env=(objectid(b), b.path, b.view, b.reading, b.plain,
         e.width, e.theme, e.look, e.spill, sideways(e), e.shade, e.numbers, e.guide,
         e.spelling, SPELL_EPOCH[], win_focus, ghost, win_mouse, win_keys,
@@ -254,13 +253,24 @@ paint_key(d::Document, ui::ConcreteRect) = begin
    anchor=b.anchor,
    has_pair=has_pair,
    ks_id=ks_id,
-   opens_id=opens_id,
+   opens=Same(string_opens(b)),
    line_rect=line_rect,
    sheet_geom=sheet_geom,
    scroll=e.scroll.offset,
    caret_on=caret_on,
    caret_rect=caret_rect,
    glide_t=moving ? now : 0.0)
+end
+
+"What two keys share when they hold the same thing, which isn't compared part by part"
+struct Same{T}
+  it::T
+end
+
+"True when the lines of a file but line `i` have the colours that they had: `was` and `now` are what `string_opens` gave"
+same_colours(was, now, i::Int) = was === now || begin
+  a, b = was.it, now.it
+  length(a) == length(b) && same_chars(a, 1, b, 1, i - 1) && same_chars(a, i + 1, b, i + 1, length(a) - i)
 end
 
 paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
@@ -297,7 +307,7 @@ paint_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
   # Line-scoped dirty rects for collapsed-caret moves, caret glides, and single-line edits without height/scroll/syntax shifts
   (prev.scroll == cur.scroll && prev.caret == prev.anchor && cur.caret == cur.anchor &&
    !prev.has_pair && !cur.has_pair && prev.nlines == cur.nlines &&
-   prev.ks_id == cur.ks_id && prev.opens_id == cur.opens_id &&
+   prev.ks_id == cur.ks_id && same_colours(prev.opens, cur.opens, cur.caret[1]) &&
    prev.line_rect !== nothing && cur.line_rect !== nothing) || return nothing
   e = editor(d)
   b = e.buf

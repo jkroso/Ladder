@@ -13,13 +13,20 @@
 # or a comment, is a character, as the quote of a string in three quotes is for
 # the other languages.
 #
+# C, C++ and Arduino's language are read a whole block at a time, by the parser
+# tree-sitter: see tree.jl. `line_opens` gives what `tokens` needs for each line.
+#
 # A language that has no reader here, like Ruby, Lua or a Makefile, gets the
 # colours that the syntax definitions of KDE's editor Kate give it: see kate.jl.
 
 @use "./kate" kate_line iskate
+@use "./tree" istree islook line_looks look_marks lone_marks
+
+"True when tree.jl colours the language `name`. A reader that an extension gave the name comes first: see `register_language!`."
+bytree(name) = istree(name) && !haskey(LANGUAGES, lowercase(name))
 
 "True when kate.jl colours the language `name`: when it has a definition there and no reader here"
-bykate(name) = !haskey(LANGUAGES, lowercase(name)) && iskate(name)
+bykate(name) = !haskey(LANGUAGES, lowercase(name)) && !istree(name) && iskate(name)
 
 """
 True when a line of the language `name` can leave something open whatever its
@@ -62,6 +69,7 @@ const RUST = Language("""as async await break const continue crate dyn else enum
                          mod move mut pub ref return static struct trait type unsafe use where while""",
                       "true false self Self None Some Ok Err", quotes="\"", chars=true, bang=true)
 
+# Go, Java, Swift, Kotlin, C# and Zig share the words of all of them
 const C = Language("""auto break case catch class const continue default defer delete do else enum extern final for
                       func go goto if import inline interface map namespace new package private protected public
                       range return sizeof static struct switch template throw try typedef union using var virtual
@@ -83,7 +91,7 @@ const JSONC = Language("", "true false null Infinity NaN")   # JSON with comment
 const LANGUAGES = Dict{String,Language}()
 for (names, language) in ("julia jl ui" => JULIA, "python py" => PYTHON,
                           "javascript js jsx mjs cjs typescript ts tsx" => JAVASCRIPT, "rust rs" => RUST,
-                          "c cpp c++ cc h hpp go java swift kotlin kt csharp cs zig" => C,
+                          "go java swift kotlin kt csharp cs zig" => C,
                           "bash sh zsh shell fish" => SHELL, "sql" => SQL, "json jsonl ndjson yaml yml toml" => DATA,
                           "jsonc json5" => JSONC)
   for name in split(names)
@@ -547,6 +555,7 @@ resolve_dispatch(name::String) = get!(DISPATCH, name) do
   iscut(name) && return :cut
   isshell(name) && return :shell
   iscss(name) && return :css
+  bytree(name) && return :tree
   bykate(name) && return :kate
   get(LANGUAGES, lowercase(name), nothing)
 end
@@ -554,7 +563,9 @@ end
 """
 The parts of one line of code written in the language named `name`. `open` is
 the quote of a string in three quotes that a line above left open, like the
-middle of a docstring, or '\\0' when there's none: see `left_open`.
+middle of a docstring, or '\\0' when there's none: see `left_open`. For a
+language that tree.jl reads, it's how the line reads in its block: see
+`line_opens`. With '\\0', the line is read by itself.
 """
 tokens(text::AbstractString, name::AbstractString, open::Char='\0') = first(read_line(text, name, open))
 
@@ -565,10 +576,36 @@ open at its start. A line with no three quotes leaves things as they were, so
 for most lines this is quick. For HTML, CSS, Less and SCSS it's what the line
 leaves open: see "HTML" and "CSS, Less and SCSS".
 So it is for a session of Julia's REPL and for a shell: see "what Julia's REPL
-shows" and "shells".
+shows" and "shells". A line of a language that tree.jl reads leaves nothing
+open, as `line_opens` reads all the lines of a block at once.
 """
 left_open(text::AbstractString, name::AbstractString, open::Char='\0') =
-  stateful(name) || occursin("\"\"\"", text) || occursin("'''", text) ? last(read_line(text, name, open, false)) : open
+  stateful(name) || occursin("\"\"\"", text) || occursin("'''", text) ? last(read_line(text, name, open, false)) :
+  islook(open) ? '\0' : open
+
+"""
+True when the part `t` of code in the language `name` holds names that the code
+gives to things. tree.jl gives a constant like LED_PIN the colour of a number,
+and it's a name too.
+"""
+hasnames(t::Token, name::AbstractString) = t.kind in (:plain, :call, :type) ||
+  t.kind == :number && bytree(name) && occursin(r"^[\p{L}_]", t.text) && t.text ∉ ("true", "false", "nullptr", "NULL", "this")
+
+"""
+What `tokens` needs for each of the lines `lines`, which follow each other in
+code of the language `name`: what's open at its start. For a language that
+tree.jl reads, it's how the line reads among these lines. `open` is what's open
+at the first line.
+"""
+line_opens(lines, name::AbstractString, open::Char='\0') = begin
+  bytree(name) && return line_looks(lines, name)
+  out = Char[]
+  for l in lines
+    push!(out, open)
+    open = left_open(l, name, open)
+  end
+  out
+end
 
 "The parts of the line `text`, and what `left_open` says of it"
 read_line(text, name, open, want_tokens::Bool=true) = begin
@@ -620,6 +657,11 @@ read_line(text, name, open, want_tokens::Bool=true) = begin
     # Nothing open, '\0', is the same as being among the rules
     left = css!(marks, chars, 1, length(chars), open in CSS_OPENS ? open : IN_STYLE, Symbol(lowercase(name)))
     return (want_tokens ? marked(chars, marks) : Token[], left == IN_STYLE ? '\0' : left)
+  elseif mode === :tree
+    want_tokens || return (Token[], '\0')
+    text isa String || (text = String(text))
+    marks = @something(look_marks(open, length(text)), lone_marks(text, name))
+    return (isascii(text) ? marked_ascii(text, marks) : marked(collect(text), marks), '\0')
   elseif mode === :kate
     marks, left = kate_line(text, name, open)
     want_tokens || return (Token[], left)
@@ -1660,4 +1702,4 @@ marked(chars, marks) = begin
   out
 end
 
-export Token, Language, tokens, left_open, register_language!
+export Token, Language, tokens, left_open, line_opens, bytree, hasnames, register_language!

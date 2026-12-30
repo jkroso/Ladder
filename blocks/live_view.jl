@@ -19,7 +19,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe reuse! carry! detach! window_of with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Icon STLViewer Mesh load! AudioPlayer VideoPlayer pause! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/abstract" adopt_theme! DESCRIBING
-@use "../code/highlight" tokens left_open
+@use "../code/highlight" tokens line_opens
 @use "./sheet" parts shown
 @use "./calc_async" CalcSlot calc_slot! calc_run! calc_reset! CALC_GEN safe_same
 @use "../page/page_async" wake_page!
@@ -918,12 +918,12 @@ end
 
 
 
-"For each line of a file's text, the quote of a docstring that's open at its start, or '\\0', worked out once for each FileText"
+"What the colours of each line of a file's text need, as `line_opens` gives it, worked out once for each FileText"
 const TEXT_OPENS = WeakKeyDict{FileText,Vector{Char}}()
 
 "The text of a file. `lang` is the end of the file's name, like jl."
 textview(t::FileText, lang) = begin
-  at = get!(() -> (q = '\0'; [(o = q; q = left_open(l, lang, q); o) for l in t.lines]), TEXT_OPENS, t)
+  at = get!(() -> line_opens(t.lines, lang), TEXT_OPENS, t)
   scrolled(i -> codeline(t.lines[i], lang, at[i]), t.scroll, length(t.lines))
 end
 

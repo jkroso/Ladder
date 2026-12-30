@@ -673,7 +673,7 @@ end
 # The libraries the app calls into. Each package that wraps a library loads all
 # of that library's files when the app starts, so many more load than are used.
 # ICU is one: Skia's package lists it, but Skia on macOS uses Apple's text APIs.
-const called = ("libskia", "libglfw", "libfontconfig", "libsqlite3")
+const called = ("libskia", "libglfw", "libfontconfig", "libsqlite3", "libtreesitter")
 
 install_name(path) = String(strip(last(split(readchomp(`otool -D $path`), '\n'))))
 links(path) = [String(first(split(strip(l)))) for l in split(readchomp(`otool -L $path`), '\n')[2:end]]

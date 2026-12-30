@@ -1481,11 +1481,19 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
           chunk_pv !== nothing && new_first <= chunk_pv.line <= new_last && return false
           true
         end
+        # True when the lines `from` to `to` of a chunk with code, now `delta` lines further on, have the colours that they
+        # had. In C++, an edit can change the colours of any line of its block, also above the edit: see `string_opens`.
+        same_opens(from::Int, to::Int, delta::Int) = begin
+          opens === nothing && (opens = string_opens(b))
+          was = prev_pl.opens
+          was !== nothing && (opens === was && delta == 0 || same_chars(opens, from + delta, was, from, to - from + 1))
+        end
         while p_cnt < nc_prev
           c = @inbounds prev_pl.chunks[p_cnt + 1]
           c_first = p_cnt == 0 ? 1 : @inbounds(prev_pl.line_ends[p_cnt]) + 1
           c_last = @inbounds(prev_pl.line_ends[p_cnt + 1])
           (c.static && c_last <= head && grid_chunk_safe(c, c_first, c_last, c_first, c_last)) || break
+          c.has_code && !same_opens(c_first, c_last, 0) && break
           p_cnt += 1
         end
         prefix_end = p_cnt == 0 ? 0 : @inbounds(prev_pl.line_ends[p_cnt])
@@ -1496,10 +1504,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
           old_last = @inbounds(prev_pl.line_ends[s_idx])
           (c.static && old_first > old_n - tail && old_first > prefix_end &&
            grid_chunk_safe(c, old_first, old_last, old_first + chunk_delta, old_last + chunk_delta)) || break
-          if c.has_code
-            opens === nothing && (opens = string_opens(b))
-            (prev_pl.opens !== nothing && @inbounds(opens[old_first + chunk_delta]) == @inbounds(prev_pl.opens[old_first])) || break
-          end
+          c.has_code && !same_opens(old_first, old_last, chunk_delta) && break
           s_idx -= 1
         end
         s_start = s_idx + 1
