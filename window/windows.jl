@@ -36,6 +36,7 @@
 @use "../image/image_view" exports...
 @use "../files/media_view" exports...
 @use "../page/page_extras" exports...
+@use "../page/caret_span" leave_caret! keep_caret!
 @use "../code/levels_view" exports...
 @use "../code/block_ladder" ladder_over lines_back_over
 @use "../agent/session" look_starting! look_drawn! look_waits close_looks! part_looks! agent_state AgentWants AgentReply SessionNote YouSaid ASKS_YOU
@@ -1233,6 +1234,7 @@ describe_window(e::Editor) = begin
   # order, and its line says what it must come before or after. Work with no order has no line here: its own file
   # adds it with `each_frame!`, and `frame_ticks!` does it. See additions.jl.
   side_tick!(e)   # first: the side menu of this frame, and how wide it is. All that asks how wide the page is comes after it.
+  leave_caret!(e)   # a scroll of yours since the last frame: before all that scrolls the page or moves the caret
   win = window_of(e)
   if win !== nothing && e.applied != look_key(e)
     set_dark!(win, look_key(e) == :night)
@@ -1313,6 +1315,7 @@ describe_window(e::Editor) = begin
   hold === nothing || (e.scroll.offset = max(0px, item(e, hold[1]).top - hold[2]))
   e.reveal && (reveal!(e); e.reveal = false)
   reveal_part!(e)   # the caret of a part of another page that has the keyboard
+  keep_caret!(e)    # for the next frame's `leave_caret!`: after all that scrolls the page or moves the caret
   # The window is drawn again as soon as a key or the mouse does something, so
   # typing shows without waiting for a frame that was already under way. Between
   # times it only wakes to blink the caret.

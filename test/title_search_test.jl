@@ -407,7 +407,7 @@ end
   @test [x.title for x in K.focus_parts(e)] == ["Runs"]
 end
 
-@testset "when the caret is scrolled out of the window, the path follows the line that you're reading" begin
+@testset "when you scroll the page, the path follows the line that you're reading" begin
   words(n) = join(("Line $i of some words.\n" for i in 1:n), "\n")
   long = made(joinpath(dir, "long.md"), "# Top\n\n$(words(40))\n## First\n\n$(words(40))\n### Deep\n\n$(words(40))\n## Last\n\n$(words(40))")
   K.open!(e, long); frames()
@@ -437,7 +437,7 @@ end
   @test showing(K.TS_KEY) && parts() == ["Top", "Last"]
   key(Keys.escape); frames()
   @test parts() == ["Top", "First", "Deep"]
-  # Once the caret is in the window again, the path shows its place
+  # Back at the top of the page, the path shows the top's place
   e.scroll.offset = 0px; frames(4)
   @test parts() == ["Top"]
 end
@@ -474,7 +474,7 @@ end
   middle_off(x) = (t = rect(e.nodes[:title]); (x[2][1][1] + sum(x[2][end-1])) / 2 - K.num(t.left + t.width / 2))
   @test middle_off(wide[1]) < -20
   # The caret on a component, then in the page's words, doesn't move them either
-  caret!(line("x = 1")); e.scroll.offset = K.px(K.top_of_line(e, line("### Deep")) - 200); frames(4)
+  e.scroll.offset = K.px(K.top_of_line(e, line("### Deep")) - 200); caret!(line("x = 1")); frames(2)
   @test titles() == ["Top", "First", "Deep", "Sheet"] && places() == wide[1][2]
   # With more room, the folders and the name are in the middle of the bar, where the name is without the path
   b.caret = b.anchor = (1, 0)

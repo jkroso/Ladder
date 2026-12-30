@@ -32,7 +32,7 @@
 @use "./recall" exports...
 @use "./pointing" exports...
 @use "../window/showed_before" note_place!
-@use "../page/caret_span" caret_span
+@use "../page/caret_span" caret_span caret_left
 @use "../markdown" Kind words
 
 export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
@@ -55,7 +55,7 @@ export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_r
        MODEL_GAP, pane_mode, mode_words, has_modes, mode_wide, buttons_wide, MODE_GAP, pane_mode!, next_mode!,
        MODE_MENU, MODE_MENU_W, ModeMenu, ModeMenuRow, choose_mode!, one_line, solid_on_glass, send_button, send_opens!, send_face, section_now, section_in_view, OUTLINE_STEP,
        OUTLINE_ROW, OUTLINE_LINE_X, OUTLINE_GAP, READ_AT, WORDS_A_MINUTE, OUTLINE_GLIDE, OutlineLine, outline_line,
-       PageGlide, read_lead, read_through, dot_at, caret_seen, line_read, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
+       PageGlide, READ_FOOT, read_lead, read_through, read_to, lowest_top, dot_at, caret_seen, line_read, page_seen, last_up_to, top_of_line, page_end_y, reading_place, reading_now, words_left, time_left,
        line_depth, outline_points, point_along, scroll_place, glide_target, set_scroll!, glide_page!, page_glide_tick!,
        outline_follows!, outline_shows,
        widen_for_agent!, narrow_from_agent!, agent_mode!, mode_shown!, end_agent_session!, CHAT_WIDE, PAGE_TALK,
@@ -2862,10 +2862,15 @@ end
 # glides the page to it.
 #
 # You read `READ_AT` under the top of the window, where a click puts a
-# heading, and the outline marks the section there, even on the last window
-# of the page. While the window shows the caret, it marks the caret's section:
-# see `dot_at`. The time left counts from a place that goes down faster than
-# the page on its last window, so at the foot of the page all of it is read.
+# heading, and the outline marks the section there. The last sections of a page
+# can't come up to the top of the window. So near the foot of the page the
+# place goes down the window as you scroll, and at the foot it's at the page's
+# end: see `read_through`. The dot, the time left, the path in the top bar and
+# what the agent is told all use this one place.
+#
+# When you click or type in the page, the dot goes to the caret instead, while
+# the window shows it. When you then scroll, it goes back to where you read:
+# see `dot_at`.
 
 const OUTLINE_STEP = 12px       # how far in each level of the outline is
 const OUTLINE_ROW = 28px        # how tall a row of the outline is
@@ -2879,6 +2884,7 @@ const OUTLINE_DOT_ROOM = 5.5    # px: the line stops this far from the dot's mid
 const OUTLINE_AHEAD = 0.1       # how much of the ink's colour the line has where you haven't read yet
 const OUTLINE_READ = 0.4        # and where you have: the line stays faint, and the dot shows where you are
 const READ_AT = 28px            # how far under the top of the window you read: a click on a row puts its heading there, with the blank line over it
+const READ_FOOT = 1/3           # the place where you read goes down to the page's end in the last of the page's scroll, this much of the window's height
 const WORDS_A_MINUTE = 230      # how fast a person reads, as the word count reckons it
 const OUTLINE_GLIDE = 0.45      # seconds that the page takes to glide to a heading
 
@@ -2925,17 +2931,20 @@ end
 read_lead(tall) = min(num(READ_AT), tall)
 
 """
-How far down the page you've read, in px, for the time that the rest takes,
-when the top of the window is `top` px down the page, the window is `tall` px
-tall and its top can go `reach` px down the page. It's `READ_AT` under the
-top, but on the last window of the page it goes down faster than the page
-does, so at the foot of the page all of it is read.
+How far down the page you read, in px, when the top of the window is `top` px
+down the page and can go down to `lowest`, the window is `tall` px tall, and
+the page's words end at `ends`. It's `READ_AT` under the top of the window.
+In the last `READ_FOOT` of a window that the page scrolls, it goes down faster
+than the page does, so at the foot of the page it's at the end of the words.
+At the top of the page it's always near the top of the window, also when the
+page scrolls less than that.
 """
-read_through(top, tall, reach) = begin
-  lead = read_lead(tall)
-  room = tall - lead                # on the last window of the page, the place goes down this much more than the page does
-  left = max(0.0, reach - top)      # how much further the window can go
-  room <= 0 || left >= room ? top + lead : top + lead + room * (1 - left / room)^2
+read_through(top, tall, lowest, ends) = begin
+  at = top + read_lead(tall)
+  room = ends - lowest - read_lead(tall)   # how far from the words' end it would be at the foot of the page
+  run = min(READ_FOOT * tall, lowest)      # how much of the scroll it goes down faster in
+  left = max(0.0, lowest - top)            # how much further the window can go
+  room <= 0 || left >= run ? at : at + room * (1 - left / run)^2
 end
 
 "The place in `list` of the last thing whose `key` is `x` or less, or 0. The keys go up along the list."
@@ -2966,16 +2975,24 @@ page_end_y(e) = begin
   num(PAGE_TOP + it.top + it.tall)
 end
 
-"""
-How far down the page of `e` you're reading, how far down it the top of each
-of `entries` is, and how far down it its words end, in px. You read
-`READ_AT` under the top of the window. Nothing while the page isn't laid out
-yet.
-"""
-reading_place(e, entries) = begin
+"How far down the page of `e` you read (see `read_through`), and how far down it its words end, in px. Nothing while the page isn't laid out yet."
+read_to(e) = begin
   seen = page_seen(e)
   seen === nothing && return nothing
   top, tall, reach = seen
+  ends = html_shown(e) ? reach + tall : page_end_y(e)
+  (read_through(top, tall, lowest_top(e), ends), ends)
+end
+
+"""
+How far down the page of `e` you're reading, how far down it the top of each
+of `entries` is, and how far down it its words end, in px: see `read_to`.
+Nothing while the page isn't laid out yet.
+"""
+reading_place(e, entries) = begin
+  place = read_to(e)
+  place === nothing && return nothing
+  at, ends = place
   kept = get(e.nodes, :outline_rows, nothing)
   tops = if html_shown(e)
     t = html_outline(e)[2]
@@ -2992,7 +3009,7 @@ reading_place(e, entries) = begin
   else
     Float64[top_of_line(e, x.line) for x in entries]
   end
-  (top + read_lead(tall), tops, reach + tall)
+  (at, tops, ends)
 end
 
 """
@@ -3011,6 +3028,9 @@ page_seen(e) = begin
   (num(e.scroll.offset), tall, max(0.0, page_end_y(e) - tall))
 end
 
+"How far down the page of `e` the top of the window can go, in px: to the foot of the page, with the room under its last words"
+lowest_top(e) = html_shown(e) ? Browsers.reach(html_browser(html_part(e))) : max(0.0, num(e.scroll.content_height - e.scroll.viewport))
+
 """
 Which of the places `tops` you're reading at `at`, and how much of it you've
 read: the last that starts at `at` or over it, or the first while you're over
@@ -3027,35 +3047,38 @@ end
 """
 How far down the page of `e` the caret is, or the part that the caret picks,
 in px, while the window shows any of it, or while the page glides to it after
-a click on a row of the outline. Nothing while it's out of the window, and on
-a page with no caret, like one that HTML makes.
+a click on a row of the outline. Nothing once you've scrolled the page since
+the caret last moved, while it's out of the window, and on a page with no
+caret, like one that HTML makes.
 """
 caret_seen(e) = begin
   b = e.buf
   (html_shown(e) || b.view == :file || caretless(b) || isempty(e.layout)) && return nothing
+  glides = state_of(e, PageGlide).line != 0
+  !glides && caret_left(e) && return nothing
   top, bottom = map(y -> num(PAGE_TOP + y), caret_span(e))
   from, tall = num(e.scroll.offset), num(e.scroll.viewport)
-  state_of(e, PageGlide).line != 0 || (bottom > from && top < from + tall) ? top : nothing
+  glides || (bottom > from && top < from + tall) ? top : nothing
 end
 
 """
 Where the outline's dot is, in px down the page of `e`, when you read at `at`:
-at the caret while the window shows it (see `caret_seen`), and otherwise at
-`at`. A click on a row of the outline puts the caret on its heading, so the
-dot goes there as the page glides.
+at the caret after you click or type there (see `caret_seen`), and at `at`
+once you scroll. A click on a row of the outline puts the caret on its
+heading, so the dot goes there as the page glides.
 """
 dot_at(e, at) = something(caret_seen(e), at)
 
 """
-The line of the text of `e` that you're reading, `READ_AT` under the top of
-the window, for the path in the top bar. Nothing while the window shows the
-caret, since the path shows the caret's place then, as the outline's dot does,
-and nothing while the page isn't laid out yet.
+The line of the text of `e` that you're reading (see `read_through`), for the
+path in the top bar. Nothing while the outline's dot is at the caret, since
+the path shows the caret's place then too, and nothing while the page isn't
+laid out yet.
 """
 line_read(e) = begin
   a = e.layout
   (isempty(a) || e.scroll.viewport <= 0px || caret_seen(e) !== nothing) && return nothing
-  y = px(num(e.scroll.offset) + read_lead(num(e.scroll.viewport)) + 0.5) - PAGE_TOP
+  y = px(read_to(e)[1] + 0.5) - PAGE_TOP
   k = a isa FileLayout ? file_row(a, y) : a isa PageLayout ? page_row(a, y) : last_up_to(it -> it.top, a, y)
   clamp(a[clamp(k, 1, length(a))].first, 1, length(e.buf.lines))
 end
@@ -3176,17 +3199,16 @@ end
 
 "What the outline's head says of the time that the rest of the page of `e` takes to read, and whether you've read all of it: nothing for a page that isn't words, or isn't laid out yet"
 time_left(e) = begin
-  seen = page_seen(e)
-  seen === nothing && return nothing
-  top, tall, reach = seen
-  at = read_through(top, tall, reach)
+  place = read_to(e)
+  place === nothing && return nothing
+  at, ends = place
   n = words_left(e, at)
   n === nothing && return nothing
   all = words_left(e, -Inf)
   all == 0 && return nothing   # a page with no words yet takes no time
   # A page that fits in the window shows all of it at once
-  reach > 0 || return ("$(max(1, round(Int, all / WORDS_A_MINUTE))) min read", false)
-  n == 0 || at >= reach + tall - 0.5 ? ("Finished", true) : ("$(max(1, round(Int, n / WORDS_A_MINUTE))) min left", false)
+  page_seen(e)[3] > 0 || return ("$(max(1, round(Int, all / WORDS_A_MINUTE))) min read", false)
+  n == 0 || at >= ends - 0.5 ? ("Finished", true) : ("$(max(1, round(Int, n / WORDS_A_MINUTE))) min left", false)
 end
 
 """
@@ -3201,7 +3223,7 @@ inputs(o::OutlinePane) = begin
   b = e.buf
   (objectid(b), b.path, b.view, b.version, b.caret, b.anchor, b.reading, b.fixed,
    block_selection(b), picked(b), hash(o.folded), objectid(e.layout),
-   e.scroll.offset, e.scroll.viewport, o.scroll.offset, o.scroll.viewport,
+   e.scroll.offset, e.scroll.viewport, e.scroll.content_height, caret_left(e), o.scroll.offset, o.scroll.viewport,
    right_w(e), window_size(e)[2], agent_shows(e), e.theme, e.look,
    colours.ink, colours.dim, colours.string)
 end

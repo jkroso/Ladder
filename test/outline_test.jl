@@ -6,9 +6,11 @@
 
 @use Test: @test, @testset
 @use "../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
+@use "../page/caret_span" caret_span
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse onscroll
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
+@use GeometryBasics: Vec2
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -41,7 +43,7 @@ K.state_of(e, K.TabsState).files = true   # the tab of the file that shows holds
 e.panel = true   # the sidebar is open, with no slide
 const W = 1200
 const w = Window(e, size=(W * px, 800px))
-const (; frames, click, shot) = drive(w, frames=3)
+const (; frames, click, key, shot) = drive(w, frames=3)
 frames()
 
 flat(r, out=Any[]) = (push!(out, r); try foreach(c -> flat(c, out), r.children) catch end; out)
@@ -123,7 +125,14 @@ end
   @test K.top_of_line(e, brushes.line) - K.num(e.scroll.offset) ≈ K.num(K.READ_AT)
 end
 
-@testset "While the window shows the caret, the outline's dot is at it, and else where you read" begin
+"Turn the wheel over the page so that it goes `by` px further down, as far as it goes, and draw a few frames"
+wheel(by) = begin
+  w.mouse = typeof(w.mouse)(K.text_left(e) + 40px, 400px)
+  onscroll(w, Vec2{px}(0px, px(-by / 30)), true)
+  frames(3)
+end
+
+@testset "When the caret moves, the outline's dot goes to it, and when you scroll it's where you read" begin
   now() = only(r.title for r in rows() if r.now)
   b = e.buf
   b.reading = false
@@ -147,7 +156,53 @@ end
   b.reading = false
 end
 
-@testset "At the foot of the page, the outline's dot is at the section at the window's top, not at the page's end" begin
+@testset "A scroll takes the dot from a caret that the window still shows, and a click or a key brings it back" begin
+  now() = only(r.title for r in rows() if r.now)
+  b = e.buf
+  b.reading = false
+  # The caret is near the bottom of the window, in Brushes, and the top of the window is in Paint
+  first_line = findfirst(startswith("Line 1 of the brushes"), b.lines)
+  e.scroll.offset = 0px
+  frames(2)
+  b.caret = b.anchor = (first_line, 0)
+  K.touch!(e)
+  frames(3)
+  @test e.scroll.offset == 0px && now() == "Brushes"
+  # You scroll till Paint is at the top. The window still shows the caret, but the dot is at Paint.
+  paint = K.top_of_line(e, findfirst(==("## Paint"), b.lines)) - K.num(K.READ_AT)
+  wheel(paint + 5)
+  @test K.num(e.scroll.offset) ≈ paint + 5
+  @test 0 < K.num(K.PAGE_TOP + caret_span(e)[1] - e.scroll.offset) < K.num(e.scroll.viewport)
+  @test now() == "Paint"
+  # The path in the top bar says the same
+  @test [x.title for x in K.focus_parts(e)] == ["The plan", "Paint"]
+  # It stays there in the frames after the scroll, and when the window comes to the front, which makes the caret blink again
+  e.blink = time(); frames(3)
+  @test now() == "Paint"
+  # A key at the caret, though it doesn't move it, takes the dot back to it
+  K.touch!(e); frames(3)
+  @test now() == "Brushes" && [x.title for x in K.focus_parts(e)] == ["The plan", "Brushes"]
+  wheel(-5)
+  @test now() == "Paint"
+  key(Keys.right)
+  @test now() == "Brushes"
+  # All the way down the page with the wheel, the dot only goes down, and it ends on the last section
+  e.scroll.offset = 0px; frames(2)
+  b.caret = b.anchor = (first_line, 0); K.touch!(e); frames(3)
+  l = K.outline_line(e)
+  wheel(30)
+  seen = [l.now + l.part]
+  for _ in 1:400
+    was = e.scroll.offset
+    wheel(30)
+    e.scroll.offset == was && break
+    push!(seen, l.now + l.part)
+  end
+  @test issorted(seen) && length(seen) > 20
+  @test now() == "Done" && l.part == 1.0
+end
+
+@testset "The outline's dot is at the section at the window's top till near the foot of the page, and at the foot at the page's end" begin
   now() = only(r.title for r in rows() if r.now)
   b = e.buf
   b.reading = false
@@ -157,17 +212,26 @@ end
   e.scroll.offset = 0px
   frames(2)
   reach = K.page_seen(e)[3]
-  e.scroll.offset = K.px(reach)
-  frames(2)
-  # The window shows the end of Brushes and all of Done, and Brushes is at its top
   done = findfirst(==("## Done"), b.lines)
-  @test K.top_of_line(e, done) > reach + K.num(K.READ_AT)
-  @test now() == "Brushes"
-  # The head still says that you've read all of the page
+  foot, tall = K.lowest_top(e), K.num(e.scroll.viewport)
+  # Near the foot, the window shows all of Done, but it's still Brushes at the top that you read
+  e.scroll.offset = K.px(foot - tall * K.READ_FOOT)
+  frames(2)
+  @test K.top_of_line(e, done) < K.num(e.scroll.offset) + tall
+  @test now() == "Brushes" && !("Finished" in words())
+  @test K.read_to(e)[1] ≈ K.num(e.scroll.offset) + K.num(K.READ_AT)
+  # At the foot, Brushes is still at the window's top. Done can't come up there, so the dot has gone down to it.
+  e.scroll.offset = K.px(foot)
+  frames(2)
+  @test K.top_of_line(e, done) > foot + K.num(K.READ_AT)
+  @test now() == "Done" && K.outline_line(e).part == 1.0
+  # The head says that you've read all of the page, and the agent and the top bar are told the same section
   @test "Finished" in words()
-  # The agent is told the section at the top too
-  @test K.section_in_view(e).title == "Brushes"
+  @test K.section_in_view(e).title == "Done"
+  @test [x.title for x in K.focus_parts(e)] == ["The plan", "Done"]
   # A click on Done puts the caret on it, so the dot goes there, though the page can't bring it up to the top
+  e.scroll.offset = 0px
+  frames(2)
   at = K.rect(only(r for r in rows() if r.title == "Done"))
   click((at.left + 60px, at.top + at.height / 2))
   @test until(() -> K.state_of(e, K.PageGlide).line == 0)

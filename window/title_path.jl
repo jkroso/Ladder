@@ -379,13 +379,13 @@ path_list_open(e) = (w = window_of(e); w !== nothing && any(p -> p.key == TS_KEY
 """
 The headings over the caret, from the biggest, then the component that the
 caret is on, if it's on one, as the sidebar names them, then the run of text
-that the caret is in, like inline code or a link (see `caret_run`). When the
-caret is scrolled out of the window, they're the ones over the line that you're
-reading, as the outline marks it (see `line_read`), with no run. The path in
-the top bar shows them after the file's name. While a list or the search under
-a › is open they stay as they are, since a change would close it. A page with
-no caret has none: one that's only read, one that Ladder only shows, and one
-that isn't Markdown.
+that the caret is in, like inline code or a link (see `caret_run`). Once you
+scroll the page, till the caret next moves, they're the ones over the line
+that you're reading, as the outline marks it (see `line_read`), with no run.
+The path in the top bar shows them after the file's name. While a list or the
+search under a › is open they stay as they are, since a change would close it.
+A page with no caret has none: one that's only read, one that Ladder only
+shows, and one that isn't Markdown.
 """
 focus_parts(e) = begin
   b = e.buf
@@ -394,7 +394,7 @@ focus_parts(e) = begin
   fc = s.focus_cache
   same = fc !== nothing && fc[1] === b && fc[2] == b.version && fc[3] == b.caret && fc[4] == b.plain
   same && path_list_open(e) && return fc[5]::Vector{Entry}
-  read = line_read(e)   # nothing while the window shows the caret
+  read = line_read(e)   # nothing while the path shows the caret's place
   same && fc[6] === read && return fc[5]::Vector{Entry}
   line = something(read, b.caret[1])
   ks = kinds(b)

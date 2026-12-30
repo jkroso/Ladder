@@ -462,16 +462,22 @@ try
     @test rows[2].now
   end
 
-  @testset "You read a little under the window's top, and the time left counts faster on the page's last window, so the page's end is read" begin
+  @testset "You read a little under the window's top, and near the foot of the page the place goes down to the page's end" begin
     # You read READ_AT under the top, or at the foot of a window that's shorter than that
     @test K.read_lead(600.0) == K.num(K.READ_AT) && K.read_lead(10.0) == 10.0
-    # Far from the end, the time left counts from there too
-    @test K.read_through(100.0, 600.0, 2000.0) == 100.0 + K.num(K.READ_AT)
-    # On the last window it goes down faster, till at the foot of the page it's at the page's end
-    @test K.read_through(2000.0, 600.0, 2000.0) == 2600.0
-    @test 1700.0 + K.num(K.READ_AT) < K.read_through(1700.0, 600.0, 2000.0) < 2300.0
-    # A page that fits in the window is all read
-    @test K.read_through(0.0, 600.0, 0.0) == 600.0
+    # A window 600px tall can go 2000px down a page whose words end at 2440px, with 160px of room under them
+    place(top) = K.read_through(top, 600.0, 2000.0, 2440.0)
+    @test place(100.0) == 100.0 + K.num(K.READ_AT)
+    # It's still there on most of the last window
+    @test place(1500.0) == 1500.0 + K.num(K.READ_AT) && place(1800.0) == 1800.0 + K.num(K.READ_AT)
+    # In the last third of a window it goes down faster, till at the foot of the page it's at the words' end
+    @test 1900.0 + K.num(K.READ_AT) < place(1900.0) < 2440.0
+    @test place(2000.0) == 2440.0 && issorted(place.(0.0:10.0:2000.0))
+    # A page that scrolls only a little starts at the top of the window too, and one that doesn't scroll stays there
+    @test K.read_through(0.0, 600.0, 50.0, 490.0) == K.num(K.READ_AT) && K.read_through(50.0, 600.0, 50.0, 490.0) == 490.0
+    @test K.read_through(0.0, 600.0, 0.0, 300.0) == K.num(K.READ_AT)
+    # The last line of a file of code can come up to the top of the window, so there's nowhere further to go
+    @test K.read_through(2000.0, 600.0, 2000.0, 2020.0) == 2000.0 + K.num(K.READ_AT)
     # Which row you're reading and how much of it. The last runs to the page's end.
     @test K.reading_now(10.0, [100.0, 300.0], 500.0) == (1, 0.0)
     @test K.reading_now(200.0, [100.0, 300.0], 500.0) == (1, 0.5)
