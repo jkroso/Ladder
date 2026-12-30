@@ -1427,13 +1427,30 @@ describe(l::TabLabel) = begin
   # While ⌘ is held, the keys that show the tab take the place of the dots
   with_children!(row, !isempty(shortcut) ? (Box(name="Keys", label(shortcut, 12px, color=colours.dim)),) : tab_dots(e, l.path))
   closer || return row
-  # The × covers the right end as the mouse comes over the tab, on a patch of the tab's own colour, so nothing moves to make
-  # room for it and nothing under it shows through. Its middle is where the last dot has its middle.
-  tint = !shows ? colours.hover : joined_colour(e)
+  # The × takes the place of the right end as the mouse comes over the tab. The row stays as wide and is cut off where the
+  # ×'s room starts, so nothing moves to make room for it. The × has no background of its own: what's under it is the
+  # shade of the tab or the cutout, which can be on its way here, so no one colour would match it.
+  row.from = CloseCut()
   Stack(width(grow=grow), height(grow=grow), row,
-    Row(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.End, padding(0px, 10px + 3px - 9px, 0px, 0px),
-      Box(height(grow=grow), padding(0px, 0px, 0px, 8px), Alignment.Center, background(tint), name="Close patch", l.close)))
+    Row(width(grow=grow), height(grow=grow), Alignment.Center, justify=Alignment.End, padding(0px, CLOSE_RIGHT, 0px, 0px),
+      Box(height(grow=grow), padding(0px, 0px, 0px, CLOSE_GAP), Alignment.Center, name="Close room", l.close)))
 end
+
+const CLOSE_W = 18px
+const CLOSE_RIGHT = 10px + 3px - CLOSE_W / 2   # from the × to the tab's right end, so its middle is where the last dot has its middle
+const CLOSE_GAP = 8px   # between the tab's words and the ×
+const CLOSE_ROOM = CLOSE_GAP + CLOSE_W + CLOSE_RIGHT   # how much of the tab's right end the × has
+
+"The mark on the row of a tab that shows its ×: the row draws nothing in the `CLOSE_ROOM` at its right end"
+struct CloseCut <: UI end
+draw_enter(ctx, ui::ConcreteRect, ::CloseCut) = begin
+  Skia.sk_canvas_save(ctx)
+  f(x) = Float32(num(x))
+  r = Ref(Skia.sk_rect_t(f(ui.left), f(ui.top), f(ui.left + ui.width - CLOSE_ROOM), f(ui.top + ui.height)))
+  Skia.sk_canvas_clip_rect_with_operation(ctx, r, Skia.SK_CLIP_OP_INTERSECT, false)
+  Some(nothing)
+end
+draw_exit(ctx, ui::ConcreteRect, ::CloseCut, ::Some) = (Skia.sk_canvas_restore(ctx); nothing)
 
 """
 What the line under the name of the tab of `path` says, `words`: the folder
@@ -1670,7 +1687,7 @@ end
 onkey(l::TabLabel, ::KeyPress{Keys.mouse_middle}) = (close_tab!(editor(l), l.tab); handled)
 
 describe(c::TabClose) =
-  Box(fixed(18px), height(18px), radius(4px), Alignment.Center, justify=Alignment.Center, name="Close",
+  Box(fixed(CLOSE_W), height(CLOSE_W), radius(4px), Alignment.Center, justify=Alignment.Center, name="Close",
       background(ishovered(c) ? colours.active : clear),
     Icon("x-lg", size=10px, color=ishovered(c) ? colours.ink : colours.dim))
 

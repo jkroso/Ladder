@@ -236,8 +236,8 @@ end
 "The dots that the last frame drew in the tab of the file `name`"
 dots(e, name) = drawn_at(rect(tab(e, name)), "Dot")
 
-"The patch that the × of the tab of the file `name` is on, in the last frame, or nothing"
-close_patch(e, name) = (ps = drawn_at(rect(tab(e, name)), "Close patch"); isempty(ps) ? nothing : only(ps))
+"The room at the right end of the tab of the file `name` that its × has, in the last frame, or nothing"
+close_room(e, name) = (ps = drawn_at(rect(tab(e, name)), "Close room"); isempty(ps) ? nothing : only(ps))
 inside(a, b) = K.num(a.left) >= K.num(b.left) && K.num(a.top) >= K.num(b.top) &&
                K.num(a.left + a.width) <= K.num(b.left + b.width) && K.num(a.top + a.height) <= K.num(b.top + b.height)
 
@@ -255,10 +255,10 @@ inside(a, b) = K.num(a.left) >= K.num(b.left) && K.num(a.top) >= K.num(b.top) &&
   # The name and the line under it keep their room, so the counts of changed lines after the name aren't cut off
   @test words_wide() == wide
   shot(w, "tab-close-dot.png")
-  # The × covers the dot on a patch of the tab's colour, and has its middle where the dot has its middle.
+  # The × is in the dot's place, and has its middle where the dot has its middle.
   # The dot stays where it was, so nothing in the tab moved to make room for the ×.
-  @test close_patch(e, "b.md") === nothing
-  @test inside(only(dots(e, "a.md")), close_patch(e, "a.md"))
+  @test close_room(e, "b.md") === nothing
+  @test inside(only(dots(e, "a.md")), close_room(e, "a.md"))
   @test (only(dots(e, "a.md")).left, only(dots(e, "a.md")).top) == (dot.left, dot.top)
   @test middle(x)[1] ≈ middle(dot)[1] atol=0.5
   @test middle(x)[2] ≈ middle(dot)[2] atol=0.5
@@ -271,6 +271,53 @@ inside(a, b) = K.num(a.left) >= K.num(b.left) && K.num(a.top) >= K.num(b.top) &&
   K.page_agents(e).waiters = (time() + 1e6, K.Agent.Waiter[])
   at(w, middle(rect(tab(e, "b.md"))))
   @test middle(rect(tab(e, "b.md").firstchild.close))[1] ≈ middle(x)[1] atol=0.5
+  close(w)
+end
+
+@testset "the × of a tab has the tab's own colour round it, also while the cutout slides to the tab" begin
+  e, w, f = window("a.md", "b.md", "c.md")
+  show!(e, w, f, "b.md", "c.md")
+  sleep(K.SLIDE_TIME); frames(w)
+  s = K.state_of(e, K.TabsState)
+  file = joinpath(dir, "close-colour.png")
+  picture() = (save_png(file, w); pixels(file))
+  apart(a, b) = maximum(abs(Int((a >> n) & 0xff) - Int((b >> n) & 0xff)) for n in (0, 8, 16))
+  "The most that the colour in the ×'s room, over and under the ×, is apart from the tab's colour beside the room, in the picture `p`"
+  off(p) = begin
+    r, k = close_room(e, "a.md"), size(p, 1) / 700
+    l, t, b = K.num(r.left), K.num(r.top), K.num(r.top + r.height)
+    maximum(apart(p[round(Int, k * y), round(Int, k * (l + 12))], p[round(Int, k * y), round(Int, k * (l - 8))]) for y in (t + 5, b - 5))
+  end
+  # An agent waits for the page, so the tab has a dot, whose colour is this
+  K.page_agents(e).waiters = (time() + 1e6, [K.Agent.Waiter("", K.truepath(joinpath(f, "a.md")), "Claude")])
+  frames(w)
+  p = picture()
+  (x, y) = middle(only(dots(e, "a.md")))
+  k = size(p, 1) / 700
+  dot = p[round(Int, k * y), round(Int, k * x)]
+  "True when the dot shows under the × in the picture `p`"
+  dotted(p) = (r = only(dots(e, "a.md")); any(c -> apart(c, dot) < 12, p[round(Int, k * K.num(r.top)):round(Int, k * K.num(r.top + r.height)), round(Int, k * K.num(r.left)):round(Int, k * K.num(r.left + r.width))]))
+  @test dotted(p)
+  spot = middle(rect(tab(e, "a.md")))
+  at(w, spot)
+  p = picture()
+  @test off(p) <= 2 && !dotted(p)
+  # The cutout is on its way from the tab of c.md to this one, and then it's there. A picture draws a frame of its own,
+  # so the slide is put back to `part` of its time before each one.
+  from = s.cut_was
+  click(w, spot)
+  @test basename(e.buf.path) == "a.md"
+  part_way!(part) = (s.cut_from = from; s.cut_at = time() - part * K.SLIDE_TIME)
+  for part in (0.0, 0.2, 0.4, 0.5, 0.6)
+    part_way!(part)
+    p = picture()
+    @test s.cut_from !== nothing && off(p) <= 2 && !dotted(p)
+    part_way!(part)
+    shot(w, "tab-close-sliding-$part.png")
+  end
+  sleep(K.SLIDE_TIME); frames(w)
+  p = picture()
+  @test s.cut_from === nothing && off(p) <= 2 && !dotted(p)
   close(w)
 end
 
