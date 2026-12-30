@@ -17,7 +17,7 @@ include("extensions.jl")
 @use "./env" => AppEnv
 @use "./crash" crash_log_path crash_context log_crash!
 @use ".." => LadderMod
-@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN work_ended Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD
+@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN work_ended Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD LEARNED_LOAD LEARN
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
@@ -2087,9 +2087,46 @@ start(L::Module) = (ladder[] = L; Kip.require("./view", @__DIR__))
   true
 end
 
+"Each global that `code` reads, into `out`"
+globals_in!(out, code) = begin
+  code isa GlobalRef && push!(out, code)
+  code isa Expr && foreach(a -> globals_in!(out, a), code.args)
+  code isa Core.GotoIfNot && globals_in!(out, code.cond)
+  code isa Core.ReturnNode && isdefined(code, :val) && globals_in!(out, code.val)
+  out
+end
+
+"""
+Look for a name that the code of the app or Ladder reads and nothing defines,
+like one that a file's `@use` line leaves out. Julia says nothing about it until
+that line of code runs, which can be when the app opens. Names with a # are
+Julia's own.
+"""
+check_names() = begin
+  looked, gone = Ref(0), Set{String}()
+  Base.visit(Core.methodtable) do m
+    ours = m.module === Main || startswith(string(nameof(m.module)), "L/")
+    (ours && isdefined(m, :source) && m.source !== nothing) || return
+    looked[] += 1
+    for r in foldl(globals_in!, Base.uncompressed_ir(m).code; init=GlobalRef[])
+      isdefined(r.mod, r.name) || '#' in string(r.name) || push!(gone, "$(r.name) in $(m.name) of $(m.module)")
+    end
+  end
+  isempty(gone) || error("The app's code uses names that nothing defines: ", join(sort!(collect(gone)), ", "))
+  looked[]
+end
+
+"Check that the app can have Julia write down in the folder `dir` what it compiles"
+check_learning(dir) = begin
+  use_caches!(dir) || error("The app can't write down what Julia compiles")
+  Base.invokelatest(Core.eval(Module(), :(x -> x + 1)), 1)   # Julia has to compile this, and keeps the file open from here on
+  any(f -> filesize(f) > 0, readdir(dir; join=true)) || error("Julia didn't write down what it compiled")
+end
+
 "The app's self-test: the pages as the app writes them out, the code of a startup page, a cache of a package if the app can compile one, then some typing, then a shell in a terminal's file"
 self_test() = begin
   occursin(".app/Contents/Resources", pwd()) && error("GLFW moved the working folder inside the app bundle: ", pwd())
+  Sys.isapple() && Base.invokelatest(check_names)   # code for another system can name what only it has
   dir = mktempdir()
   welcome = unpack(dir)
   extensions = joinpath(dirname(welcome), "settings", "extensions")
@@ -2114,21 +2151,26 @@ self_test() = begin
   warm_up()
   Sys.iswindows() || check_terminal(shell=true)
   Engines.stop_all!()
+  # Last, since a startup page would use the caches of the person's own Ladder from here on
+  can_cache() && check_learning(joinpath(dir, "learned"))
   # On Windows, DLL caches loaded during check_cache stay open until exit, so rm can return ENOTEMPTY
   try rm(dir, recursive=true, force=true) catch end
+end
+
+"Have the startup page load compiled code and compile what's missing, and write down in the folder `learned` what Julia compiles in use"
+use_caches!(learned) = begin
+  EXT_CACHE_PRELOAD[] = preload_startup_exts!
+  EXT_CACHE_BUILD[] = build_startup_exts!
+  LEARNED_LOAD[] = load_learned_code!
+  LEARN[] = learn_code!
+  trace_compiles!(learned)
 end
 
 "Open the file or folder named in `args`, or the startup page"
 open_ladder(args) = begin
   move_old_folders!()   # before the pages are written into the app's folder
   unpack(support())     # the startup page links to these pages
-  if can_cache()
-    EXT_CACHE_PRELOAD[] = preload_startup_exts!
-    EXT_CACHE_BUILD[] = build_startup_exts!
-    LEARNED_LOAD[] = load_learned_code!
-    LEARN[] = learn_code!
-    trace_compiles!(learned_dir())
-  end
+  can_cache() && use_caches!(learned_dir())
   # The window opens the files that macOS asks for: one you double-clicked to start the app, and any after that
   Opened.listen()
   inbox[] = Opened.files
