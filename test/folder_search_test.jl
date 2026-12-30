@@ -6,6 +6,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../folders/folder_table" folder_view_items table_reader table_job
 @use "../fuzzy" fuzzy_match match_runs
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey
 @use "github.com/jkroso/UI.jl"...
@@ -164,4 +165,78 @@ write(joinpath(repo, "main.jl"), "x = 1\n")
   @test w.focus === r.search && basename.(r.shown) == ["Readme.md"]
   key(Keys.escape)
   @test w.focus === e && length(r.shown) == 2
+end
+
+@testset "search reuses column order and invalidates it on a changed filter or listing" begin
+  table = K.FolderTable(items=copy(t.items), sort=:name, desc=false, search=TextInput())
+  search(q) = (table.search.text = q; folder_view_items(table))
+  ordered = search("")
+  @test search("flow") == [it for it in ordered if basename(it.path) == "flow.jl"]
+  @test search("") === ordered
+  table.desc = true
+  @test search("") == reverse(ordered)
+  table.fields[:name] = TextInput(text="page")
+  @test Set(basename(it.path) for it in search("p")) == Set(["page_draw.jl", "folder_page.jl"])
+  table.items = K.FolderItem[]
+  table.items_ver += 1
+  @test isempty(search("p")) && isempty(table.hits)
+end
+
+@testset "a background refresh keeps selections and discards superseded listings" begin
+  big = mkpath(joinpath(dir, "big"))
+  paths = [touch(joinpath(big, "note-$i.md")) for i in 1:120]
+  hidden = touch(joinpath(big, ".secret.md"))
+  ed = K.build_editor(first(paths))
+  win = Window(ed, size=(1000px, 700px))
+  table = K.FolderTable(path=big)
+  read_rows() = K.folder_items!(ed, table; defer=true)
+  release = Base.Event()
+  was = K.PAGE_ASYNC[]
+  try
+    K.PAGE_ASYNC[] = true
+    @test isempty(read_rows()) && table.pending !== nothing
+    @test K.wait_calcs!(ed)
+    first_read = read_rows()
+    @test Set(it.path for it in first_read) == Set(paths)
+    @test table.pending === nothing && table.bytes == 0
+    ed.hidden = true
+    @test read_rows() === first_read && table.pending !== nothing
+    # Hide dotfiles again before applying the worker's result.
+    ed.hidden = false
+    table.read = 0.0
+    @test read_rows() === first_read && table.pending !== nothing
+    push!(table.chosen, paths[10])
+    @test K.wait_calcs!(ed)
+    @test all(it -> it.path != hidden, read_rows())
+    @test table.chosen == Set([paths[10]])
+    # A new file must appear at once, even with a scan outstanding.
+    table.read = 0.0
+    read_rows()
+    new_path = touch(joinpath(big, "Another.md"))
+    table.read = 0.0
+    @test any(it -> it.path == new_path, K.folder_items!(ed, table))
+    @test K.wait_calcs!(ed)
+    @test table.pending === nothing && any(it -> it.path == new_path, read_rows())
+    # Hold the first read across several frames while the user starts searching.
+    K.open!(ed, big)
+    focus(ed)
+    page = K.node!(() -> K.FolderPage(path=big), ed, (:folder_page, big))
+    live = K.folder_table!(ed, page, big)
+    job = table_job(table_reader(ed, K.directory(ed)), big, copy(table.kindof))
+    live.pending = () -> (wait(release); job())
+    live.read = time()
+    driver = drive(win, latest=true)
+    driver.frames()
+    driver.typed("another")
+    @test isempty(live.shown) && K.search_text(live) == "another"
+    @test win.focus === live.search && rect(live.search) !== nothing
+    notify(release)
+    @test K.wait_calcs!(ed)
+    driver.frames()
+    @test live.shown == [new_path] && live.chosen == Set([new_path])
+  finally
+    notify(release)
+    K.PAGE_ASYNC[] = was
+    close(win)
+  end
 end

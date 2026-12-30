@@ -63,6 +63,7 @@ end
   pending_path::String = ""
   pending_task::Any = nothing
   pending_gen::Int = 0
+  listed_folder::String = ""    # the folder whose entries are currently in the sidebar
   pending_list_folder::String = ""
   pending_list_task::Any = nothing
   pending_list_gen::Int = 0

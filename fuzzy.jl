@@ -45,7 +45,17 @@ matches, with a score of 0.
 fuzzy_match(name::AbstractString, typed::AbstractString) = fuzzy_match(name, fuzzy_query(typed))
 fuzzy_query(typed) = [lowercase(c) for c in typed if !isspace(c)]
 
-fuzzy_match(name::AbstractString, want::Vector{Char}) = begin
+"Working storage shared by the names in one search. Only the returned positions belong to a match."
+struct FuzzyScratch
+  low::Vector{Char}
+  bonus::Vector{Int}
+  best::Vector{Int}
+  next::Vector{Int}
+  from::Vector{Int}
+end
+FuzzyScratch() = FuzzyScratch(Char[], Int[], Int[], Int[], Int[])
+
+fuzzy_match(name::AbstractString, want::Vector{Char}, scratch=nothing) = begin
   m = length(want)
   m == 0 && return (0, Int[])
   # The first keystroke only needs the earliest occurrence with the best bonus.
@@ -70,9 +80,10 @@ fuzzy_match(name::AbstractString, want::Vector{Char}) = begin
   end
   j > m || return nothing
   n = length(name)
-  low = Vector{Char}(undef, n)
-  bonus = Vector{Int}(undef, n)
-  best = fill(NONE, n)
+  work = scratch === nothing ? FuzzyScratch() : scratch
+  low = resize!(work.low, n)
+  bonus = resize!(work.bonus, n)
+  best = fill!(resize!(work.best, n), NONE)
   before_char = nothing
   for (i, c) in enumerate(name)
     low[i] = lowercase(c)
@@ -81,8 +92,8 @@ fuzzy_match(name::AbstractString, want::Vector{Char}) = begin
     low[i] == want[1] && (best[i] = MATCH + FIRST * bonus[i])
   end
   # Only the preceding column of scores is needed. Keep the path for backtracking.
-  next = similar(best)
-  from = Matrix{Int}(undef, n, m-1)
+  next = resize!(work.next, n)
+  from = reshape(resize!(work.from, n * (m-1)), n, m-1)
   for j in 2:m
     # The best of the places for the letter before, with what the letters skipped since cost, as i goes on
     fill!(next, NONE)
@@ -118,9 +129,13 @@ places that `fuzzy_match` gave: the letters that show bold
 """
 match_runs(name::AbstractString, places) = begin
   runs = Tuple{String,Bool}[]
-  for (i, c) in enumerate(name)
+  start, marked = firstindex(name), 1 in places
+  for (i, at) in enumerate(eachindex(name))
     hit = i in places
-    !isempty(runs) && last(runs)[2] == hit ? (runs[end] = (last(runs)[1] * c, hit)) : push!(runs, (string(c), hit))
+    hit == marked && continue
+    push!(runs, (name[start:prevind(name, at)], marked))
+    start, marked = at, hit
   end
+  isempty(name) || push!(runs, (name[start:end], marked))
   runs
 end

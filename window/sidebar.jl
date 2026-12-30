@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe add_child! detach! window_of focus handled ishovered cursor Icon rect draw paint_key
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe describe! add_child! detach! window_of focus handled ishovered cursor Icon rect draw paint_key
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../markdown" Kind Line classify
 @use "../blocks/sheet" parts shown
@@ -77,11 +77,6 @@ mark(l, icon; size=13px) =
 
 describe(l::FileLabel) = begin
   e = editor(l)
-  st = state_of(e, SidebarTree)
-  if !isempty(st.visible_range) && l.path != e.buf.path && renaming(e, :sidebar) != l.path && !(l.parent isa Tree.TreeItem && Tree.hovered(l.parent))
-    idx = get(st.row_index, l.path, 0)
-    idx > 0 && !(idx in st.visible_range) && return Box(width(grow=grow), height(grow=grow))
-  end
   o = object(e, l.path)
   folder = o isa AbstractDirectory
   changed = haskey(e.buffers, l.path) && dirty(e.buffers[l.path])
@@ -256,88 +251,98 @@ choose!(e, item) = begin
   nothing
 end
 
-"The item of the file that shows, or nothing when the sidebar doesn't list it"
-here(e, tree) = begin
-  path = e.buf.path
-  for item in tree.children
-    item.firstchild.path == path && return item
-  end
-  nothing
-end
-
 "What a window keeps of the tree in its sidebar, between frames"
 @def mutable struct SidebarTree
-  at::Union{Nothing,Tree.TreeItem} = nothing   # the item that the tree marked in the last frame, or nothing
+  at::Union{Nothing,Tree.TreeItem} = nothing
+  renaming::String = ""
+  listed::Vector{String} = String[]
+  rows::Vector{Tree.TreeItem} = Tree.TreeItem[]
   row_index::Dict{String,Int} = Dict{String,Int}()
-  visible_range::UnitRange{Int} = 1:0
+end
+
+# Keep every semantic row for keyboard navigation and file operations. Appending
+# to a semantic tree walks to the end each time, so link the siblings in one pass.
+link_files!(st, tree, listed) = begin
+  old = collect(tree.children)
+  kept = Dict(it.firstchild.path => it for it in old if !(it isa Tree.ItemGroup))
+  foreach(detach!, old)
+  empty!(st.row_index)
+  empty!(st.rows)
+  previous = nothing
+  for (i, path) in enumerate(listed)
+    item = get(() -> Tree.Item(FileLabel(path=path)), kept, path)
+    item.parent, item.prevsibling = tree, previous
+    previous === nothing ? (tree.firstchild = item) : (previous.nextsibling = item)
+    st.row_index[path] = i
+    push!(st.rows, item)
+    previous = item
+  end
+  st.listed = copy(listed)
+end
+
+"Where the first file starts in its scroll, including the tabs above it when expanded inside a tab."
+files_top(e, tree) = begin
+  held = get(e.nodes, :files_in, nothing)
+  held === nothing && return 0px
+  r, first = rect(tree), rect(held.first)
+  r === nothing || first === nothing ? held.gap : held.gap + r.top - first.top
 end
 
 "Make the sidebar's tree list the folder's files and folders"
 fill_tree!(e, tree) = begin
   tree.guides = SIDEBAR_GUIDES
   st = state_of(e, SidebarTree)
-  # A file that had its headings under it, in a window from before they went to the outline, is listed again
-  same = true
-  idx = 0
-  listed = e.listed
-  n_listed = length(listed)
-  for item in tree.children
-    idx += 1
-    if item isa Tree.ItemGroup || idx > n_listed || item.firstchild.path != listed[idx]
-      same = false
-      break
-    end
-  end
-  if !same || idx != n_listed
-    kept = Dict(item.firstchild.path => item for item in tree.children if !(item isa Tree.ItemGroup))
-    foreach(detach!, collect(tree.children))
-    foreach(p -> add_child!(tree, get(() -> Tree.Item(FileLabel(path=p)), kept, p)), listed)
-    empty!(st.row_index)
-    for (k, p) in enumerate(listed)
-      st.row_index[p] = k
-    end
-  elseif length(st.row_index) != n_listed
-    empty!(st.row_index)
-    for (k, p) in enumerate(listed)
-      st.row_index[p] = k
-    end
-  end
-  if n_listed > 40 && get(e.nodes, :files_in, nothing) === nothing
-    view_h = e.files_scroll.viewport > 0px ? e.files_scroll.viewport : window_size(e)[2]
-    row_h = num(Tree.ROW_HEIGHT)
-    lo = clamp(floor(Int, num(e.files_scroll.offset) / row_h) - 2, 1, n_listed)
-    hi = clamp(ceil(Int, (num(e.files_scroll.offset) + num(view_h)) / row_h) + 3, lo, n_listed)
-    st.visible_range = lo:hi
-  else
-    st.visible_range = 1:0
-  end
+  st.listed == e.listed || link_files!(st, tree, e.listed)
   ended_rename!(e)
   w = window_of(e)
+  here = get(st.rows, get(st.row_index, e.buf.path, 0), nothing)
+  target = ""
   if w === nothing || w.focus !== tree
-    # While the text has the keyboard, the tree marks the file that shows
-    tree.focused = here(e, tree)
-  else
-    shown = items(tree)
-    if !any(item -> item === tree.focused, shown)
-      tree.focused = something(here(e, tree), get(shown, 1, nothing), Some(nothing))
-    elseif tree.focused !== st.at
-      # An arrow key moved to another item. Keep it in sight, in the scroll that holds the list.
-      held = get(e.nodes, :files_in, nothing)
-      s, first, gap = held === nothing ? (e.files_scroll, tree, 0px) : (held.scroll, held.first, held.gap)
-      r, at = rect(tree.focused), rect(first)
-      if r === nothing || at === nothing
-        high = Tree.ROW_HEIGHT   # the height of a row while the theme's text has its usual size, as the sidebar's has
-        row = findfirst(item -> item === tree.focused, shown)
-        scroll_into_view!(s, high * (row - 1), high * row)
-      else
-        # How far down the scroll's content the row is: the first node in the content is `gap` from its top
-        top = r.top - at.top + gap
-        scroll_into_view!(s, top, top + r.height)
-      end
-    end
+    tree.focused = here
+  elseif tree.focused === nothing || tree.focused.parent !== tree
+    tree.focused = here === nothing ? get(st.rows, 1, nothing) : here
+  elseif tree.focused !== st.at
+    target = tree.focused.firstchild.path
+  end
+  # A keyboard command can start a rename on a row that hasn't been drawn yet.
+  # Also handle new files that first appear when a pending listing arrives.
+  name = renaming(e, :sidebar)
+  st.renaming != name && haskey(st.row_index, name) && (target = name)
+  st.renaming = haskey(st.row_index, name) ? name : ""
+  i = get(st.row_index, target, 0)
+  if i > 0
+    high = Tree.ROW_HEIGHT
+    top = files_top(e, tree) + high * (i - 1)
+    scroll_into_view!(files_scroll(e), top, top + high)
   end
   st.at = tree.focused
   tree
+end
+
+"Lay out just the rows around the viewport. Spacers preserve the full scroll height."
+file_tree_view(e, guides=nothing) = begin
+  tree = fill_tree!(e, file_tree(e))
+  rows = state_of(e, SidebarTree).rows
+  n = length(rows)
+  if n <= 40
+    guides === nothing || append!(empty!(guides), rows)
+    return describe!(tree)
+  end
+  scroll = files_scroll(e)
+  viewport = scroll.viewport > 0px ? scroll.viewport : window_size(e)[2]
+  y = num(scroll.offset - files_top(e, tree))
+  high = Tree.ROW_HEIGHT
+  lo = clamp(floor(Int, y / num(high)) - 4, 1, n)
+  hi = clamp(ceil(Int, (y + num(viewport)) / num(high)) + 5, lo, n)
+  guides === nothing || append!(empty!(guides), @view rows[lo:hi])
+  col = Column(width(grow=grow))
+  col.from = tree
+  lo > 1 && add_child!(col, Box(height(high * (lo - 1))))
+  for i in lo:hi
+    add_child!(col, Tree.describe_item(rows[i], tree))
+  end
+  hi < n && add_child!(col, Box(height(high * (n - hi))))
+  col
 end
 
 """

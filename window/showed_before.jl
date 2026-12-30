@@ -245,7 +245,7 @@ open!(e, @nospecialize(o::FSObject); record=true) = open!(e, string(o.path); rec
 "Show the folders and files of `folder` in the sidebar. The document that's showing stays."
 go_folder!(e, folder) = begin
   e.folder = folder
-  list_files!(e)
+  list_files!(e; wait_inline=false)
   e.files_scroll.offset = 0px
   e
 end

@@ -286,3 +286,45 @@ end
   @test K.num(rect(button).width) == 30
   K.Agent.place[] = ""
 end
+
+@testset "a large folder draws only the visible rows and keeps every keyboard target" begin
+  large = mkpath(joinpath(dir, "many"))
+  paths = [touch(joinpath(large, "note-$(lpad(i, 3, '0')).md")) for i in 1:250]
+  ed = K.build_editor(first(paths))
+  win = Window(ed, size=(1000px, 700px))
+  d = drive(win)
+  try
+    d.frames()
+    K.focus_panel!(ed)
+    sleep(K.SLIDE_TIME)
+    d.frames()
+    tree = K.file_tree(ed)
+    rows = K.items(tree)
+    @test length(rows) == length(paths)
+    @test rect(first(rows)) !== nothing && rect(last(rows)) === nothing
+    @test K.num(rect(tree).height) ≈ length(rows) * K.num(K.Tree.ROW_HEIGHT)
+    K.rename!(ed, paths[120])
+    d.frames()
+    @test win.focus === K.renamer(ed) && rect(K.renamer(ed)) !== nothing
+    @test 0 < K.num(rect(rows[120]).top) < 700
+    d.key(Keys.escape)
+    tree.focused = rows[end-1]
+    d.key(Keys.down)
+    @test tree.focused === last(rows)
+    @test rect(first(rows)) === nothing && rect(last(rows)) !== nothing
+    @test K.num(rect(last(rows)).top) < 700
+    d.key(Keys.up)
+    @test tree.focused === rows[end-1]
+    d.key(Keys.enter)
+    @test ed.buf.path == paths[end-1]
+    # A changed listing keeps the existing items linked in the new order.
+    new = touch(joinpath(large, "first.md"))
+    K.list_files!(ed)
+    K.focus_panel!(ed)
+    d.frames()
+    @test first(K.items(tree)).firstchild.path == new
+    @test rows[1].prevsibling === tree.firstchild && tree.firstchild.nextsibling === rows[1]
+  finally
+    close(win)
+  end
+end

@@ -42,7 +42,9 @@
 @use "../window/showed_before" ignored_shown in_tab! hidden!
 
 @use "../flow" rows
-@use "../fuzzy" fuzzy_query fuzzy_match match_runs
+@use "../blocks/calc_async" calc_slot! calc_run!
+@use "../page/page_async" page_async page_load_state
+@use "../fuzzy" FuzzyScratch fuzzy_query fuzzy_match match_runs
 export search_text, search_shows, end_search!, table_scroll, FolderItem, FolderTable, FolderHead, FolderMenu, FolderOrder, FolderKind, FOLDER_COLUMNS, FOLDER_HEADS,
        FOLDER_ICON_W, FOLDER_COL_W, FOLDER_ROWS_FIRST, FOLDER_MENU_W, FOLDER_KEY, folder_table!,
        folder_items!, folder_sorted, read_size, day_edge, read_when, FOLDER_FIELD_HINTS, folder_field!,
@@ -98,8 +100,10 @@ end
   parts::Dict{Any,Any} = Dict{Any,Any}()         # the menu, and its orders and kinds
   kindof::Dict{String,String} = Dict{String,String}()   # what macOS called the kind of each thing, by its path
   bytes::Int = -1                                # what the folder holds, at any depth, hidden files too, or -1 while that isn't known
+  pending::Union{Nothing,Function} = nothing   # the current read, with no reference to the table or editor
   items_ver::Int = 0
   all_known::Bool = false
+  filtered_items::Vector{FolderItem} = FolderItem[]  # column order and filters, before typing a search
   view_key::Any = nothing
   view_items::Vector{FolderItem} = FolderItem[]
   search::Any = nothing                          # the field of the letters typed to search the names, once a search has started: see "searching the table"
@@ -158,6 +162,17 @@ push!(BLOCK_ICONS, "files", "funnel-fill")
 "The table of the folder at `path`, for a part of a page that `owner` draws. It keeps its order and what it shows while the window is open."
 folder_table!(e, owner, path) = get!(() -> own!(owner, FolderTable(path=path)), e.nodes, (:folder_table, path))
 
+"A worker-safe listing of a regular directory, or nothing for a custom entries method."
+function table_reader end
+
+# Capture the names already known to the table once per request, never on a polling frame.
+table_job(reader, path, kindof) = () -> try
+  read_items(path, reader(), kindof; parallel=true)
+catch err
+  @warn "Could not refresh folder" path exception=(err, catch_backtrace())
+  nothing
+end
+
 """
 Read the folder of the table `t` again: the folders and files that the
 sidebar lists, each with its kind, its size and when it last changed. A
@@ -166,26 +181,65 @@ was last read, or at once when the sidebar starts or stops listing hidden files.
 It also adds up what the whole folder holds, as the Finder does, with the
 hidden folders and files that the table leaves out.
 """
-folder_items!(e, t::FolderTable) = begin
-  time() - t.read < 1 && t.hidden == e.hidden && t.read > Folders.changed() && return t.items
-  t.read, t.hidden = time(), e.hidden
-  d = try object(e, t.path) catch; nothing end
-  found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
-  paths = String[joinpath(t.path, o.path.name) for o in found]
+folder_items!(e, t::FolderTable; defer=false) = begin
+  current = t.hidden == e.hidden && t.read > Folders.changed()
+  current && t.pending === nothing && time() - t.read < 1 && return t.items
+  # A direct read after e.g. creating a file must include it immediately.
+  # During a redraw, keep the previous rows usable while a large directory is read.
+  background = defer && page_async(e)
+  current && background || (t.pending = nothing)
+  if t.pending === nothing
+    t.read, t.hidden = time(), e.hidden
+    d = try object(e, t.path) catch; nothing end
+    large = length(t.items) > FOLDER_ROWS_FIRST || (e.folder == t.path &&
+      (length(e.listed) > FOLDER_ROWS_FIRST || page_load_state(e).pending_list_task !== nothing))
+    reader = background && large && d isa AbstractDirectory ? table_reader(e, d) : nothing
+    if reader === nothing
+      found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
+      return show_items!(t, read_items(t.path, found, t.kindof))
+    end
+    t.pending = table_job(reader, t.path, copy(t.kindof))
+  end
+  slot = calc_slot!(e, (:folder_read, t.path))
+  result, ready = calc_run!(slot, t.read, t.pending, e; fallback=()->nothing)
+  ready || return t.items
+  t.pending = nothing
+  t.read = time()
+  result === nothing ? t.items : show_items!(t, result)
+end
+
+# Asking macOS for localized type names dominates a cold listing. Each worker
+# writes its own slots. Only the parent task ever updates the dictionary.
+read_kinds!(kindof, paths, found) = begin
+  missing = [i for i in eachindex(paths) if !haskey(kindof, paths[i]) && !(found[i] isa FS.SymLink)]
+  length(missing) >= FOLDER_ROWS_FIRST || return
+  names = Vector{String}(undef, length(missing))
+  Threads.@threads for j in eachindex(missing)
+    names[j] = MacFiles.finder_kind(paths[missing[j]])
+  end
+  for (j, i) in enumerate(missing)
+    kindof[paths[i]] = names[j]
+  end
+end
+
+"Read file metadata without touching any UI state."
+read_items(root, found, kindof; parallel=false) = begin
+  paths = String[joinpath(root, o.path.name) for o in found]
   # What the table leaves out, like hidden files, still counts in the folder's size. With a folder in it that
   # isn't read, like ~/Library, that size is never known, so its hidden folders, like ~/.julia, aren't read for it.
   path_set = Set(paths)
-  out = try String[p for p in readdir(t.path, join=true) if !(p in path_set)] catch; String[] end
+  out = try String[p for p in readdir(root, join=true, sort=false) if !(p in path_set)] catch; String[] end
   whole = !any(Folders.unread, [paths; out])
   stats = whole ? [(p, try lstat(p) catch; nothing end) for p in out] : []
   out_folders = [p for (p, st) in stats if st !== nothing && isdir(st)]
   # When anything in each folder last changed, for the folders that have been read
   dir_paths = String[paths[i] for i in eachindex(paths) if found[i] isa AbstractDirectory]
   append!(dir_paths, out_folders)
-  deep = Folders.newest(t.path, dir_paths)
+  deep = Folders.newest(root, dir_paths)
   # How big each folder is, for the folders that have been read to the end
-  bytes = Folders.sizes(t.path)
-  length(t.kindof) > 10_000 && empty!(t.kindof)
+  bytes = Folders.sizes(root)
+  length(kindof) > 10_000 && empty!(kindof)
+  parallel && read_kinds!(kindof, paths, found)
   items = FolderItem[]
   sizehint!(items, length(paths))
   for i in eachindex(paths)
@@ -193,11 +247,11 @@ folder_items!(e, t::FolderTable) = begin
     o = found[i]
     folder = o isa AbstractDirectory
     # A link to a web page leads to no file, so its size and time are the link's own
-    link = !folder && web_link(path) !== nothing
+    link = web_link(o) !== nothing
     # macOS can refuse to say, as it does for the Trash before Ladder has Full Disk Access
     st = try link ? lstat(path) : stat(path) catch; nothing end
     own = st === nothing ? 0.0 : st.mtime
-    kind = link ? "Web link" : get!(() -> MacFiles.finder_kind(path), t.kindof, path)
+    kind = link ? "Web link" : get!(() -> MacFiles.finder_kind(path), kindof, path)
     sz = folder ? get(bytes, path, 0) : st === nothing ? 0 : Int(st.size)
     sized = !folder || haskey(bytes, path)
     when = folder ? max(own, get(deep, path, 0.0)) : own
@@ -205,23 +259,34 @@ folder_items!(e, t::FolderTable) = begin
     push!(items, invoke(FolderItem, Tuple{String,Any,Bool,String,Int,Bool,Float64,Bool},
                         path, o, folder, kind, sz, sized, when, known_t))
   end
-  t.items = items
-  # A row whose file has gone is no longer chosen
-  intersect!(t.chosen, paths)
-  known = whole && all(it -> it.sized, t.items) && all(p -> haskey(bytes, p), out_folders)
-  t.bytes = !known ? -1 : sum(it -> it.size, t.items, init=0) + sum(p -> bytes[p], out_folders, init=0) +
-                          sum(((p, st),) -> st === nothing || isdir(st) ? 0 : Int(st.size), stats, init=0)
-  t.all_known = all(it -> it.sized && it.known, t.items)
+  known = whole && all(it -> it.sized, items) && all(p -> haskey(bytes, p), out_folders)
+  total = !known ? -1 : sum(it -> it.size, items, init=0) + sum(p -> bytes[p], out_folders, init=0) +
+    sum(((p, st),) -> st === nothing || isdir(st) ? 0 : Int(st.size), stats, init=0)
+  (; items, paths, kindof, total, all_known=all(it -> it.sized && it.known, items))
+end
+
+"Apply one complete listing, preserving selections made while the worker ran."
+show_items!(t, result) = begin
+  t.items, t.kindof = result.items, result.kindof
+  t.bytes, t.all_known = result.total, result.all_known
+  intersect!(t.chosen, result.paths)
   t.items_ver += 1
   t.items
 end
 
 "The folders and files of the table `t`, in the order of the column that it's sorted by. Rows with the same value keep the sidebar's order."
 folder_sorted(t::FolderTable) = begin
-  by = t.sort == :name ? (it -> lowercase(entry_name(it.object))) :
-       t.sort == :kind ? (it -> lowercase(it.kind)) :
-       t.sort == :size ? (it -> it.sized ? it.size : -1) : (it -> it.when)
-  sort(t.items, by=by, rev=t.desc, alg=MergeSort)
+  # Ask each object for its display name just once, even for a custom directory.
+  keys = if t.sort == :name
+    String[lowercase(entry_name(it.object)) for it in t.items]
+  elseif t.sort == :kind
+    [lowercase(it.kind) for it in t.items]
+  elseif t.sort == :size
+    [it.sized ? it.size : -1 for it in t.items]
+  else
+    [it.when for it in t.items]
+  end
+  t.items[sortperm(keys, rev=t.desc)]
 end
 
 # --- what shows fewer rows ---
@@ -317,6 +382,7 @@ folder_filtered(t::FolderTable, items) = begin
   slo, shi = read_size(field_text(t, :size_lo)), read_size(field_text(t, :size_hi))
   wlo, whi = read_when(field_text(t, :when_lo), false), read_when(field_text(t, :when_hi), true)
   sizing, timing = slo !== nothing || shi !== nothing, wlo !== nothing || whi !== nothing
+  isempty(words) && isempty(t.kinds) && !sizing && !timing && return items
   filter(items) do it
     (isempty(words) || occursin(words, lowercase(entry_name(it.object)))) &&
     (isempty(t.kinds) || it.kind in t.kinds) &&
@@ -575,12 +641,15 @@ folder_view_items(t::FolderTable) = begin
   wl, wh = field_text(t, :when_lo), field_text(t, :when_hi)
   bucket = (isempty(wl) && isempty(wh)) ? 0 : floor(Int, time() / 30)
   typed = search_text(t)
-  key = (t.items_ver, t.sort, t.desc, isempty(t.kinds) ? UInt(0) : hash(t.kinds),
-         field_text(t, :name), field_text(t, :size_lo), field_text(t, :size_hi), wl, wh, bucket, typed)
-  if t.view_key == key
-    return t.view_items
+  columns = (t.items_ver, t.sort, t.desc, isempty(t.kinds) ? UInt(0) : hash(t.kinds),
+    field_text(t, :name), field_text(t, :size_lo), field_text(t, :size_hi), wl, wh, bucket)
+  key = (columns, typed)
+  t.view_key == key && return t.view_items
+  if t.view_key === nothing || t.view_key[1] != columns
+    t.filtered_items = folder_filtered(t, folder_sorted(t))
   end
-  items = search_items(t, folder_filtered(t, folder_sorted(t)), typed)
+  # Always start from column order so tied matches keep that order on every keystroke.
+  items = search_items(t, t.filtered_items, typed)
   t.view_key = key
   t.view_items = items
   items
@@ -588,9 +657,15 @@ end
 
 describe(t::FolderTable) = begin
   e = editor(t)
-  folder_items!(e, t)
+  folder_items!(e, t; defer=true)
   redraw_in!(e, t.all_known ? 4.0 : 1.0)   # 1s while folder sizes load, 4s once settled
-  isempty(t.items) && (empty!(t.shown); return Column(width(grow=grow), Alignment.Start, name="Table", page_note("This folder is empty.")))
+  if isempty(t.items)
+    empty!(t.shown)
+    note = t.pending === nothing ? "This folder is empty." : "Reading…"
+    table = Column(width(grow=grow), Alignment.Start, name="Table")
+    search_shows(t) && with_children!(table, (search_line(t, 0),))
+    return with_children!(table, (page_note(note),))
+  end
   items = folder_view_items(t)
   # A search that changed chooses the row that matches best, which Return opens
   typed = search_text(t)
@@ -1168,10 +1243,11 @@ search_items(t::FolderTable, items, typed) = begin
   empty!(t.hits)
   isempty(strip(typed)) && return items
   query = fuzzy_query(typed)
+  scratch = FuzzyScratch()
   found = Tuple{Int,Int,FolderItem}[]
   for it in items
-    name = entry_name(it.object)
-    m = fuzzy_match(name, query)
+    name = entry_name(it.object)::AbstractString
+    m = fuzzy_match(name, query, scratch)
     m === nothing && continue
     t.hits[it.path] = m[2]
     push!(found, (m[1], length(name), it))
@@ -1183,7 +1259,7 @@ end
 "The line over the headings of the table `t` while it's searched: the letters typed, and how many of the rows have them"
 search_line(t::FolderTable, found) = begin
   f = search_field!(t)
-  words = isempty(strip(f.text)) ? "" : found == 0 ? "No names match" : "$(commas(found)) of $(commas(length(t.items)))"
+  words = isempty(strip(f.text)) || isempty(t.items) ? "" : found == 0 ? "No names match" : "$(commas(found)) of $(commas(length(t.items)))"
   Column(width(grow=grow), padding(0px, 0px, 8px, 0px), name="Search",
     Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), child_gap=8px, Alignment.Center, radius(6px),
         background(colours.bg), border(1px, :solid, search_has_keys(t) ? colours.accent : colours.line),
@@ -1203,7 +1279,7 @@ ontype(t::FolderTable, ev::Typed) = begin
   w, e, c = ev.window, editor(t), ev.char
   (iscntrl(c) || '' <= c <= '') && return nothing
   (w.focus === e || w.focus === t) && t.asking == :none && e.popup == :none || return nothing
-  (rect(t) === nothing || isempty(t.items) || t.path != e.buf.path) && return nothing
+  (rect(t) === nothing || (isempty(t.items) && t.pending === nothing) || t.path != e.buf.path) && return nothing
   isspace(c) && isempty(search_text(t)) && return nothing
   f = search_field!(t)
   isempty(f.text) && (table_scroll(t.parent).offset = 0px)   # the line of the search is at the top of the table
@@ -1470,7 +1546,7 @@ each_frame!(row_drag_tick!)
 describe(v::FolderPage) = begin
   e = editor(v)
   t = folder_table!(e, v, v.path)
-  folder_items!(e, t)
+  folder_items!(e, t; defer=true)
   # As tall as the page's room, less what the page has round it. Any taller and the page would scroll. These
   # are the last frame's heights, which don't change as the page scrolls.
   r, s = rect(v), e.scroll

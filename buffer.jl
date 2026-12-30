@@ -601,7 +601,13 @@ string_opens(b::Buffer) = begin
     end
     q = leaves_open(lines[i], ks[i], q)
   end
-  blocks = tree_blocks(lines, ks, kept === nothing ? NO_BLOCKS : kept.blocks, n - m)
+  # A prose edit that kept every kind can't introduce a new tree-sitter block.
+  # NO_BLOCKS is distinct from an empty result after a block exceeded the size limit.
+  blocks = if kept !== nothing && kept.kinds === ks && kept.blocks === NO_BLOCKS
+    NO_BLOCKS
+  else
+    tree_blocks(lines, ks, kept === nothing ? NO_BLOCKS : kept.blocks, n - m)
+  end
   quotes = at
   if !isempty(blocks)
     at = copy(quotes)
@@ -633,7 +639,9 @@ tree_blocks(lines::Vector{String}, ks::Vector{Line}, was::Vector{Tuple{Int,Parse
     while j < n && ks[j+1].kind == Kind.code && ks[j+1].lang == l.lang; j += 1 end
     lang = shared_lang(l.lang)
     if bytree(lang)
-      k = findfirst(((first, _),) -> first == i || first == i - shift, was)
+      # Capture a fixed row so Julia doesn't box the loop counter on every line.
+      row = i
+      k = findfirst(((first, _),) -> first == row || first == row - shift, was)
       p = k === nothing ? parsed(view(lines, i:j), lang) : parse_again!(popat!(was, k)[2], view(lines, i:j), lang)
       out === NO_BLOCKS && (out = Tuple{Int,Parsed}[])
       p === nothing || push!(out, (i, p))

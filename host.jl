@@ -40,7 +40,7 @@ export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_
        page_code, show_opened!, toast!, untoast!, news!, part_page, site_code_changed!, go_heading!, known_lang,
        reset_module!, bar_parts, bar_sliding, bar_top, blank_editor, block, callable_methods,
        close_file!, close_file_or_window!, code_module, delete_lines!, directory, ended_rename!,
-       enter_part!, file_tree, fill_selection, fill_tree!, find!, finder_key!, folder_trail,
+       enter_part!, file_tree, file_tree_view, fill_selection, fill_tree!, find!, finder_key!, folder_trail,
        inside_path, issettings, ladder_runs, load_settings!, mark, mark_pointed,
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
@@ -927,6 +927,9 @@ function enter_part! end
 
 "The sidebar's tree"
 function file_tree end
+
+"The rows of the sidebar that are in view."
+function file_tree_view end
 
 "Fill the selection."
 function fill_selection end

@@ -137,6 +137,7 @@ and what the folder holds, once that's known. The type is defined further on,
 with the table.
 """
 holds_words(t) = begin
+  isempty(t.items) && t.pending !== nothing && return "Reading…"
   folders = count(it -> it.folder, t.items)
   files = length(t.items) - folders
   parts = String[]
@@ -151,7 +152,7 @@ end
 describe(v::RepoView) = begin
   e = editor(v)
   t = folder_table!(e, v, v.path)
-  folder_items!(e, t)   # the line under the name says what the table holds
+  folder_items!(e, t; defer=true)   # the line under the name says what the table holds
   reuse!(v.scroll, Row(width(grow=grow), Alignment.Start, justify=Alignment.Center, padding(PAGE_TOP, PAGE_X, PAGE_BOTTOM, PAGE_X),
     Column(width(grow=grow, max=e.widest * e.zoom), Alignment.Start, name="Repository",
       page_title("git", basename(v.path), holds_words(t)),

@@ -320,6 +320,45 @@ At 3840 × 1620, the frames over 40 ms while the design page opened added up to 
 - Measure in a window of the size that people use, with the mouse over the page.
 - A thread that makes many small objects slows the window, however little the window itself does.
 
+## 10. Typing, finding text and opening folders
+
+The timings below compare the source at `d661c6de` with the changes here on the same Mac using Julia 1.15.0-DEV. All are warm medians in milliseconds. Frame tests use a hidden 1200 × 800 window with CPU drawing. They exclude startup, JIT compilation and display latency.
+
+| Action | Before | After |
+|---|---:|---:|
+| Type and backspace in Markdown, two frames | 4.31 | 2.57 |
+| Type and backspace in Julia, two frames | 3.76 | 1.04 |
+| Idle frame with 40 tabs | 0.52 | 0.23 |
+| Down arrow in an expanded sidebar with 2,000 files | 25.93 | 0.97 |
+| Scroll the expanded sidebar by 140 pixels | 29.49 | 2.61 |
+| Open the finder in a folder with 4,000 files, handler only | 32.23 | 0.22 |
+| Publish the 4,000-file listing on the window thread | 12.58 | 0.02 |
+| Type the next letter in the finder, including one frame | 19.66 | 3.32 |
+| Type the next letter in the folder table, including one frame | 13.96 | 4.99 |
+| Filter 4,000 names in a table sorted by name, search only | 118.23 | 2.31 |
+| Find `f` in 70,730 lines of Julia, search only | 11.56 | 3.05 |
+| Extend `f` to `fu`, search only | 11.84 | 1.88 |
+| Extend `fun` to `func`, search only | 11.22 | 0.45 |
+| Find 20,000 matches on a single Unicode line, search only | 393.59 | 0.13 |
+
+Typing reuses the existing syntax classification when an edit leaves line kinds unchanged and there were no tree-sitter blocks. Find narrows the search to previously matching lines when a query grows. It counts UTF-8 columns from the previous match, so a line with many matches takes linear time. Markdown search keeps a bounded cache of formatted lines while its popup is open.
+
+The finder accepts input while its recursive scan runs. A worker builds the sidebar listing, including the path index, before the window swaps it in. The sidebar keeps the full list for arrow keys and file commands. It lays out only the visible rows and a small margin on either side. The finder benchmark uses a temporary folder without a saved project history.
+
+The medians hide some longer frames. Across 11 sidebar scrolls, the 95th percentile went from 30.6 ms to 15.4 ms, still over the 8.3 ms budget for a 120 Hz display. Allocations per scroll fell from 28 MB to 1.2 MB. Markdown document scrolling varied between 2.3 and 3.0 ms across runs, close to the original 2.7 ms.
+
+The folder table reuses the column order across keystrokes and keeps existing rows usable during background refreshes. On 1,000 files, the first read previously took 69 ms on the window thread. With four workers the new read used 0.13 ms of window time and took 48 ms including worker completion and polling. These measurements exclude drawing the rows. Custom folder listing methods still run on the window thread.
+
+Run from the repository root with the default optimization level.
+
+```sh
+KIP_FROZEN=1 julia --project=. test/benchmarks/regions.jl
+KIP_FROZEN=1 julia --project=. test/benchmarks/search.jl
+KIP_FROZEN=1 julia --project=. test/benchmarks/sidebar.jl
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/navigation.jl
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/folder_refresh.jl
+```
+
 ### 5.6 Persistent text storage (deferred)
 
 Keep `Vector{String}` as the baseline until the priorities above are addressed or measurements isolate array/line-copy cost on 500k+ line files or multi-megabyte single lines. Today's chunked undo, `change_since`, incremental `classify`, and `FileLayout` already keep edits on 1k–50k line files fast. When evaluated later, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat shared undo chunks without regressing ordinary typing or small-file memory.

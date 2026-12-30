@@ -917,8 +917,8 @@ title_listing(e, dir) = begin
     kinds[n] = isdir(st) && !ispackage(p)
     push!(kept, n)
   end
-  sort!(kept, by=n -> (!kinds[n], lowercase(n)))
-  (kept, kinds)
+  order = sortperm([(!kinds[n], lowercase(n)) for n in kept])
+  (kept[order], kinds)
 end
 
 # --- the list of a folder, under a › of the path ---
@@ -1233,6 +1233,7 @@ const TS_GAP = 5px                    # between the heading over a block and its
   page::String = ""                     # the file that the path ends with
   under::Int = 0                        # the line of the heading that it looks under, or 0 for the whole file
   wants::Vector{Symbol} = Symbol[]      # the kinds of thing that it finds, in the order they were chosen
+  read_lines::Searches.ReadLines = Searches.ReadLines()
   wide::Any = TS_WIDE                   # how wide it is
   key::Any = nothing                    # what the rows were worked out for
   rows::Vector{Any} = Any[]             # what it shows: a thing that was found, or a heading or component that's there
@@ -1367,6 +1368,7 @@ close_title_search!(e, w) = (close_popup!(w, TS_MENU); close_popup!(w, TS_KEY); 
 "Give the keyboard back to the page when a field of the search, which has gone, has it"
 left_search!(e, w) = begin
   s = state_of(e, TitlePathState).search
+  s === nothing || empty!(s.read_lines)
   f = w.focus
   s !== nothing && (f === search_field(s) || (f isa SemanticUI && f.parent isa SearchMenu)) && focus(e)
   nothing
@@ -1462,8 +1464,7 @@ search_rows!(s::TitleSearch) = begin
     end
     total = length(rows)
   else
-    for (m, as) in Searches.search(s.wants, words, s.page, lines, ks)
-      m.line in span || continue
+    for (m, as) in Searches.search(s.wants, words, s.page, lines, ks; span, cache=s.read_lines)
       things += 1
       length(rows) < TS_MOST || continue
       # A block shows as the heading over it. When the words are in the block's own lines, the row shows the line that has them too.

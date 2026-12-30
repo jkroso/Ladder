@@ -9,6 +9,7 @@
 @use "../files/remote" => Remote
 @use "../folders/trash" => Trash
 @use "../folders/folders" => Folders
+@use "../folders/folder_table" table_reader
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
 @use "../base" exports...
@@ -209,20 +210,27 @@ end
 
 const ENTRIES_HOOK = HookCache(Tuple{Any,AbstractDirectory})
 
-"Apply a directory `d` and its sorted `found` entries to editor `e`'s sidebar state on thread 1."
-apply_listed!(e, d, found::Vector{FSObject}) = begin
-  empty!(e.entries)
-  d isa AbstractDirectory && invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, e.entries, d, e.folder)
-  e.listed = String[joinpath(e.folder, o.path.name) for o in found]
-  e.files = String[]
-  for i in eachindex(e.listed)
-    path = e.listed[i]
+"Build the sidebar and finder lists on the same thread that read the directory."
+sidebar_listing(folder, d, found::Vector{FSObject}) = begin
+  entries = sizehint!(Dict{String,FSObject}(), length(found) + 1)
+  d isa AbstractDirectory && invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, entries, d, folder)
+  listed = String[joinpath(folder, o.path.name) for o in found]
+  files, links = String[], String[]
+  for i in eachindex(listed)
+    path = listed[i]
     o = found[i]
-    invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, e.entries, o, path)
-    isfile(o) && ismarkdown(path) && push!(e.files, path)
+    invoke(setindex!, Tuple{Dict{String,FSObject}, Any, String}, entries, o, path)
+    isfile(o) && ismarkdown(path) && push!(files, path)
+    web_link(o) === nothing || push!(links, path)
   end
-  # The file finder lists the links to web pages with the folder's pages: see `finder_files`
-  e.nodes[:web_links] = String[e.listed[i] for i in eachindex(found) if web_link(found[i]) !== nothing]
+  (; folder, entries, listed, files, links)
+end
+
+"Publish the completed listing in one step on the window thread."
+apply_listed!(e, listing) = begin
+  page_load_state(e).listed_folder = listing.folder
+  e.entries, e.listed, e.files = listing.entries, listing.listed, listing.files
+  e.nodes[:web_links] = listing.links
 end
 
 "Pure directory scan for plain directories, safe to execute on a background worker thread."
@@ -233,7 +241,7 @@ scan_dir_entries(d::AbstractDirectory, hidden::Bool, ignored, trash::String, rea
   raw isa AbstractVector{<:FSObject} && return FSObject[o for o in raw]
   names = raw === nothing ? (try readdir(dir) catch; String[] end) : String[String(x) for x in raw]
   found = FSObject[]
-  for name in sort!(names, by=lowercase)
+  for name in Folders.by_name(names)
     shows(name) || continue
     # A link that leads nowhere, a socket, and a file that left since the folder was read have no object to list
     o = try FS.child(d, name) catch; nothing end
@@ -242,19 +250,28 @@ scan_dir_entries(d::AbstractDirectory, hidden::Bool, ignored, trash::String, rea
   [filter(isdir, found); filter(o -> isfile(o) || web_link(o) !== nothing, found)]
 end
 
+# Respect extensions that need the editor to choose their own entries.
+table_reader(e, d::AbstractDirectory) = begin
+  hook_is_default(ENTRIES_HOOK, entries, typeof(e), typeof(d)) || return nothing
+  dir = string(d.path)
+  hidden, ignored = e.hidden, Folders.ignored()
+  trash = Sys.isapple() && dir == homedir() ? basename(Trash.trash()) : ""
+  () -> scan_dir_entries(d, hidden, ignored, trash)
+end
+
 """
 Read the sidebar's folder again: what it lists, and the object of each one.
 The objects are new each time, so a folder that code gave a kind since the
 last time has that kind now.
 """
-list_files!(e) = begin
+list_files!(e; wait_inline=true) = begin
   st = page_load_state(e)
   lgen = (st.pending_list_gen += 1)
   st.pending_list_task = nothing
   st.pending_list_folder = ""
   folder = String(e.folder)
   if !isdir(folder)
-    return apply_listed!(e, nothing, FSObject[])
+    return apply_listed!(e, sidebar_listing(folder, nothing, FSObject[]))
   end
   d = FS.get(FSPath(folder))
   reader = LIST_READER[]
@@ -266,14 +283,15 @@ list_files!(e) = begin
     trash = Sys.isapple() && folder == homedir() ? basename(Trash.trash()) : ""
     t = working!(Threads.@spawn begin
       found = scan_dir_entries(d, hidden, ignored, trash, reader)
-      (d, found, lgen)
+      (sidebar_listing(folder, d, found), lgen)
     end)
-    timedwait(() -> istaskdone(t), OPEN_INLINE_WAIT[]; pollint=0.001)
+    wait_inline && timedwait(() -> istaskdone(t), OPEN_INLINE_WAIT[]; pollint=0.001)
     if istaskdone(t)
-      res = try fetch(t) catch; (d, FSObject[], lgen) end
-      return apply_listed!(e, res[1], res[2])
+      listing = try first(fetch(t)) catch; sidebar_listing(folder, d, FSObject[]) end
+      return apply_listed!(e, listing)
     else
-      haskey(e.entries, folder) || apply_listed!(e, d, FSObject[])
+      # A child can already be in e.entries while the rows still belong to its parent.
+      st.listed_folder == folder || apply_listed!(e, sidebar_listing(folder, d, FSObject[]))
       st.pending_list_folder = folder
       st.pending_list_task = t
       Threads.@spawn (try wait(t) catch end; wake_page!())
@@ -282,7 +300,7 @@ list_files!(e) = begin
     end
   end
   found = d isa AbstractDirectory ? Base.invokelatest(entries, e, d) : FSObject[]
-  apply_listed!(e, d, found)
+  apply_listed!(e, sidebar_listing(folder, d, found))
 end
 
 """
@@ -312,7 +330,7 @@ directory(e) = get(e.entries, e.folder, nothing)
 object(e, path) = get(() -> ispath(path) ? FS.get(FSPath(path)) : nothing, e.entries, path)
 
 "The name that `o` has in the sidebar: its own name, unless its kind has a better one, as the Trash has"
-entry_name(@nospecialize(o::FSObject)) = basename(rstrip(string(o.path), '/'))
+entry_name(@nospecialize(o::FSObject)) = isempty(o.path.path) ? "" : o.path.name
 
 "The icon that `o` has in the sidebar"
 entry_icon(@nospecialize(o::AbstractDirectory)) = "folder"
@@ -628,21 +646,17 @@ page_load_tick!(e) = begin
     end
   end
   lt = st.pending_list_task
-  if lt !== nothing
-    if istaskdone(lt)
-      folder = st.pending_list_folder
-      st.pending_list_task = nothing
-      st.pending_list_folder = ""
-      if !get(e.nodes, :closed, false) && e.folder == folder
-        res = try fetch(lt) catch; nothing end
-        if res !== nothing && res[3] == st.pending_list_gen
-          apply_listed!(e, res[1], res[2])
-          redraw_in!(e, 0)
-        end
-      end
-    else
-      redraw_in!(e, 0.02)
+  if lt !== nothing && istaskdone(lt)
+    folder = st.pending_list_folder
+    st.pending_list_task = nothing
+    st.pending_list_folder = ""
+    res = try fetch(lt) catch; nothing end
+    if res !== nothing && res[2] == st.pending_list_gen && !get(e.nodes, :closed, false) && e.folder == folder
+      apply_listed!(e, res[1])
+      redraw_in!(e, 0)
     end
+  elseif lt !== nothing
+    redraw_in!(e, 0.02)
   end
   nothing
 end
@@ -702,7 +716,7 @@ open!(e, path; record=true) = begin
   at = isdir(path) ? path : dirname(path)
   if e.folder != at && !isremote(path)
     e.folder = at
-    list_files!(e)
+    list_files!(e; wait_inline=false)
   end
   e.scroll.offset = e.buf.offset
   e.popup = :none
@@ -856,7 +870,9 @@ inputs(e::Editor) = begin
   win.wake = f isa Editor && caret_blinks(f, e, win) ? 0.51 - mod(time() - f.blink, 0.5) : 0.0
   tscroll = get(e.nodes, :tabs_scroll, nothing)
   opane = get(e.nodes, :outline_pane, nothing)
-  h = hash((objectid(b), b.path, b.view, b.version, b.saved, b.caret, b.anchor, b.reading))
+  # Clearing the flow cache also invalidates the buffer's layout. Rebuild it
+  # before reusing the scene, even when the text and dimensions didn't change.
+  h = hash((objectid(b), b.path, b.view, b.version, b.saved, b.caret, b.anchor, b.reading, e.flows.gen))
   h = hash((b.plain, b.fixed, block_selection(b), picked(b), objectid(e.layout), e.scroll.offset, e.scroll.viewport, sideways(e)), h)
   h = hash((e.width, e.widest, e.zoom, e.font, e.weight, e.theme, theme_shown(e), THEMES_WRITTEN[]), h)
   h = hash((e.look, e.applied, e.panel, e.side, e.right, e.hidden, e.full_screen, e.hide_bar), h)

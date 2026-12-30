@@ -387,6 +387,10 @@ end
     @test K.finder_rows(e) == [a, b]
     field.text = ""
     @test K.finder_rows(e) == [other, b, a]
+    links = e.nodes[:web_links] = [joinpath(dir, "Docs")]
+    @test K.finder_rows(e) == [a, b, only(links), other]
+    links[1] = joinpath(dir, "Articles")
+    @test K.finder_rows(e) == [only(links), a, b, other]
     key(w, Keys.escape)
     @test !haskey(e.nodes, :finder_matches_cache)
   finally
@@ -465,6 +469,56 @@ end
     K.HOME[] = ""
     K.Folders.FILE[] = ""
     K.Folders.forget_projects!()
+    close(w)
+  end
+end
+
+@testset "a child folder never shows its parent's rows during a scan" begin
+  sub = mkpath(joinpath(dir, "child"))
+  child = touch(joinpath(sub, "inside.md"))
+  e, w = window()
+  was_async, reader = K.PAGE_ASYNC[], K.LIST_READER[]
+  release = Base.Event()
+  try
+    @test sub in e.listed
+    K.PAGE_ASYNC[] = true
+    K.LIST_READER[] = (folder, hidden) -> (wait(release); readdir(folder))
+    K.go_folder!(e, sub)
+    pending = K.page_load_state(e).pending_list_task
+    @test pending !== nothing && isempty(e.listed) && isempty(e.files)
+    notify(release)
+    wait(pending)
+    frames(w)
+    @test e.listed == e.files == [child]
+  finally
+    notify(release)
+    K.PAGE_ASYNC[], K.LIST_READER[] = was_async, reader
+    close(w)
+  end
+end
+
+@testset "⌘O accepts input before the refreshed folder listing arrives" begin
+  e, w = window()
+  was_async, reader = K.PAGE_ASYNC[], K.LIST_READER[]
+  release = Base.Event()
+  try
+    K.PAGE_ASYNC[] = true
+    K.LIST_READER[] = (dir, hidden) -> (wait(release); ["counter.md"])
+    K.open_finder!(e)
+    pending = K.page_load_state(e).pending_list_task
+    @test pending !== nothing && !istaskdone(pending)
+    @test w.focus === K.input(e)
+    @test K.finder_rows(e) == e.files
+    typed(w, "cou")
+    @test joinpath(dir, "counter.md") in K.finder_rows(e)
+    notify(release)
+    wait(pending)
+    frames(w)
+    @test e.files == [joinpath(dir, "counter.md")]
+    @test K.input(e).text == "cou"
+  finally
+    notify(release)
+    K.PAGE_ASYNC[], K.LIST_READER[] = was_async, reader
     close(w)
   end
 end

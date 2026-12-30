@@ -90,3 +90,19 @@ end
     end
   end
 end
+
+@testset "adding, editing and removing a tree-sitter block after a plain edit" begin
+  b = K.Buffer(path="example.md", lines=["Prose", "```julia", "int n = 1;", "```"])
+  @test fresh_analysis(b)
+  K.edit!(b, (1, 0), (1, 0), "More ")
+  @test fresh_analysis(b)
+  K.edit!(b, (2, 3), (2, 8), "cpp")
+  K.string_opens(b)
+  @test length(K.OPENS[b].blocks) == 1
+  K.edit!(b, (3, 0), (3, 0), "// ")
+  K.string_opens(b)
+  @test length(K.OPENS[b].blocks) == 1
+  @test K.OPENS[b].blocks[1][2].text == "// int n = 1;"
+  K.edit!(b, (2, 3), (2, 6), "julia")
+  @test fresh_analysis(b) && isempty(K.OPENS[b].blocks)
+end

@@ -23,6 +23,9 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use FileWatching
 
+"Order names case-insensitively, folding each name only once. Ties keep their original order."
+by_name(names) = names[sortperm(lowercase.(names))]
+
 # --- the favourites ---------------------------------------------------------------------
 
 "The file that keeps the favourites. A test names one of its own."

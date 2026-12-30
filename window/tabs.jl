@@ -142,10 +142,16 @@ The open tab of the page at `path`, or nothing. When a folder has more than
 one, it's the tab that shows, or else the one of them that showed last.
 """
 tab_at(e, path) = begin
+  s = state_of(e, TabsState)
+  # The visible page is queried for each tab's paint and layout. Its tab already
+  # has the string form of its address. Keep typed comparison for other spellings.
+  on = s.on
+  if path isa AbstractString && !isempty(path) && on !== nothing && tab_path(on) == path
+    is_open(e, on) && return on
+  end
   target = tab_target(path)
   target === nothing && return nothing
-  s = state_of(e, TabsState)
-  s.on !== nothing && s.on.path == target && is_open(e, s.on) && return s.on
+  on !== nothing && on.path == target && is_open(e, on) && return on
   i = findlast(t -> t.path == target && is_open(e, t), s.seen)
   i === nothing || return s.seen[i]
   i = findfirst(t -> t.path == target, s.open)
@@ -405,7 +411,7 @@ evict_closed!(e, path) = begin
   dead_slots = Base.IdSet{Any}()
   for k in collect(keys(e.nodes))
     if k isa Tuple && length(k) >= 2 && k[2] == path &&
-       (k[1] in (:live, :live_loading, :live_async, :live_gen, :pic_loading, :transclude_async,
+       (k[1] in (:folder_read, :live, :live_loading, :live_async, :live_gen, :pic_loading, :transclude_async,
                  :check_calc, :sheet_cases, :sheet_calc, :sheet_rows,
                  :part, :inline, :amount, :html_lines, :julia, :sheet_run, :table_tab, :db_diagram, :file_table) ||
         (k[1] === :video && length(k) > 2))
@@ -1254,14 +1260,17 @@ path, that joins each of the folder's own files and folders to it, as the
 tree's lines join the files in a folder that's open to that folder. A kind of
 folder that lists its things in a way of its own has no line.
 """
-@def mutable struct FileGuides <: SemanticUI end
+@def mutable struct FileGuides <: SemanticUI
+  rows::Vector{Tree.TreeItem} = Tree.TreeItem[]  # only rows with geometry this frame
+end
 
 "The tree of the folder's files in a tab, with room at its left for the line that joins them to the folder: see `FileGuides`"
 guided_files(e) = begin
+  guides = node!(FileGuides, e, :file_guides)
   row = Row(width(grow=grow), Alignment.Start, name="File guides",
-            Box(fixed(Tree.INDENT_WIDTH + Tree.CONNECTOR_GAP)),
-            Column(width(grow=grow), Alignment.Start, describe!(fill_tree!(e, file_tree(e)))))
-  row.from = node!(FileGuides, e, :file_guides)
+    Box(fixed(Tree.INDENT_WIDTH + Tree.CONNECTOR_GAP)),
+    Column(width(grow=grow), Alignment.Start, file_tree_view(e, guides.rows)))
+  row.from = guides
   row
 end
 
@@ -1269,12 +1278,11 @@ end
 # middle of its row, with the curve that the tree's own lines have. It ends at the last one.
 paint_key(g::FileGuides, ui::ConcreteRect) = begin
   e = editor(g)
-  (colours.line, length(file_tree(e).children), e.files_scroll.offset, ui.left, ui.top, ui.height)
+  (colours.line, length(e.listed), get(g.rows, 1, nothing), length(g.rows), ui.left, ui.top, ui.height)
 end
 
 draw(ctx, size, ui::ConcreteRect, g::FileGuides) = begin
-  items = [c for c in file_tree(editor(g)).children if c isa Tree.TreeItem]
-  places = filter(!isnothing, map(rect, items))
+  places = filter(!isnothing, map(rect, g.rows))
   isempty(places) && return nothing
   f(x) = Float32(num(x))
   x = f(ui.left + Tree.INDENT_WIDTH / 2) + 0.5f0
@@ -2156,7 +2164,7 @@ sidebar_view(s::Sidebar, dark::Bool) = begin
     # A folder shows as a tree of its files, unless code from the startup page lists it another way, as a folder of emails is listed
     own = (d = directory(e); d === nothing ? (list=nothing, bar=nothing) : fast_folder_view(e, d))
     list = own.list === nothing ? Column(width(grow=grow), Alignment.Start, padding(0px, 8px, 12px, 8px),
-                                         with_theme(() -> describe!(fill_tree!(e, file_tree(e))), panel_theme())) : own.list
+      with_theme(() -> file_tree_view(e), panel_theme())) : own.list
     ((own.bar === nothing ? () : (own.bar,))...,
      reuse!(e.files_scroll, list))
   end

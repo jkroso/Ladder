@@ -266,7 +266,10 @@ end
   open::Bool = false                           # the bar shows
   input::Union{Nothing,TextInput} = nothing    # the bar's field, once it has been asked for
   text::String = ""                            # the field's text when the page last went to a place that has it
-  found::Union{Nothing,Tuple{Tuple{String,Int,String},Vector{NTuple{3,Int}}}} = nothing   # the page, its version and the text that the places were last found for, and the places
+  source::WeakRef = WeakRef(nothing)          # a reopened file can have the same path and version
+  version::Int = -1
+  query::String = ""
+  found::Vector{NTuple{3,Int}} = NTuple{3,Int}[]
 end
 
 finding(e) = state_of(e, FindState).open
@@ -293,25 +296,63 @@ end
 
 close_find!(e) = (state_of(e, FindState).open = false; focus(e); touch!(e); nothing)
 
+"Append non-overlapping matches, counting each UTF-8 character only once on long lines."
+find_on_line!(out, i, line, q, n) = begin
+  # The first keystrokes visit most lines. Compare in place to avoid a lowercase copy.
+  if n == 1
+    want = first(q)
+    for (j, c) in enumerate(line)
+      lowercase(c) == want && push!(out, (i, j - 1, j))
+    end
+    return
+  elseif n == 2
+    a, b = first(q), last(q)
+    saw_first = false
+    for (j, c) in enumerate(line)
+      low = lowercase(c)
+      hit = saw_first && low == b
+      hit && push!(out, (i, j - 2, j))
+      saw_first = !hit && low == a   # don't reuse the end of a match
+    end
+    return
+  end
+  low = lowercase(line)
+  start, col = 1, 0
+  while start <= lastindex(low)
+    at = findnext(q, low, start)
+    at === nothing && break
+    lo = col + length(low, start, first(at)) - 1
+    col = lo + n
+    push!(out, (i, lo, col))
+    start = nextind(low, last(at))
+  end
+end
+
 "Each place in the document that has the bar's text: its line, and the columns where it starts and ends"
 found(e) = begin
+  s = state_of(e, FindState)
   b = e.buf
-  q = finding(e) ? lowercase(find_input(e).text) : ""
-  key = (b.path, b.version, q)
-  kept = state_of(e, FindState).found
-  kept !== nothing && kept[1] == key && return kept[2]
+  q = s.open ? lowercase(find_input(e).text) : ""
+  same = s.version == b.version && s.source.value === b
+  (isempty(q) || same) && s.query == q && return s.found
   out = NTuple{3,Int}[]
   n = length(q)
-  if n > 0
+  if same && !isempty(s.query) && startswith(q, s.query)
+    # Extending the query can only remove matching lines. Rescan the entire
+    # line, since the longer query can start inside an earlier match.
+    previous = 0
+    for (i, _, _) in s.found
+      i == previous && continue
+      find_on_line!(out, i, b.lines[i], q, n)
+      previous = i
+    end
+  elseif n > 0
     for (i, line) in enumerate(b.lines)
-      low = lowercase(line)
-      for at in findall(q, low)
-        lo = length(low, 1, first(at)) - 1
-        push!(out, (i, lo, lo + n))
-      end
+      find_on_line!(out, i, line, q, n)
     end
   end
-  state_of(e, FindState).found = (key, out)
+  same || (s.source = WeakRef(b))
+  s.version, s.query, s.found = b.version, q, out
   out
 end
 
@@ -328,8 +369,9 @@ find_step!(e, by=1) = begin
   places = found(e)
   isempty(places) && return
   lo, hi = selection(e.buf)
-  k = by > 0 ? findfirst(p -> (p[1], p[2]) >= hi, places) : findlast(p -> (p[1], p[3]) <= lo, places)
-  go_found!(e, something(k, by > 0 ? 1 : length(places)))
+  k = by > 0 ? searchsortedfirst(places, (hi[1], hi[2], 0)) :
+    searchsortedlast(places, (lo[1], 0, lo[2]), by=p -> (p[1], p[3]))
+  go_found!(e, mod1(k, length(places)))
 end
 
 "When the bar's text changes, go to the first place at or after the start of the selection"
@@ -342,7 +384,8 @@ find_tick!(e) = begin
   places = found(e)
   isempty(places) && return
   lo, _ = selection(e.buf)
-  go_found!(e, something(findfirst(p -> (p[1], p[2]) >= lo, places), 1))
+  k = searchsortedfirst(places, (lo[1], lo[2], 0))
+  go_found!(e, k > length(places) ? 1 : k)
 end
 
 "What a key does while the bar has the keyboard. `command` is the command that the key bindings give the key, or nothing."
@@ -369,7 +412,9 @@ describe(f::FindBar) = begin
   i.color, i.placeholder_color = colours.ink, colours.faint
   places = found(e)
   lo, hi = selection(e.buf)
-  k = lo[1] == hi[1] ? something(findfirst(==((lo[1], lo[2], hi[2])), places), 0) : 0
+  selected = (lo[1], lo[2], hi[2])
+  k = searchsortedfirst(places, selected)
+  lo[1] == hi[1] && k <= length(places) && places[k] == selected || (k = 0)
   count = isempty(i.text) ? "" : isempty(places) ? "Not found" : k == 0 ? string(length(places)) : "$k of $(length(places))"
   Row(fixed(FIND_W), height(38px), padding(0px, 6px, 0px, 12px), child_gap=6px, radius(9px), background(colours.float),
       border(1px, :solid, colours.line), lifted,

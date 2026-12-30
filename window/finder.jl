@@ -4,11 +4,11 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus cursor redraw_in!
 @use "../markdown" words
-@use "../fuzzy" fuzzy_query fuzzy_match match_runs
+@use "../fuzzy" FuzzyScratch fuzzy_query fuzzy_match match_runs
 @use "../files/remote" => Remote
 @use "../files/remote_page" typed_path in_browser
 @use "../folders/folders" => Folders
-@use "../page/page_async" wake_page!
+@use "../page/page_async" page_async wake_page!
 @use Colors: RGBA
 @use "../base" exports...
 @use "../files/file_view" exports...
@@ -60,13 +60,13 @@ const FINDER_BIAS = 16       # score bonus for project directories and anything 
 const FINDER_PREFIX = 4      # score bonus when a match starts at the first letter of the name
 const FINDER_TREE_DEPTH = 5  # how many folders deep ⌘O searches inside the current directory
 const FINDER_TREE_MOST = 4000
-const FINDER_TREE_WAIT = 0.02
 
 "What the file finder searches: recent places, entries within the current directory, and whether projects are included"
 @def mutable struct FinderRecent
   places::Vector{String} = String[]
   tree::Vector{String} = String[]
   tree_task::Union{Nothing,Task} = nothing
+  listed_only::Bool = false
   from_finder::Bool = false
 end
 
@@ -88,7 +88,7 @@ scan_folder_tree(dir::AbstractString, hidden::Bool, skip; depth::Int=FINDER_TREE
   while head <= length(queue) && length(out) < most
     at, d = queue[head]
     head += 1
-    names = try sort!(readdir(at), by=lowercase) catch; continue end
+    names = try Folders.by_name(readdir(at)) catch; continue end
     for name in names
       length(out) >= most && break
       (name == ".DS_Store" || name == ".git") && continue
@@ -109,7 +109,7 @@ scan_folder_tree(dir::AbstractString, hidden::Bool, skip; depth::Int=FINDER_TREE
   out
 end
 
-"Gather files and folders within the current directory for ⌘O search, falling back to a background thread if slow"
+"Show the sidebar's entries immediately while the recursive search runs."
 start_finder_tree!(e, s::FinderRecent) = begin
   dir = finder_dir(e)
   if isempty(dir)
@@ -118,28 +118,26 @@ start_finder_tree!(e, s::FinderRecent) = begin
   end
   home = home_folder()
   if dir == home || dir == dirname(home)
-    s.tree, s.tree_task = copy(e.listed), nothing
+    s.listed_only = true
     return
   end
   hidden, skip = e.hidden, Folders.ignored()
-  t = Threads.@spawn scan_folder_tree(dir, hidden, skip)
-  timedwait(() -> istaskdone(t), FINDER_TREE_WAIT; pollint=0.001)
-  if istaskdone(t)
-    s.tree = try fetch(t) catch; copy(e.listed) end
-    s.tree_task = nothing
-  else
-    s.tree = copy(e.listed)
-    s.tree_task = t
+  if page_async(e)
+    t = s.tree_task = Threads.@spawn scan_folder_tree(dir, hidden, skip)
     Threads.@spawn (try wait(t) catch end; wake_page!())
+  else
+    s.tree = try scan_folder_tree(dir, hidden, skip) catch; e.listed end
   end
 end
 
 "The files and folders scanned within the current directory, picking up a finished background scan"
 finder_tree(e) = begin
   s = state_of(e, FinderRecent)
+  s.listed_only && return e.listed
   t = s.tree_task
-  if t !== nothing && istaskdone(t)
-    s.tree = try fetch(t) catch; s.tree end
+  if t !== nothing
+    istaskdone(t) || return e.listed
+    s.tree = try fetch(t) catch; e.listed end
     s.tree_task = nothing
   end
   s.tree
@@ -147,7 +145,7 @@ end
 
 "Open the file finder."
 open_finder!(e) = begin
-  list_files!(e)
+  list_files!(e; wait_inline=false)
   open_picker!(e, :finder, "Find a file, or type a path or a web address")
   s = state_of(e, FinderRecent)
   s.places = recent_places(e)
@@ -169,6 +167,7 @@ open_picker!(e, kind, words) = begin
   s.from_finder = false
   s.tree = String[]
   s.tree_task = nothing
+  s.listed_only = false
   i = input(e)
   i.text = ""
   i.cursor = i.anchor = 0
@@ -206,9 +205,11 @@ finder_list(e) = finder_list(finder_files(e), state_of(e, FinderRecent).places, 
 What the file finder lists of the sidebar's folder: its pages, and its links
 to web pages, in the order of their names. See `web_link`.
 """
-finder_files(e) = begin
-  links = get(e.nodes, :web_links, String[])::Vector{String}
-  isempty(links) ? e.files : sort!([e.files; links], by=p -> lowercase(basename(p)))
+finder_files(e) = finder_files(e.files, get(e.nodes, :web_links, String[]))
+finder_files(files, links) = begin
+  isempty(links) && return files
+  paths = [files; links]
+  paths[sortperm([lowercase(basename(p)) for p in paths])]
 end
 
 finder_list(files, places, now) = begin
@@ -261,6 +262,7 @@ struct FinderMatches
   dir::String
   places::Vector{String}
   files::Vector{String}
+  links::Vector{String}
   tree::Vector{String}
   proj::Vector{String}
   query::String
@@ -295,12 +297,16 @@ end
 "Rank `candidates` matching `query`, biasing towards project directories and anything within `dir`"
 finder_rank(candidates, query, dir, proj_set, recent_rank) = begin
   scored = Tuple{Int,Int,Int,String}[]
+  prefix = dir * Base.Filesystem.path_separator
+  scratch = FuzzyScratch()
   for path in candidates
     name = recent_name(path)
-    m = fuzzy_match(name, query)
+    m = fuzzy_match(name, query, scratch)
     m === nothing && continue
     base, at = m
-    biased = is_project_dir(path, proj_set) || (!isempty(dir) && !isremote(path) && inside_path(path, dir))
+    # Every local descendant already gets the project bonus. Only probe other paths for .git.
+    inside = !isempty(dir) && (path == dir || startswith(path, prefix))
+    biased = inside || is_project_dir(path, proj_set)
     score = base + (first(at) == 1 ? FINDER_PREFIX : 0) + (biased ? FINDER_BIAS : 0)
     rank = get(recent_rank, path, typemax(Int))
     push!(scored, (score, rank, length(name), path))
@@ -313,7 +319,8 @@ end
 matches(e) = begin
   txt = input(e).text
   projects = e.popup == :projects
-  files = projects ? project_list(e) : finder_files(e)
+  files = projects ? project_list(e) : e.files
+  links = projects ? String[] : get(e.nodes, :web_links, String[])::Vector{String}
   places = projects ? String[] : state_of(e, FinderRecent).places
   tree = projects ? String[] : finder_tree(e)
   proj = !projects && finder_uses_projects(e) ? project_list(e) : String[]
@@ -321,24 +328,24 @@ matches(e) = begin
   now = projects ? ("", "") : (e.buf.path, web_address(e.buf.path))
   hit = get(e.nodes, :finder_matches_cache, nothing)
   same = hit isa FinderMatches && hit.projects == projects && hit.now == now && hit.dir == dir &&
-         hit.places == places && hit.files == files && hit.tree == tree && hit.proj == proj
+    hit.places == places && hit.files == files && hit.links == links && hit.tree == tree && hit.proj == proj
   same && hit.query == txt && return hit.rows
   q = fuzzy_query(txt)
   narrow = same && startswith(txt, hit.query) && !isempty(fuzzy_query(hit.query))
   if isempty(q)
-    rows = projects ? copy(files) : finder_list(files, places, now)
+    rows = projects ? copy(files) : finder_list(finder_files(files, links), places, now)
   elseif projects
     candidates = narrow ? hit.rows : files
     rows = finder_rank(candidates, q, "", Set{String}(), Dict{String,Int}())
   else
-    candidates = narrow ? hit.rows : finder_candidates(places, files, tree, proj, now)
+    candidates = narrow ? hit.rows : finder_candidates(places, finder_files(files, links), tree, proj, now)
     proj_set = isempty(proj) ? Set{String}() : Set(proj)
     recent_rank = Dict{String,Int}(p => i for (i, p) in enumerate(places))
     rows = finder_rank(candidates, q, dir, proj_set, recent_rank)
   end
-  e.nodes[:finder_matches_cache] = FinderMatches(projects, now, dir, same ? hit.places : copy(places),
-                                                same ? hit.files : copy(files), same ? hit.tree : copy(tree),
-                                                same ? hit.proj : copy(proj), txt, rows)
+  e.nodes[:finder_matches_cache] = FinderMatches(projects, now, dir,
+    same ? hit.places : copy(places), same ? hit.files : copy(files), same ? hit.links : copy(links),
+    same ? hit.tree : copy(tree), same ? hit.proj : copy(proj), txt, rows)
   rows
 end
 

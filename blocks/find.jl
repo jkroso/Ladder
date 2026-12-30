@@ -36,7 +36,7 @@
 # This file reads and writes those lines, and finds what matches in the lines
 # of a page. It draws nothing, and reads no file.
 
-@use "../markdown" Kind Line classify spans isdone isdivider MATTER TOML_MATTER PICTURE_ADDRESS
+@use "../markdown" Kind Line classify spans has_markup_char isdone isdivider MATTER TOML_MATTER PICTURE_ADDRESS
 @use "../fuzzy" match_runs
 
 "The language of a code block that is a list of what was found"
@@ -186,8 +186,11 @@ without_pictures(text::AbstractString) =
   occursin("![", text) ? replace(text, PICTURE => s -> (m = match(PICTURE, s); isempty(strip(m[1])) ? basename(something(m[2], "")) : m[1])) : text
 
 "The text of a line as it reads: without what starts it, like the # of a heading, without the marks of bold and the like, and without a comment"
-reads(text::AbstractString, l::Line) =
-  String(strip(join(s.text for s in spans(without_pictures(String(chop(text, head=min(l.prefix, length(text)), tail=0)))) if !s.markup && !s.comment)))
+reads(text::AbstractString, l::Line) = begin
+  body = l.prefix == 0 ? text : chop(text, head=min(l.prefix, length(text)), tail=0)
+  has_markup_char(body) || return String(strip(body))
+  String(strip(join(s.text for s in spans(without_pictures(String(body))) if !s.markup && !s.comment)))
+end
 
 "True when the line `text` has a link: words that go somewhere, or an address by itself. A picture and a footnote aren't links."
 haslink(text::AbstractString) =
@@ -210,6 +213,21 @@ fits(want::Symbol, text::AbstractString, l::Line) =
 
 "The text of a line as a list shows it. A line of a table shows as it's written."
 line_words(text::AbstractString, l::Line) = l.kind == Kind.table ? String(strip(text)) : reads(text, l)
+
+# Repeated keystrokes in one search can reuse the visible text of formatted lines.
+# Key by source and prefix so edits and changes of indentation need no invalidation.
+const ReadLines = Dict{Tuple{String,Int},String}
+line_words(text, l, cache) = begin
+  if cache === nothing || l.kind == Kind.table || sizeof(text) > 1024 || !has_markup_char(text)
+    return line_words(text, l)
+  end
+  key = (text, l.prefix)
+  kept = get(cache, key, nothing)
+  kept === nothing || return kept
+  words = reads(text, l)
+  length(cache) < 4096 && (cache[key] = words)
+  words
+end
 
 "The lines of the block that opens on line `i`: from the line under it to the one over the line that closes it"
 block_span(kinds, i::Int) = begin
@@ -330,12 +348,13 @@ the heading over it is a line of its own.
 The search at the top of the window uses this. A `find` block lists one kind,
 with `matches`.
 """
-search(wants, words, path::AbstractString, lines, kinds=classify(lines)) = begin
+search(wants, words, path::AbstractString, lines, kinds=classify(lines); span=eachindex(kinds), cache=nothing) = begin
   words = lowercase.(words)
   every = isempty(wants)
   has(hay) = all(w -> occursin(w, hay), words)
   out = Tuple{Match,Symbol}[]
-  for (i, l) in enumerate(kinds)
+  for i in span
+    l = kinds[i]
     is = block_at(kinds, i)
     if is !== nothing
       (every || is in wants) || continue
@@ -354,7 +373,7 @@ search(wants, words, path::AbstractString, lines, kinds=classify(lines)) = begin
     as = fit isa Symbol ? fit : wants[fit]
     # A line that hasn't the words as it's written hasn't them as it reads, and is quick to rule out
     isempty(words) || has(lowercase(line)) || continue
-    text = line_words(line, l)
+    text = line_words(line, l, cache)
     isempty(text) && continue
     isempty(words) || has(lowercase(text)) || continue
     push!(out, (Match(String(path), i, text, line_kind(line, l)), as))

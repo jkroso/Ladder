@@ -133,3 +133,16 @@ end
   @test F.summary(F.query(["links", "with: roof"]), 1, 1) == "1 line with a link with “roof” in 1 page of this folder"
   @test F.summary(F.query(["changes"]), 0, 0) == "No sets of changes in this folder"
 end
+
+@testset "scoped search and formatted text reuse agree with a full scan" begin
+  cache = F.ReadLines()
+  for lines in (MIXED, ["# One", "A **bold** line", "A **bold** line", "## Two", "Another *line*"])
+    for words in (["a"], ["an"], ["line"], ["bold"], ["floor"], ["pdf"])
+      span = 2:min(14, length(lines))
+      expected = filter(x -> x[1].line in span, F.search(Symbol[], words, "a.md", lines))
+      @test F.search(Symbol[], words, "a.md", lines; span, cache) == expected
+    end
+  end
+  @test !isempty(cache)
+  @test F.found_runs("aaÄä界", ["aaä", "Ää"]) == [("aaÄä", true), ("界", false)]
+end
