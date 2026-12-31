@@ -7,7 +7,8 @@
 #     vcard()   # the text of a contact that was copied in the Contacts app, or ""
 #
 # Each takes a clipboard to read, which is the Mac's own unless you give
-# another. This file only works on macOS.
+# another. On Windows and on Linux MiniFB reads the clipboard, and it's always
+# the system's own.
 #
 # A paste reads the clipboard some time after the key is pressed, and the
 # clipboard can change in that time. An app that takes dictation puts its
@@ -22,7 +23,8 @@
 #     release!()   # read the clipboard as it is again
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
-@use InteractiveUtils: clipboard
+@use "github.com/jkroso/MiniFB.jl" clipboard clipboard! clipboard_files clipboard_picture
+@use Skia
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const Object = Ptr{Cvoid}
@@ -48,7 +50,7 @@ howmany(x::Object, name) = ccall((:objc_msgSend, libobjc), UInt, (Object, Object
 text() = (h = HELD[]; h === nothing ? text(board()) : h.text)
 text(pb::Object) = begin
   if !Sys.isapple()
-    return try String(clipboard()) catch; "" end
+    return clipboard()
   end
   with_pool(() -> jstring(msg(pb, "stringForType:", nsstring("public.utf8-plain-text"))))
 end
@@ -56,7 +58,7 @@ end
 "Put `s` on the clipboard `pb` as UTF-8 text."
 set_text!(s::AbstractString, pb::Object=board()) = begin
   if !Sys.isapple()
-    try clipboard(String(s)) catch end
+    clipboard!(String(s))
     HELD[] = nothing
     return String(s)
   end
@@ -73,7 +75,7 @@ end
 files() = (h = HELD[]; h === nothing ? files(board()) : copy(h.files))
 files(pb::Object) = begin
   out = String[]
-  Sys.isapple() || return out
+  Sys.isapple() || return filter(ispath, clipboard_files())
   with_pool() do
     items = msg(pb, "pasteboardItems")
     items == C_NULL && return out
@@ -122,6 +124,20 @@ png(tiff::Object) = begin
         4, msg(cls("NSDictionary"), "dictionary"))
 end
 
+"The bytes of any file of a picture that Skia reads as those of a PNG file, or none when it can't read it"
+png(file::Vector{UInt8}) = begin
+  data = GC.@preserve file Skia.sk_data_new_with_copy(pointer(file), Csize_t(length(file)))
+  image = Skia.sk_image_new_from_encoded(data)
+  Skia.sk_data_unref(data)
+  image == C_NULL && return UInt8[]
+  out = Skia.sk_encode_png(C_NULL, image, Int32(6))
+  Skia.sk_image_unref(image)
+  out == C_NULL && return UInt8[]
+  made = copy(unsafe_wrap(Array, Ptr{UInt8}(Skia.sk_data_get_data(out)), Int(Skia.sk_data_get_size(out))))
+  Skia.sk_data_unref(out)
+  made
+end
+
 """
 The picture, sound, video or PDF that the clipboard holds as data: the end of
 the name of a file of its kind, like "png", and its bytes. Nothing if it holds
@@ -129,7 +145,14 @@ none. A screenshot that's copied is one of these.
 """
 media() = (h = HELD[]; h === nothing ? media(board()) : h.read ? h.media : changed_since_held() ? nothing : media(board()))
 media(pb::Object) = begin
-  Sys.isapple() || return nothing
+  if !Sys.isapple()
+    found = clipboard_picture()
+    found === nothing && return nothing
+    kind, data = found
+    kind == "bmp" || return (kind == "jpeg" ? "jpg" : kind, data)
+    data = png(data)
+    return isempty(data) ? nothing : ("png", data)
+  end
   with_pool() do
     for (kind, ext) in KINDS
       data = msg(pb, "dataForType:", nsstring(kind))

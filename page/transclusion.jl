@@ -10,7 +10,7 @@
 @use "../folders/folders" => Folders
 @use "./page_async" page_async LoadingBox PAGE_READER
 @use "./wiki_links" wiki_resolve project_root
-@use InteractiveUtils: clipboard
+@use "../pasteboard" => Pasteboard
 @use "../base" exports...
 @use "../additions" exports...
 @use "../blocks/live_view" exports...
@@ -643,7 +643,7 @@ the end of its last line, or on a line under a list, a table or a code block.
 copy_link_to_block!(e) = begin
   link = block_link!(e)
   link === nothing && return nothing
-  clipboard(link)
+  Pasteboard.set_text!(link)
   say_result!(e, "Copied $link")
   link
 end

@@ -34,6 +34,7 @@
 # seconds, and keeps the program in a folder of the Mac's caches. That needs
 # Swift, which comes with Xcode and its command line tools.
 
+@use "github.com/jkroso/UI.jl" open_url
 @use "../swift" target programs kept!
 @use "../swift" => Swift
 @use "github.com/jkroso/UI.jl/Interface/Web/select" => Select
@@ -71,11 +72,7 @@ the web.
 const HELPER = Ref{Any}(run_program)
 
 "Open the address `url` with the app that the Mac uses for it: a web page in the browser, and mailto: in the email app"
-open_app(url) = begin
-  cmd = Sys.isapple() ? `open $url` : Sys.iswindows() ? `cmd /c start "" $url` : `xdg-open $url`
-  run(pipeline(cmd, stdout=devnull, stderr=devnull), wait=false)
-  nothing
-end
+open_app(url) = open_url(url)
 
 "The function that opens a link of a page, given its address. A test puts a function of its own here."
 const OPENER = Ref{Any}(open_app)

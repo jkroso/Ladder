@@ -20,6 +20,10 @@
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use "./drive" drive
 
+"The program that joins the code of `r` to an agent's program, and what it's given: macOS has one, and Julia is one when Ladder runs from its source on another system"
+joins(r) = Sys.isapple() ? ("/usr/bin/nc", ["-U", r.socket]) :
+           (joinpath(Sys.BINDIR, Sys.iswindows() ? "julia.exe" : "julia"), ["--startup-file=no", "-e", Repls.JOIN, r.socket])
+
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
 K.AGENT_LOOKS[] = joinpath(dir, "looks")
@@ -119,8 +123,8 @@ end
   lamp = Lamps.Lamp(false)
   r = Repls.Repl("Test", dir; shown=() -> lamp)
   program, given = Repls.command(r)
-  @test program == "/usr/bin/nc" && given == ["-U", r.socket] && ispath(r.socket)
-  @test filemode(dirname(r.socket)) & 0o077 == 0     # only you read the socket's folder
+  @test (program, given) == joins(r) && (Sys.iswindows() || ispath(r.socket))
+  @test Sys.iswindows() || filemode(dirname(r.socket)) & 0o077 == 0     # only you read the socket's folder. Windows' pipe has none.
   p = open(`$program $given`, "r+")
   ask(o) = begin
     write(p, JSON.json(o), '\n')
@@ -213,7 +217,7 @@ else
       options = [l[8:end] for l in heard_lines() if startswith(l, "option ")]
       k = findfirst(==("--mcp-config"), options)
       config = JSON.parse_json(options[k+1], JSON.Object)
-      @test config["mcpServers"]["ladder"] == JSON.Object("command" => "/usr/bin/nc", "args" => Any["-U", s.repl.socket])
+      @test config["mcpServers"]["ladder"] == JSON.Object("command" => joins(s.repl)[1], "args" => Any[joins(s.repl)[2]...])
       @test ispath(s.repl.socket)
       # Claude Code waits more than its own 30 s for the tool, as the window's thread answers it and can be busy that long
       @test "MCP_TIMEOUT=$(get(ENV, "MCP_TIMEOUT", K.TOOL_WAIT))" in K.session_command(s).env
@@ -234,8 +238,8 @@ else
       @test occursin("You have a tool named julia", K.session_brief(codex))
       given = K.turn_options(codex)
       settings = [given[i+1] for i in eachindex(given) if given[i] == "-c"]
-      @test ispath(codex.repl.socket) && "mcp_servers.ladder.command=\"/usr/bin/nc\"" in settings
-      @test "mcp_servers.ladder.args=[\"-U\",\"$(codex.repl.socket)\"]" in settings
+      @test ispath(codex.repl.socket) && "mcp_servers.ladder.command=$(sprint(JSON.write_json, joins(codex.repl)[1]))" in settings
+      @test "mcp_servers.ladder.args=$(sprint(JSON.write_json, joins(codex.repl)[2]))" in settings
       # Codex runs the tool without asking, and waits for it as long as Claude Code does
       @test "mcp_servers.ladder.default_tools_approval_mode=\"approve\"" in settings
       @test "mcp_servers.ladder.startup_timeout_sec=600" in settings && "mcp_servers.ladder.tool_timeout_sec=$(K.CALL_WAIT)" in settings

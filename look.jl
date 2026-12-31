@@ -23,7 +23,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        PAGE_BOTTOM, CODE_END, CHIP_X, BLOCK_X, QUOTE_X, CELL_X, CELL_Y, grow, clear, lifted, fixed, spacer,
        num, label, draw_underline, Face, measured, measure, width_in, letter_places, drawable, has, stand_ins, font_with, one_wide,
        one_width, stand_in_from, runs, hasall, spared_width, spared, LIVE_GAP, BLOCK_ICONS, removed_colour,
-       added_colour, TIP_INK, key_tip, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours, FOUND, FOUND_PAD,
+       added_colour, TIP_INK, key_tip, page_words, tip_label, dark_page, takeoff_back, elide, FLOAT_ROW, float_row, found_colours, FOUND, FOUND_PAD,
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
        MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
@@ -31,13 +31,14 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
 
 # --- look --------------------------------------------------------------------
 
-const SANS = Sys.iswindows() ? "Segoe UI" : isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
-const SERIF = Sys.iswindows() ? "Georgia" : "Charter"
-const MONO = Sys.iswindows() ? "Consolas" : "Menlo"
+# On Linux these are the fonts that the person's desktop gives the three plain names
+const SANS = Sys.iswindows() ? "Segoe UI" : Sys.islinux() ? "sans-serif" : isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
+const SERIF = Sys.iswindows() ? "Georgia" : Sys.islinux() ? "serif" : "Charter"
+const MONO = Sys.iswindows() ? "Consolas" : Sys.islinux() ? "monospace" : "Menlo"
 # Code is drawn in the light weight of the Mac's own font with letters of one width, so it reads
 # lighter than the page's text. Menlo has no light weight. A Mac without that font draws code in
 # Menlo. A character that the font lacks, like ∈, is in the font that macOS picks for it.
-const CODE_FONT, CODE_STYLE = Sys.iswindows() ? (MONO, "") : isfile("/System/Library/Fonts/SFNSMono.ttf") ? (".SF NS Mono", "Light") : (MONO, "")
+const CODE_FONT, CODE_STYLE = !Sys.isapple() ? (MONO, "") : isfile("/System/Library/Fonts/SFNSMono.ttf") ? (".SF NS Mono", "Light") : (MONO, "")
 const CODE_SLANT = String(strip(CODE_STYLE * " Italic"))   # the style of a comment
 const CODE_SCALE = 0.86   # how big code is beside the page's text, until the settings page changes it
 
@@ -50,7 +51,7 @@ const code_type = Ref((CODE_FONT, CODE_STYLE))
 codefont() = code_type[][1]
 codestyle() = code_type[][2]
 codeslant() = (s = codestyle(); isempty(s) ? "Italic" : s == CODE_STYLE ? CODE_SLANT : String(strip(s * " Italic")))   # the style of a comment
-const SYMBOL_FONT = Sys.iswindows() ? "Segoe UI Symbol" : "Lucida Grande"
+const SYMBOL_FONT = Sys.iswindows() ? "Segoe UI Symbol" : Sys.islinux() ? "sans-serif" : "Lucida Grande"
 
 Base.@kwdef mutable struct Palette
   bg::RGB{Float64}        # the page
@@ -589,11 +590,16 @@ added_colour() = colours.added
 
 const TIP_INK = colorant"rgb(240,240,240)"   # on the dark grey that every tooltip has
 
-"Adapt macOS shortcut glyphs (⌘, ⌥, ⇧, ⌃) in UI copy to Windows/Linux names when not on macOS"
+# What Windows and Linux call the Finder and the Trash
+const PLACES = Sys.iswindows() ? ("the Finder" => "File Explorer", "Finder" => "File Explorer", "Trash" => "Recycle Bin") :
+                                 ("the Finder" => "the file manager", "in Finder" => "in Files", "Finder" => "file manager")
+
+"Adapt the Mac's words in UI copy, its shortcut glyphs (⌘, ⌥, ⇧, ⌃) and the names of the Finder and the Trash, to Windows and Linux when not on macOS"
 key_tip(words::AbstractString) = begin
   Sys.isapple() && return words
+  occursin("Finder", words) || occursin("Trash", words) ? (words = replace(words, PLACES...)) : nothing
   occursin(r"[⌘⌥⇧⌃]", words) || return words
-  replace(words, r"([⌘⌥⇧⌃]+)(Return|Tab|Enter|Space|Esc|-(?![A-Za-z])|[A-Za-z0-9\[\],.=/\\+])?" => m -> begin
+  replace(words, r"([⌘⌥⇧⌃]+)(Return|Tab|Enter|Space|Esc|-(?![A-Za-z])|[A-Za-z0-9\[\],.=/\\+←→↑↓⌫↩])?" => m -> begin
     mm = match(r"^([⌘⌥⇧⌃]+)(.*)$", m)
     mods_raw, key = mm[1], mm[2]
     mods = String[]
@@ -604,8 +610,24 @@ key_tip(words::AbstractString) = begin
     end
     unique!(mods)
     sort!(mods, by=x -> x == "Ctrl" ? 1 : x == "Alt" ? 2 : 3)
-    isempty(key) ? join(mods, '+') : join(mods, '+') * "+" * (key == "Return" ? "Enter" : key)
+    isempty(key) ? join(mods, '+') : join(mods, '+') * "+" * (key in ("Return", "↩") ? "Enter" : key == "⌫" ? "Backspace" : key)
   end)
+end
+
+# The keys that aren't the Mac's with Ctrl for ⌘ there: see `NON_APPLE_DEFAULTS` in window/commands.jl
+const OWN_KEYS = ("⌃⇧-" => "Alt+→", "⌃-" => "Alt+←", "⌘⌥←" => "Alt+←", "⌘⌥→" => "Alt+→", "⌘←" => "Home", "⌘→" => "End",
+                  "⌥←" => "Ctrl+←", "⌥→" => "Ctrl+→", "⌥⌫" => "Ctrl+Backspace", "⌥Tab" => "Ctrl+Tab", "your Mac" => "your computer")
+
+"""
+The text of one of Ladder's own pages, with the keys, the Finder and the Trash
+as Windows and Linux know them when it isn't a Mac. A sign with the full stop
+or the comma of a sentence after it is a key by itself: "hold ⌘, and click".
+"""
+page_words(text::AbstractString) = begin
+  Sys.isapple() && return text
+  text = replace(text, OWN_KEYS...)
+  text = replace(text, r"(?<=[Hh]old )[⌘⌥⇧⌃](?=[,.])|(?<![⌘⌥⇧⌃])[⌘⌥⇧⌃](?=\.(\s|$))"m => m -> m == "⌥" ? "Alt" : m == "⇧" ? "Shift" : "Ctrl")
+  key_tip(text)
 end
 
 "What a tooltip shows: `words`, with room around them"

@@ -8,7 +8,7 @@
 @use "../files/eml" => Eml
 @use "../blocks/sheet" SHEET parts sheetcells
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
-@use InteractiveUtils: clipboard
+@use "../pasteboard" => Pasteboard
 @use "../base" exports...
 @use "../blocks/schedule_view" exports...
 @use "../blocks/sheet_view" exports...
@@ -41,7 +41,7 @@ export COPIED_BLOCK, COPIED_ROWS, copied_rows!, follow_folder!, ispackage, paste
 const COPIED_BLOCK = Ref{Any}(nothing)
 
 "Put `text` on the clipboard. A window that isn't on the screen keeps it to itself, so a test leaves the Mac's clipboard alone."
-copy_text!(e, text) = (w = window_of(e); w === nothing ? clipboard(text) : clipboard!(w, text); text)
+copy_text!(e, text) = (w = window_of(e); w === nothing ? Pasteboard.set_text!(text) : clipboard!(w, text); text)
 
 "Note what was just copied: `text`, from the selection `span` of the page of `e`. A whole block is kept, for a paste in another page."
 copied!(e, span, text) = begin

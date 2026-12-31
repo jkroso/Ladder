@@ -65,15 +65,15 @@ utf8(bytes) = (s = String(Vector{UInt8}(bytes)); isvalid(s) ? s : String(Char[is
 
 const UTF8_NAMES = ("utf-8", "utf8", "unicode-1-1-utf-8")
 const ASCII_NAMES = ("", "us-ascii", "ascii", "ansi_x3.4-1968", "unknown-8bit", "x-unknown", "default")
-const ICONV = "/usr/lib/libiconv.dylib"   # the Mac's own library for every other character set
+const ICONV = Sys.isapple() ? "/usr/lib/libiconv.dylib" : "libc.so.6"   # the system's own library for every other character set
 
 """
-Bytes in the character set `charset` as text, by the Mac's iconv. It's nothing
-when iconv doesn't know the character set. A byte that the character set
-doesn't have is left out.
+Bytes in the character set `charset` as text, by the system's iconv, or by
+Windows. It's nothing when the system doesn't know the character set. A byte
+that the character set doesn't have is left out.
 """
 converted(bytes::Vector{UInt8}, charset) = begin
-  Sys.isapple() || return nothing
+  Sys.iswindows() && return converted_by_page(bytes, charset)
   occursin(r"^[\w.:+()-]+$", charset) || return nothing
   try
     cd = ccall((:iconv_open, ICONV), Ptr{Cvoid}, (Cstring, Cstring), "UTF-8", charset)
@@ -96,6 +96,31 @@ converted(bytes::Vector{UInt8}, charset) = begin
   catch
     nothing
   end
+end
+
+"The number that Windows has for the character set `charset`, or nothing"
+code_page(charset) = begin
+  m = match(r"^(?:windows-|cp|ibm)(\d{3,5})$", charset)
+  m === nothing || return parse(Int, m[1])
+  m = match(r"^iso-8859-(\d{1,2})$", charset)
+  m === nothing || return 28590 + parse(Int, m[1])
+  get(CODE_PAGES, charset, nothing)
+end
+const CODE_PAGES = Dict("shift_jis" => 932, "shift-jis" => 932, "sjis" => 932, "gb2312" => 936, "gbk" => 936, "gb18030" => 54936,
+  "hz-gb-2312" => 52936, "big5" => 950, "big5-hkscs" => 950, "euc-kr" => 949, "ks_c_5601-1987" => 949, "euc-jp" => 20932,
+  "iso-2022-jp" => 50220, "iso-2022-kr" => 50225, "koi8-r" => 20866, "koi8-u" => 21866, "macintosh" => 10000, "utf-7" => 65000,
+  "tis-620" => 874)
+
+"Bytes in the character set `charset` as text, by Windows"
+converted_by_page(bytes::Vector{UInt8}, charset) = begin
+  page = code_page(charset)
+  (page === nothing || isempty(bytes)) && return page === nothing ? nothing : ""
+  wide(out, n) = ccall((:MultiByteToWideChar, "kernel32"), Cint, (UInt32, UInt32, Ptr{UInt8}, Cint, Ptr{UInt16}, Cint), page, 0, bytes, length(bytes), out, n)
+  n = wide(C_NULL, 0)
+  n > 0 || return nothing
+  out = Vector{UInt16}(undef, n)
+  wide(out, n)
+  utf8(codeunits(transcode(String, out)))
 end
 
 "Bytes in the character set `charset` as text. Bytes in a character set that nothing here knows read as UTF-8 if they are UTF-8."

@@ -42,7 +42,7 @@
 @use "../term/view" => Terms
 @use "../video/view" => Videos
 @use "../image/view" => Images
-@use InteractiveUtils: clipboard
+@use "../pasteboard" => Pasteboard
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "../base" exports...
 @use "./sketch_view" exports...
@@ -326,7 +326,7 @@ onkey(t::JSONTree, ev::KeyPress{Keys.enter}) = unmodified(ev) ? (t.chosen > 0 &&
 onkey(t::JSONTree, ev::KeyPress{Keys.c}) = begin
   only_held(ev, Keys.cmd) || return nothing
   # A row of a TOML file's tree copies as TOML
-  t.chosen > 0 && (v = t.rows[t.chosen].value; clipboard(lowercase(splitext(t.path)[2]) in TOMLS ? toml_copy(v) : json_copy(v)))
+  t.chosen > 0 && (v = t.rows[t.chosen].value; Pasteboard.set_text!(lowercase(splitext(t.path)[2]) in TOMLS ? toml_copy(v) : json_copy(v)))
   handled
 end
 

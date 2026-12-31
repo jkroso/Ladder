@@ -14,13 +14,13 @@ the page, from a shell that has no CLAUDECODE or GROK_AGENT of its own.
 """
 waits_as(env::Pair...; args=String[]) = begin
   home = mktempdir()
-  agents = joinpath(home, "Library", "Application Support", "Ladder", "agents")
+  agents = joinpath(home, (Sys.isapple() ? ("Library", "Application Support") : (".local", "share"))..., "Ladder", "agents")
   mkpath(agents)
   page = joinpath(home, "plan.md")
   write(page, "# Plan\n")
   # A Ladder that's open has a file named by its process. This process stands in for it.
   touch(joinpath(agents, "$(getpid()).app"))
-  clean = filter(p -> first(p) ∉ ("CLAUDECODE", "GROK_AGENT", "LADDER_AGENT"), collect(ENV))
+  clean = filter(p -> first(p) ∉ ("CLAUDECODE", "GROK_AGENT", "LADDER_AGENT", "XDG_DATA_HOME"), collect(ENV))
   cmd = Cmd(`$ladder wait $page --timeout 2 $args`; env=[["$k=$v" for (k, v) in clean]; ["HOME=$home"]; ["$k=$v" for (k, v) in env]])
   p = run(pipeline(ignorestatus(cmd), stdout=devnull, stderr=devnull), wait=false)
   name = nothing

@@ -216,7 +216,7 @@ card_width(card) = begin
   wide = 0px
   for it in card.entries
     isrule(it) && continue
-    w = measure(face, it.name)
+    w = measure(face, key_tip(it.name))
     isempty(it.keys) || (w += 18px + keys_width(it.keys, colours.ink))
     isempty(it.items) || (w += 18px)
     it.ticked && it.icon != "" && (w += 20px)
@@ -379,7 +379,7 @@ describe(l::MenuLine) = begin
   it.ticked && it.icon != "" && push!(right, Box(MenuIcon(name="check", side=13px, faded=dead)))
   isempty(it.items) || push!(right, Box(MenuIcon(name="chevron-right", side=11px, faded=dead)))
   used = sum((keys_width(it.keys, c.dim) + 14px for _ in 1:!isempty(it.keys)), init=0px) + (isempty(it.items) ? 0px : 18px)
-  name = elide(it.name, TEXT, card.wide - 2CARD_PAD - 2px - name_x(card) - 8px - used)
+  name = elide(key_tip(it.name), TEXT, card.wide - 2CARD_PAD - 2px - name_x(card) - 8px - used)
   icon = it.ticked && it.icon == "" ? "check" : it.icon
   mark = !has_icons(card) ? Box(width(name_x(card) - ITEM_X)) :
          Row(fixed(NAME_X - ITEM_X), height(grow=grow), Alignment.Center, (icon == "" ? () : (icon isa String ? MenuIcon(name=icon, side=ICON_W, faded=dead) : Base.invokelatest(icon, ICON_W),))...)
@@ -488,7 +488,7 @@ ontype(card::MenuCard, e::Typed) = begin
   said, at = card.typed
   said = (time() - at < 1 ? said : "") * lowercase(e.char)
   card.typed = (said, time())
-  i = findfirst(it -> can_pick(it) && startswith(lowercase(it.name), said), card.entries)
+  i = findfirst(it -> can_pick(it) && startswith(lowercase(key_tip(it.name)), said), card.entries)
   i === nothing ? handled : show_item!(card, i)
 end
 

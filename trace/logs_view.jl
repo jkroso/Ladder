@@ -12,7 +12,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color measure_text
 @use Skia
 @use Colors: RGBA, @colorant_str
-@use InteractiveUtils: clipboard
+@use "../pasteboard" => Pasteboard
 @use "../base" exports...
 @use "../ext_kit" sk_paint
 @use "../blocks/json_view" JSONTree plant! json_row json_toggle! json_copy json_row_h json_length
@@ -440,7 +440,7 @@ end
 onkey(it::InlineLogTree, ev::KeyPress{Keys.c}) = begin
   only_held(ev.window, Keys.cmd) || return nothing
   i = it.tree.chosen
-  1 <= i <= length(it.tree.rows) && clipboard(json_copy(it.tree.rows[i].value))
+  1 <= i <= length(it.tree.rows) && Pasteboard.set_text!(json_copy(it.tree.rows[i].value))
   handled
 end
 
@@ -516,7 +516,7 @@ onkey(v::LogsView, ev::KeyPress{Keys.c}) = begin
   only_held(ev.window, Keys.cmd) || return nothing
   if 1 <= v.chosen <= length(v.matched)
     raw = read_log_line(v.index, v.matched[v.chosen])
-    isempty(raw) || clipboard(raw)
+    isempty(raw) || Pasteboard.set_text!(raw)
     e = editor(v)
     e !== nothing && say_result!(e, "Copied log line.")
   end

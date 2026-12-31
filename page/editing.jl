@@ -9,7 +9,6 @@
 @use "../blocks/sheet" SHEET parts sheetcells
 @use "../blocks/spreadsheet" SPREADSHEET moved
 @use "../pasteboard" => Pasteboard
-@use InteractiveUtils: clipboard
 import Base.Unicode: graphemes
 @use "../base" exports...
 @use "../code/julia_levels" exports...
@@ -1003,11 +1002,11 @@ paste!(e) = begin
   part = owner_of(e)
   part isa PaneField && return paste_for_agent!(part.pane, e)
   # Words that wait for an agent take text. A picture goes with words while you type them in the field.
-  part isa PaneWaiting && return each_selection!(() -> type!(e, replace(Sys.isapple() ? Pasteboard.text() : clipboard(), "\r\n" => "\n", '\r' => '\n', '\t' => "  ")), e)
+  part isa PaneWaiting && return each_selection!(() -> type!(e, replace(Pasteboard.text(), "\r\n" => "\n", '\r' => '\n', '\t' => "  ")), e)
   b = e.buf
   paths = Pasteboard.files()
   if isempty(paths)
-    text = Sys.isapple() ? Pasteboard.text() : clipboard()
+    text = Pasteboard.text()
     # A whole block that was copied from another page goes in as a part of that page
     link = pasted_part(e, text)
     link === nothing || return paste_part!(e, link)

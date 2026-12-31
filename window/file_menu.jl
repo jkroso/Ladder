@@ -127,8 +127,8 @@ undo_changes!(e, paths::AbstractVector) = begin
   Git.forget!()   # git is asked again, so the file's letter goes
   failed = setdiff(paths, undone)
   say_result!(e, !isempty(failed) ? "Ladder couldn't undo the changes to " * join(basename.(failed), ", ", " and ") * "." :
-                 length(undone) == 1 ? "$(basename(only(undone))) is back as the last commit has it. Your changed copy is in the Trash." :
-                 "$(length(undone)) files are back as the last commit has them. Your changed copies are in the Trash.")
+                 length(undone) == 1 ? "$(basename(only(undone))) is back as the last commit has it. " * key_tip("Your changed copy is in the Trash.") :
+                 "$(length(undone)) files are back as the last commit has them. " * key_tip("Your changed copies are in the Trash."))
   nothing
 end
 
@@ -157,6 +157,25 @@ show_in_finder(path) = begin
     run(pipeline(`open -R $path`, stdout=devnull, stderr=devnull), wait=false)
   elseif Sys.iswindows()
     run(pipeline(`explorer.exe /select,$(abspath(path))`, stdout=devnull, stderr=devnull), wait=false)
+  else
+    show_in_files([path])
+  end
+  nothing
+end
+
+"""
+Have the file manager of a Linux desktop show the files and folders at `paths`
+selected in their folder. Most of them listen for that on the session's message
+bus. When none answers, the folder opens in whatever opens folders.
+"""
+show_in_files(paths) = begin
+  urls = "[" * join(("'file://$(address_path(abspath(p)))'" for p in paths), ", ") * "]"
+  asked = `gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowItems $urls ""`
+  folder = dirname(abspath(first(paths)))
+  @async try
+    done = try success(pipeline(asked, stdout=devnull, stderr=devnull)) catch; false end
+    done || run(pipeline(`xdg-open $folder`, stdout=devnull, stderr=devnull), wait=false)
+  catch
   end
   nothing
 end
@@ -168,7 +187,7 @@ show_in_finder(paths::AbstractVector) = begin
   if Sys.iswindows()
     return show_in_finder(first(there))
   end
-  Sys.isapple() || return nothing
+  Sys.isapple() || return show_in_files(there)
   with_pool() do
     urls = msg(cls("NSMutableArray"), "array")
     foreach(p -> msg(urls, "addObject:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(p))), there)

@@ -108,8 +108,8 @@ end
 # Predicates & Tree Helpers
 # ---------------------------------------------------------------------------
 
-"True when `b` shows a `.pdf` file at any of its abstraction levels (`:file`, `:text`, `:hex`, `:bits`)."
-pdf_page(b::Buffer) = b.view in FILE_VIEWS && lowercase(splitext(b.path)[2]) == ".pdf" && isfile(b.path)
+"True when `b` shows a `.pdf` file at any of its abstraction levels (`:file`, `:text`, `:hex`, `:bits`). macOS draws the pages, so it's false elsewhere."
+pdf_page(b::Buffer) = Sys.isapple() && b.view in FILE_VIEWS && lowercase(splitext(b.path)[2]) == ".pdf" && isfile(b.path)
 
 "True when the page of `e` currently shows a `.pdf` file directly in `PDFEditorView`."
 pdf_shown(e) = e.buf.view == :file && hosted(e) === nothing && pdf_page(e.buf)

@@ -73,7 +73,8 @@
 @use "../blocks/live_view" present_inline problems invalidate_live!
 @use "./run_code" workspace made_workspace as_running
 @use "../blocks/result_block" code_runs
-@use "./page_gave" Gave Names names_at add_names! sheet_names scope_of fit! gives_here! value_in forget!
+@use "./page_gave" Gave Names names_at add_names! sheet_names scope_of gives_here! value_in forget!
+@use "./page_gave" => PageGave
 @use "./givers" forget_gone! uses_any block_names_ver code_given
 @use "./page_import" publish_page_vars! first_page_import imports_changed
 @use "./code_names" page_bounds
@@ -1130,13 +1131,13 @@ run_at(e::Editor, line::Int, nth::Int, run) = begin
   over = Tuple{Int,Gave}[(w.step.first, w.gave) for w in works if w.step.first < line || same_step(w.step) in left]
   all = Tuple{Int,Gave}[(w.step.first, w.gave) for w in works]
   (m, code, path) -> lock(scope_of(m).turn) do
-    fit!(m, names_at(over))
+    PageGave.fit!(m, names_at(over))
     name = sum_name(code)
     # What the code gives a name goes again, as the name is the sum's when the page runs
     try
       gives_here!(() -> run(m, code, path), m, name === nothing ? Symbol[] : Symbol[name])
     finally
-      fit!(m, names_at(all))
+      PageGave.fit!(m, names_at(all))
     end
   end
 end
@@ -1183,16 +1184,16 @@ end
 run_each!(items, m, path, dir, given, came, cache, forget) = begin
   foreach(n -> forget!(m, n), forget)
   names, whole = names_at(given), true     # what the module has, and whether that's what every step gave
-  fit!(m, names)
+  PageGave.fit!(m, names)
   for item in items
     item.work.turn[] == item.turn || break
     if any(((line, _),) -> line > item.line, given)
       # Steps under this one ran before it: see `run_order`. It can't use what they gave.
       names, whole = names_at(given, item.line), false
-      fit!(m, names)
+      PageGave.fit!(m, names)
     elseif !whole
       names, whole = names_at(given), true
-      fit!(m, names)
+      PageGave.fit!(m, names)
     end
     r = try
       Base.invokelatest(run_item, item, m, path, dir, sheet_names(given, item.line), cache)
@@ -1201,7 +1202,7 @@ run_each!(items, m, path, dir, given, came, cache, forget) = begin
       broken(item, err)
     end
     add_names!(names, r.gave)
-    refused = fit!(m, names, first.(r.gave.names))
+    refused = PageGave.fit!(m, names, first.(r.gave.names))
     if r.kind == :sum && !isempty(refused)
       r = failed_sum(item, only(values(refused)))
       add_names!(names, r.gave)
@@ -1210,7 +1211,7 @@ run_each!(items, m, path, dir, given, came, cache, forget) = begin
     put!(came, r)
     wake_window!()
   end
-  whole || fit!(m, names_at(given))
+  whole || PageGave.fit!(m, names_at(given))
 end
 
 const NamePair = Pair{Symbol,Union{Nothing,Some}}

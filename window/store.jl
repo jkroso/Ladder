@@ -28,6 +28,7 @@
 # in `vault`, and a folder in `place`. Then nothing here uses the network, the
 # Keychain or the real folder.
 
+@use "github.com/jkroso/UI.jl" open_url
 @use LibGit2: LibGit2
 @use Libdl
 @use "github.com/jkroso/JSON.jl" => JSON
@@ -457,11 +458,7 @@ feedback(words, email="", version="", macos="") = begin
 end
 
 "What opens an address with the Mac's app for it, like a web address in the browser. A test puts its own function here."
-const browser = Ref{Function}(url -> begin
-  cmd = Sys.isapple() ? `open $url` : Sys.iswindows() ? `cmd /c start "" $url` : `xdg-open $url`
-  run(pipeline(cmd, stdout=devnull, stderr=devnull), wait=false)
-  nothing
-end)
+const browser = Ref{Function}(open_url)
 
 """
 How a price shows: \"free\", \"US\$1\" or \"US\$2.50\", from US cents

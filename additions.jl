@@ -10,6 +10,7 @@
 #     each_frame!(publish_tick!)                                                       # blog_page.jl
 
 @use "./shared" open_palette! STARTUP_LOADING
+@use "./look" key_tip
 
 export ADDED_COMMANDS, Command, FRAME_TICKS, add_command!, add_commands!, each_frame!, first_words,
        frame_ticks!, list_commands!, flush_commands!
@@ -127,7 +128,7 @@ the first line of the function's docstring. `kind` says where it works, and
 """
 add_command!(f; name::Symbol=Symbol(rstrip(String(nameof(f)), '!')), title::AbstractString=first_words(f), kind::Symbol=:window,
              keys::AbstractString="", group::AbstractString="Commands that ask for something") =
-  add_commands!(group, [Command(name, String(title), kind, String(keys), (e, w, _) -> open_palette!(e, name), f)])
+  add_commands!(group, [Command(name, String(key_tip(title)), kind, String(keys), (e, w, _) -> open_palette!(e, name), f)])
 
 # --- what a file does in each frame ----------------------------------------------------------
 #

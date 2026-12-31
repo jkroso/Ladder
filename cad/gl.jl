@@ -1,6 +1,6 @@
 # The picture of a design, drawn by the graphics card.
 #
-# A `Stage` is an OpenGL context of macOS that draws off the screen, as
+# A `Stage` is an OpenGL context that draws off the screen, as
 # UI.jl/Interface/Web/gl.jl has one for each WebGL canvas. The editor gives it the eye and a
 # list of things to draw, and gets back the pixels:
 #
@@ -26,12 +26,12 @@
 # the window.
 
 @use ModernGL...
+@use "github.com/jkroso/MiniFB.jl/context" => GLContext
 @use "./scene" Eye axes place Vec3 dot scale
 
-const GL = "/System/Library/Frameworks/OpenGL.framework/OpenGL"
-
-current() = Sys.isapple() ? ccall((:CGLGetCurrentContext, GL), Ptr{Cvoid}, ()) : C_NULL
-setcurrent(c) = Sys.isapple() ? ccall((:CGLSetCurrentContext, GL), Int32, (Ptr{Cvoid},), c) : Int32(-1)
+current() = GLContext.current()
+"Make `c` the current context. False when it can't be."
+setcurrent(c) = GLContext.use(c)
 
 # The OpenGL contexts of stages that Julia has freed, and the framebuffers of
 # `over!` that are no longer needed, each with the context it was made in.
@@ -45,7 +45,6 @@ const GOING = Threads.SpinLock()
 
 "Destroy the framebuffers, stage GL objects, and contexts that Julia has freed, each in its own context and never a context that's current"
 destroy_gone!() = begin
-  Sys.isapple() || return
   isempty(GONE_FBOS) && isempty(GONE_STAGES) && isempty(GONE) && return
   lock(GOING)
   fbos = copy(GONE_FBOS)
@@ -59,20 +58,20 @@ destroy_gone!() = begin
   for (c, fbo) in fbos
     if c == now
       glDeleteFramebuffers(1, Ref(fbo))
-      if ccall((:CGLGetContextRetainCount, GL), UInt32, (Ptr{Cvoid},), c) > 1
-        ccall((:CGLReleaseContext, GL), Cvoid, (Ptr{Cvoid},), c)
+      if GLContext.shared(c)
+        GLContext.release!(c)
       else
         push!(gone, c)
       end
     else
-      if setcurrent(c) == 0
+      if setcurrent(c)
         try
           glDeleteFramebuffers(1, Ref(fbo))
         finally
           setcurrent(now)
         end
       end
-      ccall((:CGLReleaseContext, GL), Cvoid, (Ptr{Cvoid},), c)
+      GLContext.release!(c)
     end
   end
   for st in stages
@@ -83,7 +82,7 @@ destroy_gone!() = begin
       unlock(GOING)
       continue
     end
-    if setcurrent(c) == 0
+    if setcurrent(c)
       try
         fbo == 0 || glDeleteFramebuffers(1, Ref(fbo))
         msfbo == 0 || glDeleteFramebuffers(1, Ref(msfbo))
@@ -108,7 +107,7 @@ destroy_gone!() = begin
       unlock(GOING)
     else
       filter!(kv -> kv.first[1] != c, PLACES)
-      ccall((:CGLDestroyContext, GL), Int32, (Ptr{Cvoid},), c)
+      GLContext.release!(c)
     end
   end
   nothing
@@ -388,7 +387,8 @@ void main() {
 
 shader(kind, source) = begin
   s = glCreateShader(kind)
-  glShaderSource(s, 1, [pointer(source)], C_NULL)
+  source = GLContext.glsl(source)
+  GC.@preserve source glShaderSource(s, 1, [pointer(source)], C_NULL)
   glCompileShader(s)
   ok = Ref{GLint}(0)
   glGetShaderiv(s, GL_COMPILE_STATUS, ok)
@@ -415,7 +415,7 @@ end
 made(f) = (n = Ref{GLuint}(0); f(1, n); n[])
 
 """
-A place to draw designs, or nothing when macOS can't make an OpenGL context.
+A place to draw designs, or nothing when the system can't make an OpenGL context.
 
 `share` is another context, like the one that a window is drawn with. The
 stage then uses that context's own kind of pixels, and the two have the
@@ -423,25 +423,12 @@ same renderbuffers: the window can show the stage's picture with no copy
 through the CPU. See `over!`.
 """
 Stage(share::Ptr{Cvoid}=C_NULL) = begin
-  Sys.isapple() || return nothing
   destroy_gone!()
-  ctx = Ref{Ptr{Cvoid}}(C_NULL)
-  if share == C_NULL
-    attrs = Int32[99, 0x4100, 73, 96, 0]   # OpenGL 4.1, on the graphics card, which can be one that shows no screen
-    pix, n = Ref{Ptr{Cvoid}}(C_NULL), Ref{Int32}(0)
-    ccall((:CGLChoosePixelFormat, GL), Int32, (Ptr{Int32}, Ref{Ptr{Cvoid}}, Ref{Int32}), attrs, pix, n) == 0 && pix[] != C_NULL || return nothing
-    failed = ccall((:CGLCreateContext, GL), Int32, (Ptr{Cvoid}, Ptr{Cvoid}, Ref{Ptr{Cvoid}}), pix[], C_NULL, ctx)
-    ccall((:CGLReleasePixelFormat, GL), Cvoid, (Ptr{Cvoid},), pix[])
-  else
-    # The other context keeps its kind of pixels, so it isn't released here
-    pix = ccall((:CGLGetPixelFormat, GL), Ptr{Cvoid}, (Ptr{Cvoid},), share)
-    pix == C_NULL && return nothing
-    failed = ccall((:CGLCreateContext, GL), Int32, (Ptr{Cvoid}, Ptr{Cvoid}, Ref{Ptr{Cvoid}}), pix, share, ctx)
-  end
-  (failed == 0 && ctx[] != C_NULL) || return nothing
+  ctx = GLContext.make(share)
+  ctx == C_NULL && return nothing
   # A context that was destroyed can leave its address to this one, with places of uniforms that aren't this one's
-  filter!(p -> p.first[1] != ctx[], PLACES)
-  s = Stage(ctx[], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, EMPTY_SOLID_UNIFORMS, EMPTY_LINES_UNIFORMS, 0, 0, Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
+  filter!(p -> p.first[1] != ctx, PLACES)
+  s = Stage(ctx, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, EMPTY_SOLID_UNIFORMS, EMPTY_LINES_UNIFORMS, 0, 0, Vector{Float32}(undef, 42), Dict{Any,Kept}(), 0, UInt8[])
   was = current()
   setcurrent(s.cgl)
   try
@@ -1043,7 +1030,6 @@ renderbuffer only when it's attached again. What's bound is bound again
 after, so Skia, which draws with the context, finds it as it left it.
 """
 over!(s::Stage, o::Union{Over,Nothing}=nothing) = begin
-  Sys.isapple() || return nothing
   destroy_gone!()
   now = current()
   now == C_NULL && return nothing
@@ -1067,8 +1053,8 @@ over!(s::Stage, o::Union{Over,Nothing}=nothing) = begin
       c = o.cgl
       o.cgl = C_NULL
       if c != C_NULL
-        if ccall((:CGLGetContextRetainCount, GL), UInt32, (Ptr{Cvoid},), c) > 1
-          ccall((:CGLReleaseContext, GL), Cvoid, (Ptr{Cvoid},), c)
+        if GLContext.shared(c)
+          GLContext.release!(c)
         else
           lock(GOING)
           push!(GONE, c)
@@ -1079,7 +1065,7 @@ over!(s::Stage, o::Union{Over,Nothing}=nothing) = begin
     return nothing
   end
   if o === nothing
-    ccall((:CGLRetainContext, GL), Ptr{Cvoid}, (Ptr{Cvoid},), now)
+    GLContext.keep!(now)
     o = Over(now, fbo, (s.wide, s.high))
     finalizer(retire!, o)
   else

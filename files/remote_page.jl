@@ -225,8 +225,7 @@ fingerprint(bytes) = (h = 0xcbf29ce484222325; for x in bytes; h = (h ⊻ x) * 0x
 got_mark(path::AbstractString) = (data = MacFiles.extra(path, GOT_MARK); data === nothing ? "" : String(data))
 
 "Keep `value` in the extended attribute `name` of the file at `path`"
-mark_file!(path, name, value) = (Sys.isapple() && ccall(:setxattr, Cint, (Cstring, Cstring, Ptr{UInt8}, Csize_t, UInt32, Cint),
-                                                         path, name, value, sizeof(value), 0, 0); nothing)
+mark_file!(path, name, value) = MacFiles.keep_extra!(path, name, value)
 
 "True when the file at `path` of the browser folder isn't what the server last sent: you changed it"
 changed_here(path::AbstractString) = isfile(path) && fingerprint(read(path)) != got_mark(path)
@@ -740,9 +739,7 @@ end
 "Mark the file at `path` as a copy of what's at `address`"
 mark_copy!(path, address) = begin
   COPY_ADDRESSES[path] = address
-  Sys.isapple() && ccall(:setxattr, Cint, (Cstring, Cstring, Ptr{UInt8}, Csize_t, UInt32, Cint),
-                         path, COPY_MARK, address, sizeof(address), 0, 0)
-  nothing
+  mark_file!(path, COPY_MARK, address)
 end
 
 remote_page_loading_hook(e) = begin

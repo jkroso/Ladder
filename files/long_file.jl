@@ -16,7 +16,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer click_starts! click_ends! redraw_in!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer click_starts! click_ends! redraw_in! open_url
 @use "./pictures" natural thumbnail pdf_pages
 @use "../markdown" Kind Line words
 @use "../blocks/sheet" parts
@@ -397,6 +397,18 @@ cursor(::HexButton) = :hand
 onkey(b::HexButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
 onkey(b::HexButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (hex!(editor(b)); handled), b, ev)
 
+"The button under a file that only another program can show here: it opens the file at `path` in the one that the system uses for it"
+@def mutable struct OpenButton <: SemanticUI; path::String = "" end
+
+describe(b::OpenButton) = Box(height(30px), padding(14px, 0px), radius(6px), background(ishovered(b) ? colours.active : colours.hover),
+                              label("Open in another program", 13px))
+cursor(::OpenButton) = :hand
+onkey(b::OpenButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+onkey(b::OpenButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (open_url(b.path); handled), b, ev)
+
+"What the kind of file with the ending `ext` is called, when macOS draws or plays it for Ladder and nothing does here yet. It's nothing on a Mac."
+only_on_a_mac(ext) = Sys.isapple() ? nothing : ext == ".pdf" ? "PDF files" : ext in VIDEOS ? "videos" : ext in SOUNDS ? "sounds" : nothing
+
 cursor(::FileView) = :arrow
 
 "The one item of the page of a file that shows in a viewer"
@@ -673,6 +685,12 @@ describe(v::FileView) = begin
     end
     line = label(about, 12px, color=colours.dim)
     if content === nothing
+      kind = only_on_a_mac(lowercase(splitext(v.path)[2]))
+      if kind !== nothing
+        v.button isa OpenButton || (v.button = own!(v, OpenButton(path=v.path)))
+        return words((Icon("file-earmark", size=34px, color=colours.faint),
+                      label("Ladder shows $kind only on a Mac for now", 15px), line, Box(height(4px)), v.button))
+      end
       # Nothing shows this file, so the page says what it is, and its bytes are a click away
       v.button === nothing && (v.button = own!(v, HexButton()))
       return words((Icon("file-earmark-binary", size=34px, color=colours.faint), label("$(basename(v.path)) is a binary file", 15px),

@@ -44,6 +44,7 @@
 # which takes a few seconds, and keeps the program in a folder of the Mac's
 # caches. That needs Swift, which comes with Xcode and its command line tools.
 
+@use "github.com/jkroso/UI.jl" open_url
 @use "../swift" target programs kept! settle! jobs RETRY Kept
 @use "../swift" => Swift
 @use Base64: base64encode
@@ -305,11 +306,7 @@ for anything else. A test puts a function of its own here.
 const FINDER = Ref{Any}(find_program)
 
 "Open the address `url` with the app that the Mac uses for it. An address that starts with maps: opens the Maps app."
-open_app(url) = begin
-  cmd = Sys.isapple() ? `open $url` : Sys.iswindows() ? `cmd /c start "" $url` : `xdg-open $url`
-  run(pipeline(cmd, stdout=devnull, stderr=devnull), wait=false)
-  nothing
-end
+open_app(url) = open_url(url)
 
 "The function that opens the Maps app at a place, given the place's `app_link`. A test puts a function of its own here."
 const OPENER = Ref{Any}(open_app)

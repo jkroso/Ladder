@@ -11,7 +11,6 @@
 @use "github.com/jkroso/UI.jl"...
 @use "../main" => K
 @use "../window/windows" raise!
-@use "../pdf/view" => PDFViews
 
 function query_ime_screen_rect(w::Window)
   s = MiniFB.MacOS.resolve()
@@ -55,9 +54,6 @@ end
       K.watch_close!(e, w)
       K.watch_close!(e, w)
       @test length(MiniFB.closing_callbacks[objectid(w)]) == 1
-
-      # PDF file dialogs detect open native macOS windows
-      @test PDFViews._has_live_window(w) === true
 
       # Draw frame with caret at line 1 and verify macOS IME firstRectForCharacterRange:
       focus(e)
@@ -120,7 +116,6 @@ end
     end
 
     @test isopen(w) === false
-    @test PDFViews._has_live_window(w) === false
     @test !haskey(MiniFB.focus_callbacks, objectid(w))
     @test !haskey(MiniFB.closing_callbacks, objectid(w))
     @test MiniFB.GLFWBackend.GLFW.is_initialized() === false

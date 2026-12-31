@@ -3,6 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe focus
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
+@use "../app/facts" support_dir
 @use "../markdown" Kind classify escapable link_text_end link_end
 @use "../blocks/sheet" parts known shown
 @use "../merge" changes combine
@@ -13,7 +14,7 @@
 @use "./wiki_links" exports...
 
 export FileLink, caret_after, could_name, find_chars, found_beside, link_file, link_path_for,
-       links_into, named_links, past_path, relink!, spelled_like, trash, trasher, wiki_name_for,
+       address_path, links_into, named_links, past_path, relink!, spelled_like, trash, trasher, wiki_name_for,
        with_names, nodes_inside, paths_inside
 
 # --- links that follow a rename ------------------------------------------------------------
@@ -343,8 +344,37 @@ trash(path) = begin
       false
     end
   else
-    false
+    try
+      to_trash_folder(abspath(path)) || success(pipeline(`gio trash -- $(abspath(path))`, stdout=devnull, stderr=devnull)) && !ispath(path)
+    catch
+      false
+    end
   end
+end
+
+"The path `path` as it's written in a web address: each byte that isn't a letter, a digit, /, -, ., _ or ~ as % and two digits"
+address_path(path) = join(UInt8(b) in SAFE_IN_ADDRESS ? Char(b) : "%" * uppercase(string(b, base=16, pad=2)) for b in codeunits(path))
+const SAFE_IN_ADDRESS = Set(codeunits("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/-._~"))
+
+"""
+Move the file or the folder at `path` to the trash folder that Linux desktops
+share, with a note of where it was, so that they can put it back. A file on
+another disk stays where it is, and the answer is false.
+"""
+to_trash_folder(path, trash=joinpath(dirname(support_dir()), "Trash")) = begin
+  (ispath(path) || islink(path)) || return false
+  files, notes = mkpath(joinpath(trash, "files"), mode=0o700), mkpath(joinpath(trash, "info"), mode=0o700)
+  stem, ending = isdir(path) ? (basename(path), "") : splitext(basename(path))
+  name, n = basename(path), 1
+  while ispath(joinpath(files, name)) || islink(joinpath(files, name)) || ispath(joinpath(notes, name * ".trashinfo"))
+    n += 1
+    name = "$stem $n$ending"
+  end
+  note = joinpath(notes, name * ".trashinfo")
+  write(note, "[Trash Info]\nPath=$(address_path(path))\nDeletionDate=$(Libc.strftime("%Y-%m-%dT%H:%M:%S", time()))\n")
+  moved = ccall(:rename, Cint, (Cstring, Cstring), path, joinpath(files, name)) == 0
+  moved || rm(note, force=true)
+  moved
 end
 
 # What moves a file to the Trash. A test puts a function of its own here, so it doesn't fill the Trash.

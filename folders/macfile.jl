@@ -47,10 +47,15 @@ made(path::AbstractString) = something(date_of(path, "NSURLCreationDateKey"), So
 What the Finder calls the kind of the folder or the file at `path`, as its Kind
 column says it: `Folder`, `PNG image`, `Markdown`, or the app that opens it, like
 `Zed.app Document`. It's `Document` where macOS doesn't say. macOS answers in
-about 0.1 ms.
+about 0.1 ms. Windows and Linux aren't asked: there it's from the end of the
+file's name, like `PNG file`.
 """
 finder_kind(path::AbstractString) = begin
-  Sys.isapple() || return isdir(path) ? "Folder" : "Document"
+  if !Sys.isapple()
+    isdir(path) && return "Folder"
+    ext = splitext(path)[2]
+    return length(ext) < 2 ? "Document" : uppercase(ext[2:end]) * " file"
+  end
   try
     with_pool() do
       said = resource(path, "NSURLLocalizedTypeDescriptionKey")
@@ -63,14 +68,49 @@ end
 
 # --- where a file came from ---------------------------------------------------------------
 
-"The bytes that macOS keeps with the file at `path` under `name`, or nothing when it keeps none"
+"""
+The bytes that the system keeps with the file at `path` under `name`, beside
+what's in it, or nothing when it keeps none. A Mac and Linux keep them as an
+extended attribute, and Windows as a second stream of the file.
+"""
 extra(path::AbstractString, name::AbstractString) = begin
-  Sys.isapple() || return nothing
+  if Sys.iswindows()
+    data = try open(read, "$path:$name") catch; UInt8[] end
+    return isempty(data) ? nothing : data
+  elseif Sys.islinux()
+    # Linux lets a program choose the names that start with user.
+    n = @ccall getxattr(path::Cstring, "user.$name"::Cstring, C_NULL::Ptr{Cvoid}, 0::Csize_t)::Cssize_t
+    n > 0 || return nothing
+    data = Vector{UInt8}(undef, n)
+    got = @ccall getxattr(path::Cstring, "user.$name"::Cstring, data::Ptr{UInt8}, n::Csize_t)::Cssize_t
+    return got == n ? data : nothing
+  end
   n = ccall(:getxattr, Cssize_t, (Cstring, Cstring, Ptr{Cvoid}, Csize_t, UInt32, Cint), path, name, C_NULL, 0, 0, 0)
   n > 0 || return nothing
   data = Vector{UInt8}(undef, n)
   got = ccall(:getxattr, Cssize_t, (Cstring, Cstring, Ptr{UInt8}, Csize_t, UInt32, Cint), path, name, data, n, 0, 0)
   got == n ? data : nothing
+end
+
+"""
+Keep `value` with the file at `path` under `name`: `extra` gives it back.
+Nothing happens where the disk can't keep it, such as on a memory stick.
+"""
+keep_extra!(path::AbstractString, name::AbstractString, value::AbstractString) = begin
+  if Sys.isapple()
+    @ccall setxattr(path::Cstring, name::Cstring, value::Cstring, sizeof(value)::Csize_t, 0::UInt32, 0::Cint)::Cint
+  elseif Sys.islinux()
+    @ccall setxattr(path::Cstring, "user.$name"::Cstring, value::Cstring, sizeof(value)::Csize_t, 0::Cint)::Cint
+  else
+    # Writing the second stream sets the time that the file was last changed, so it gets its own time back
+    try
+      was = mtime(path)
+      write("$path:$name", value)
+      open(f -> Base.Filesystem.futime(f, was, was), path, "r+")
+    catch
+    end
+  end
+  nothing
 end
 
 "The texts of a list that macOS wrote as a property list in `data`"
@@ -93,7 +133,7 @@ texts(data::Vector{UInt8}) = begin
 end
 
 "The addresses that the file at `path` was downloaded from, as the browser wrote them: the file's own address, and the page that had the link"
-sources(path::AbstractString) = (data = extra(path, "com.apple.metadata:kMDItemWhereFroms"); data === nothing ? String[] : texts(data))
+sources(path::AbstractString) = (data = Sys.isapple() ? extra(path, "com.apple.metadata:kMDItemWhereFroms") : nothing; data === nothing ? String[] : texts(data))
 
 "The site that the file at `path` was downloaded from: the site of the page that had the link, or else of the file's own address. It's \"\" for a file that wasn't downloaded."
 site(path::AbstractString) = begin
