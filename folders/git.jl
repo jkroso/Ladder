@@ -591,10 +591,17 @@ end
 act(root::AbstractString, args) = begin
   p, out = try start(root, args) catch; return (false, "git didn't start") end
   wait(p)
-  (success(p), String(take!(out)))
+  (success(p), without_line_ends(String(take!(out))))
 end
 
 "The commits that changed the file at `rel`, the newest first: the hash of each, and when it was made, in seconds. It asks git and waits."
+"""
+What git said without its warnings that it'll write the ends of a file's lines
+as Windows has them. git for Windows says so for each file with the ends of a
+Mac, before any reason why it didn't do something.
+"""
+without_line_ends(said) = replace(said, r"^warning: .*LF will be replaced by (?:CR)?LF.*(?:\r?\n|$)"m => "")
+
 history(root::AbstractString, rel::AbstractString) = begin
   out = Tuple{String,Float64}[]
   for line in eachline(IOBuffer(something(ask(root, `log --format=%H%x1f%ct -- $rel`), "")))

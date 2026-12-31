@@ -23,6 +23,12 @@ write(joinpath(repo, "old name.md"), "# A page with enough lines\n\nthat git see
 git("add", "-A")
 git("commit", "-m", "The first commit")
 
+@testset "git's warnings about the ends of lines don't hide why it stopped" begin
+  said = "warning: in the working copy of 'late.md', LF will be replaced by CRLF the next time Git touches it\nNot today.\n"
+  @test G.without_line_ends(said) == "Not today.\n"
+  @test G.without_line_ends("warning: the branch is old\n") == "warning: the branch is old\n" && G.without_line_ends("") == ""
+end
+
 @testset "the top folder of a repository" begin
   @test G.top(repo) == repo
   @test G.top(joinpath(repo, "src", "deep")) == repo
