@@ -2903,6 +2903,7 @@ row that the outline last showed you: see `outline_follows!`.
   words::Vector{Int} = Int[]          # how many words there are up to the end of each run of an HTML page's words
   tops::Vector{Float64} = Float64[]   # how far down an HTML page each run of its words is, in px
   shown::Int = 0                      # the row that the outline last scrolled to, to show it
+  deep::Int = 0                       # how many levels in the line goes, where it's furthest in: see `line_strip`
   wide::px = 0px                      # cached width of the outline pane for OutlineRow layout
   scroll_top::px = 0px                # outline scroll offset for virtualizing long outlines
   scroll_view::px = 0px               # outline viewport height for virtualizing long outlines
@@ -3300,6 +3301,7 @@ outline_view(o, e) = begin
   was = (l.now, l.part)
   same = l.rows === rows
   l.rows = rows
+  same || (l.deep = maximum(line_depth, rows, init=0))
   l.wide = wide
   l.now, l.part = place === nothing ? (isempty(rows) ? 0 : 1, 0.0) : reading_now(dot_at(e, place[1]), place[2:3]...)
   changed = same ? (max(1, min(was[1], l.now)):max(was[1], l.now)) : eachindex(rows)
@@ -3494,9 +3496,15 @@ outline_points_slice(rows, lo::Int, hi::Int, k::Int, part::Float64, left::Float6
   (ps, done, dot)
 end
 
-paint_bounds(::OutlineLine, ui::ConcreteRect) = (num(ui.left), num(ui.top), 28.0, num(ui.height))
-paint_key(l::OutlineLine, ui::ConcreteRect) = (objectid(l.rows), length(l.rows), l.now, l.part, l.scroll_top, l.scroll_view, l.wide, colours.ink)
-paint_dirty(::OutlineLine, ui::ConcreteRect, prev, cur) = [(num(ui.left), num(ui.top), 28.0, num(ui.height))]
+# The line is painted in a strip down the rows' left, wide enough for the dot where the line is
+# furthest in, `deep` levels. The 8px is the padding at the rows' left. All of the strip is painted
+# when the dot moves: a cut through one of the line's bends smooths its edge a little differently.
+line_strip(ui, deep) =
+  (num(ui.left), num(ui.top), 8.0 + num(OUTLINE_LINE_X) + num(OUTLINE_STEP) * deep + OUTLINE_DOT_ROOM + 1, num(ui.height))
+
+paint_bounds(l::OutlineLine, ui::ConcreteRect) = line_strip(ui, l.deep)
+paint_key(l::OutlineLine, ui::ConcreteRect) = (objectid(l.rows), length(l.rows), l.now, l.part, l.scroll_top, l.scroll_view, l.wide, colours.ink, l.deep)
+paint_dirty(::OutlineLine, ui::ConcreteRect, was, is) = [line_strip(ui, max(was[end], is[end]))]
 
 # The line over the rows' left: its track, the part that you've read, and the dot where you are, with a gap round the dot
 draw(ctx, size, ui::ConcreteRect, l::OutlineLine) = begin

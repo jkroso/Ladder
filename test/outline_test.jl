@@ -133,8 +133,8 @@ wheel(by) = begin
   frames(3)
 end
 
-"The outline's pixels, as the next frame shows them. With `afresh`, the frame paints the whole window."
-outline_pixels(; afresh=false) = begin
+"The pixels of the outline of the window `w`, as the next frame shows them. With `afresh`, the frame paints the whole window."
+outline_pixels(w=w, e=e; afresh=false) = begin
   saved = skipping[]
   afresh && (skipping[] = false)
   p = try copy(frame(w)) finally skipping[] = saved end
@@ -156,6 +156,38 @@ end
     frames(1)
     w.mouse = Vec2{px}(500px, 400px); onmouse(w, MouseMove(w.mouse, w))
     @test outline_pixels() == before
+  end
+end
+
+# An outline of more than 40 rows draws only the ones that show, so it's tried with a few rows and with many
+@testset "As you scroll, the outline's dot leaves nothing behind on the line, however far in the line is: $n parts" for n in (3, 15)
+  file = joinpath(dir, "deep $n.md")
+  lines = join(("Line $i, which is here to be scrolled past." for i in 1:6), "\n\n")
+  write(file, "# Deep\n\n" * join(("## Part $i\n\n$lines\n\n### Piece $i\n\n$lines\n\n#### Bit $i\n\n$lines\n" for i in 1:n), "\n"))
+  e = K.build_editor(file)
+  w = Window(e, size=(W * px, 800px))
+  for _ in 1:3; frame(w) end
+  l = K.outline_line(e)
+  @test length(l.rows) == 3n && maximum(K.line_depth, l.rows) == 2
+  foot = K.lowest_top(e)
+  wrong, seen = Int[], Set{Int}()
+  for y in vcat(range(0, foot, length=4n), range(foot, 0, length=3n))   # down the page, and back up at another pace
+    e.scroll.offset = px(round(y))
+    part = outline_pixels(w, e)
+    push!(seen, K.line_depth(l.rows[l.now]))
+    part == outline_pixels(w, e, afresh=true) || push!(wrong, round(Int, y))
+    frame(w)   # a frame after one that painted all paints all too, and the next one only what changed
+  end
+  @test seen == Set(0:2)
+  @test isempty(wrong)
+  # With the parts folded, the line is straight, and nothing is left of where it went further in
+  o = e.nodes[:outline_pane]
+  for folded in (Set((2, "Part $i") for i in 1:n), Set())
+    empty!(o.folded); union!(o.folded, folded)
+    part = outline_pixels(w, e)
+    @test length(l.rows) == (isempty(folded) ? 3n : n)
+    @test part == outline_pixels(w, e, afresh=true)
+    frame(w)
   end
 end
 
