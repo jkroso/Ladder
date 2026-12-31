@@ -1497,9 +1497,7 @@ end
 # that does one thing and ends. The next request goes to the same session,
 # so the agent knows what you asked before. The agent has the tool that runs
 # Julia code in Ladder, so it can change the thing that the window shows.
-# The session ends with the window. A reading companion of a folder of news
-# is such a session too, with a file of its own: see "a reading companion
-# for a folder of news".
+# The session ends with the window.
 #
 # No pane shows the session while it works on a request, so you can't
 # answer what the agent asks before a step. Ladder allows a step that reads,
@@ -1666,9 +1664,7 @@ hand_change!(e, a::AskedChange) = begin
   b.path == a.page || return false
   forget_waiters!(e)
   ws = agents(e)
-  # With no agent that waits for the page, an article of a folder of news has the folder's reading companion, which gets one request at a time
-  p = isempty(ws) ? companion_pane(e, b.path) : nothing
-  isempty(ws) && (p === nothing || p.session.busy) && return false
+  isempty(ws) && return false
   files = unique(c.file for c in a.places)
   # The agent reads the files, so the page, and what a window shows of a file and didn't write, go to their files first
   save!(b)
@@ -1676,13 +1672,6 @@ hand_change!(e, a::AskedChange) = begin
     !isempty(o.buf.path) && page_key(o.buf.path) in files && dirty(o.buf) && writes(o.buf) && save!(o.buf)
   end
   a.before = Dict(f => read(f, String) for f in files if isfile(f))
-  if p !== nothing
-    # The companion's session gets the words itself, and what it says last is the answer: see "a request that a session answers"
-    s = session!(p, e)
-    ask_in!(a, s, Agent.request(b.path, b.lines, b.lines, a.words, [thing_told(e, c) for c in a.places], talk_words(a.talk), question=a.asks))
-    a.by, a.sent = s.agent, true
-    return true
-  end
   # Words that can be a question get a file for the answer, which shows under the things: see `show_answer!`
   a.asks && isempty(a.reply) && (a.reply = Agent.answer_file())
   hand_over!(e, ws, Agent.request(b.path, b.told, b.lines, a.words, [thing_told(e, c) for c in a.places], talk_words(a.talk), question=a.asks, reply=a.reply))

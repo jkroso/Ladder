@@ -28,13 +28,13 @@ export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_
        run_place, value_text, usual_module, own_units, remote_src, finding, todo_at, link_on,
        close_find!, took, keep_got!, get_page!, site_shows!, link_shows!, browser_path, page_online,
        changed_here, fetched, email_head!, email_shows, ismouse, file_menu!, page_html, new_page!,
-       build_editor, news_look, web_page_kind, rename!, renaming, making_link, copy_text!, renamer, right_w, side_inner, side_band,
+       build_editor, web_page_kind, rename!, renaming, making_link, copy_text!, renamer, right_w, side_inner, side_band,
        lens_shapes, theirs, right_opened, in_focus, right_view, commit_talk, ask_talk!, page_module,
        detail_view, type_brief, line_rect, declared, detail_wide, sandbox, coloured, show_method!,
        code_blocks, select_all!, add_block!, sources_tick!, from_pick_tick!, page_span, isword,
        places, run!, as_app, bar_tint, right_panel, side_part, each_selection!, nofile, scrub_tick!, scrubbing, scrub_preview, scrub_deferring, scrub_measure!, number_moved!, settle_number!, drop_number!, preview_shown,
-       end_companions!, eased, omni_arc, tabs, tab_at, active_tab, all_tabs, has_tab, tab_paths, clear_tabs!, close_tabs_inside!, tab_before, preferred_agent!, inline_tick!, unused, is_companion, outline,
-       companion_pane, screen_room, palette_click!, show_window!, shown_parts, window!,
+       eased, omni_arc, tabs, tab_at, active_tab, all_tabs, has_tab, tab_paths, clear_tabs!, close_tabs_inside!, tab_before, preferred_agent!, inline_tick!, unused, outline,
+       screen_room, palette_click!, show_window!, shown_parts, window!,
        paper_window, todo_box, go_chip!, palette_chips, palette, under_palette, startup_page,
        command_focus, copied!, mark_chips, mark_preview, text_width, code_module!, page_value,
        page_code, show_opened!, toast!, untoast!, news!, part_page, site_code_changed!, go_heading!, known_lang,
@@ -601,9 +601,6 @@ function new_page! end
 "Open the editor on a file, or on the first Markdown file in a folder"
 function build_editor end
 
-"True when the window shows a front page of a folder of news, or an article of one, which have a newspaper's look"
-function news_look end
-
 "The kind that the .ladder page of the web folder at `f` gives the folder, or nothing"
 function web_page_kind end
 
@@ -754,9 +751,6 @@ function scrub_measure! end
 "Format a scrubbed preview number into its previous display string without evaluating code"
 function preview_shown end
 
-"The reading companions of the window of `e` end with it"
-function end_companions! end
-
 "How far a slide from `from` to `to` that started at the time `at` has gone"
 function eased end
 
@@ -799,14 +793,8 @@ function inline_tick! end
 "A path in `dir` that no file has yet"
 function unused end
 
-"True when the pane `p` is the session's file of a reading companion that runs"
-function is_companion end
-
 "The headings and the components among `lines`, from the top"
 function outline end
-
-"The pane of the reading companion of the file at `path`"
-function companion_pane end
 
 "How tall the part of the main screen is that a window can use, under the menu bar and over the Dock"
 function screen_room end

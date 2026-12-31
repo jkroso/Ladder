@@ -162,39 +162,6 @@ With this off, you see the notification, but you hear nothing while you work in 
 
 The Mac can turn off Ladder's notifications, or their sounds, for all kinds. In System Settings, click Notifications, then Ladder. Focus and Do Not Disturb also silence them.
 
-## News
-
-```ui
-say(text) = Text(text, size=page_text_size() * 1px)
-days = [1, 3, 7, 14, 30, 0]
-names = ["A day", "3 days", "A week", "2 weeks", "30 days", "For ever"]
-Row(Alignment.Center, child_gap=12px, say("Keep each article for"),
-    Box(width(160px), Dropdown(options=names, selected=something(findfirst(==(news_days()), days), 3),
-                               onchange=dropdown -> news_days!(days[dropdown.selected]))))
-```
-
-```ui
-say(text) = Text(text, size=page_text_size() * 1px)
-whens = ["daily", "asked", "off"]
-Row(Alignment.Center, child_gap=12px, say("Ladder's agent gets the news"),
-    RadioGroup(labels=["Once a day", "When I ask", "Never"], selected=something(findfirst(==(news_agents()), whens), 1),
-               onchange=group -> news_agents!(whens[group.selected])))
-```
-
-A folder of news is a newspaper that agents write for you. Its page `Interests.md` says the kinds of news that you want, in your own words, with a heading for each. Ladder deletes each article when it's older than the time in the list. Choose For ever to keep every article.
-
-With Once a day, the agent above reads each section of `Interests.md` the first time that you open the folder each day. It searches the web and writes the articles. With When I ask, it does that only when you click the round arrow at the right of the top bar of the front page.
-
-Choose Never when an agent of your own writes the articles, like one that runs on a server. Ladder then won't start its own agent automatically, though clicking the round arrow still gets the news when you ask. It still shows each article that the other agent writes, and deletes it when it's too old. Ladder keeps a file called `AGENTS.md` in each folder of news, which tells the other agent what to write and where. The [Welcome](../welcome.md) page has an example of an article, and says how to add feeds and mark the articles that you like.
-
-```ui
-Checkbox(label="Start Grok to talk with about the news when I open it", checked=news_companion(), onchange=box -> news_companion!(box.checked))
-```
-
-With the box on, Ladder starts Grok in a terminal of its own, behind the page, when you open a folder of news. It's your reading companion: on any article, select words, right-click and choose Ask Grok…, and its answer shows under them. It's one session for all your reading, so it remembers what you talked about. The terminal's file, `Talk with Grok.vt` in the folder of today's articles, keeps the talk: open it to read it, or to talk with Grok there. It goes when that day's articles go. Grok ends when you close the tab of the news, and Ladder starts another the next time that you open it.
-
-To start, press ⌘⇧P and choose Open News. Ladder makes the folder News in your home folder, and shows it.
-
 ## Caret
 
 ```ui

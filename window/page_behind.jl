@@ -364,7 +364,7 @@ shows it. It's nothing when the pane has no page. Call it on the main thread.
 tab_editor(p) = begin
   e = editor(p)
   haskey(e.nodes, :closed) && return nothing
-  on_page(p) && return e.buf.path == p.file || companion_pane(e, e.buf.path) === p ? e : nothing
+  on_page(p) && return e.buf.path == p.file ? e : nothing
   ts = all_tabs(e)
   i = findfirst(t -> t.agent === p, ts)
   i === nothing && return current_agent_pane(e) === p ? e : nothing

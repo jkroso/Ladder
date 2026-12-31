@@ -21,7 +21,6 @@
 @use "./desktop_page" exports...
 @use "./blog_page" exports...
 @use "./git_page" exports...
-@use "./news_page" exports...
 @use "../markdown" front_matter
 @use "../video/video_view" VideoDirectory
 @use "../image/image_view" ImageDirectory
@@ -641,17 +640,17 @@ push!(BLOCK_ICONS, "shield-lock", "shield-slash")
 #     folders in it are each a `NotesDirectory`
 #   - the Mac's Downloads folder, its Pictures folder, the folder that it saves
 #     screenshots to and its Trash each have a kind: see "the Mac's own folders"
-#   - ~/News is a folder of news: see "a folder of news"
 #   - ~/web is the browser folder, with a globe for its icon: see "the browser folder"
 #   - the folder of a site in the browser folder, like ~/web/x.com, has the kind
 #     that code gave the site's name in `SITE_KINDS`
+#   - a folder whose path code put in `PLACE_KINDS` has the kind that it says
 #
 # A kind that code gave the folder by its path comes first, and then the kind
 # that the folder's own page gives it. So a page still makes any of these
 # folders another kind, and makes any other folder one of these kinds.
 
-"The kind of each folder that Ladder knows by where it is, by the folder's path. A test adds a folder of its own."
-const PLACE_KINDS = Dict{String,Any}()
+"The kind of each folder that Ladder knows by where it is, by the folder's path. Code from the startup page adds a folder here, and so does a test."
+const PLACE_KINDS = SyncDict{String,Any}()
 
 """
 The kind of the folder of each site that has a viewer of its own, by the
@@ -667,7 +666,6 @@ found_kind(path::AbstractString) = begin
   k === nothing || return k
   k = isempty(SITE_KINDS) || dirname(path) != browser_folder() ? nothing : get(SITE_KINDS, basename(path), nothing)
   k === nothing || return k
-  path == news_folder() && return NewsDirectory
   path == browser_folder() && return BrowserDirectory
   k = mac_kind(path)
   k === nothing || return k
@@ -692,7 +690,12 @@ end
 # a theme of its own: see "a folder's own theme".
 #
 # A kind of Ladder's own is in the list when it's in `OWN_KINDS`, by the name
-# that `kind_name` gives its type. A repository has a kind of folder when its
+# that `kind_name` gives its type. An extension puts its kind in the list with
+# a `KindChoice` that has the address of its repository:
+#
+#     push!(Ladder.OWN_KINDS, Ladder.KindChoice("News", "github.com/jkroso/News.lad"))
+#
+# A repository has a kind of folder when its
 # main file has a function `kind` that takes Ladder's module and gives the
 # type:
 #
@@ -705,8 +708,8 @@ end
 "What the list of Show Folder As calls the kind of folder `T`"
 kind_name(T::Type) = replace(replace(string(nameof(T)), r"Directory$" => ""), r"(?<=[a-z0-9])(?=[A-Z])" => " ")
 
-"The kinds of folder of Ladder's own that Show Folder As offers. Code from the startup page can add a type of Ladder's."
-const OWN_KINDS = Any[DesktopDirectory, NotesDirectory, BlogDirectory, DownloadsDirectory, PicturesDirectory, ScreenshotsDirectory, NewsDirectory, VideoDirectory, ImageDirectory]
+"The kinds of folder that Show Folder As offers: types of Ladder's own, and a `KindChoice` for each kind that an extension adds"
+const OWN_KINDS = Any[DesktopDirectory, NotesDirectory, BlogDirectory, DownloadsDirectory, PicturesDirectory, ScreenshotsDirectory, VideoDirectory, ImageDirectory]
 
 """
 A kind of folder, for a command to take. `from` is one of Ladder's own types,
@@ -717,7 +720,7 @@ struct KindChoice
   name::String
   from::Any
 end
-choices_for(::Type{KindChoice}, e) = [[KindChoice(kind_name(T), T) for T in OWN_KINDS]; KindChoice("Plain", nothing)]
+choices_for(::Type{KindChoice}, e) = [[T isa KindChoice ? T : KindChoice(kind_name(T), T) for T in OWN_KINDS]; KindChoice("Plain", nothing)]
 # An address can have https:// before it, as a browser shows it, and .git or a / after it
 typed_as(::Type{KindChoice}, text) = begin
   m = match(r"^(?:https?://)?(github\.com/[\w\-.]+/[\w\-.]+?)(?:\.git)?/?$", strip(text))

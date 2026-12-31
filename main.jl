@@ -351,7 +351,7 @@
 @use "./spelling" misspelt guesses learn!
 @use "./files/transcribe" Transcription check! finished phrases words_between
 @use "./html" html footnotes NOTE escape
-@use "./markdown" Kind Line Span Cell classify spans tablecells isdivider words isdone front_matter after_matter MATTER TOML_MATTER MATH CALLOUTS callout opens_callout wikitarget block_id only_id
+@use "./markdown" Kind Line Span Cell classify spans tablecells isdivider words isdone front_matter matter_keys after_matter MATTER TOML_MATTER MATH CALLOUTS callout opens_callout wikitarget block_id only_id
 @use "./markdown" COMMENT
 @use "./code/highlight" tokens left_open Language register_language!
 @use "./blocks/sheet" SHEET Result Given PageVars sheetcells parts uses tally known units shown number_at nudged retyped name_values ident cases folded RUN_ROW load_page_vars IMPORTS_VERSION
@@ -427,9 +427,8 @@ Guard.LADDER[] = @__MODULE__
 @use "./app/facts" APP_ID   # the Ladder app's name for macOS
 @use "./folders/folders" => Folders
 @use "./folders/blog" => Blogs
-@use "./folders/news" => News
 @use "./folders/sites" => Sites
-@use "./folders/feeds" => Feeds
+@use "./xml" => Xml   # for an extension that reads XML, like the feeds of News.lad
 @use "github.com/jkroso/UI.jl/Interface/draw" tab!
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject AbstractDirectory
@@ -549,7 +548,6 @@ const icon_cache = (p = IconCacheProxy(ui_icon_cache); ICON_CACHE_PROXY[] = p; p
 @use "./agent/ask" exports...
 @use "./code/check_fails" exports...
 @use "./code/code_picker"
-@use "./folders/news_page" exports...
 @use "./folders/folder_kinds" exports...
 @use "./folders/folder_theme" exports...
 @use "./files/remote_page" exports...

@@ -35,7 +35,7 @@ export note_mark, notes_stamp, col_slice, equation, ticked_then, evaluate, evalu
        INLINE, INLINE_CODE, inline_lines, ordinal, sums_run, sums_shown, made, fit, INLINE_W, inline, LONGEST_VALUE, LONGEST_FAILURE, said,
        SumError, SUM_ERROR, sum_error, show_failure!, readable_failure, failure_card,
        converted_sum!, converted_sum, any_converted,
-       SYMBOLS, symbols!, codeblock, code_size, CELL_LANG, geometry, SITE_FONT, NEWS_TYPE, NEWS_HEADINGS,
+       SYMBOLS, symbols!, codeblock, code_size, CELL_LANG, geometry, SITE_FONT,
        markup_shows, component_theme, SHEET_FILE, SHEET_FONT, SHEET_WEIGHT, capitals, capital,
        picture_piece, pictures_in, shows_pictures, clicks_through, TYPED_HIGH
 
@@ -88,10 +88,13 @@ end
 
 const TEXT_SIZE = 17px   # of the page's text, before it's zoomed
 # A page of a blog has the typeface of the blog's site, in its usual weight. See "the look of a blog's site".
-body(e) = e.look == :site ? Face(SITE_FONT[], "", TEXT_SIZE * e.zoom, colours.ink, false) :
-          # An article in a folder of news has a newspaper's typeface. See "a folder of news".
-          e.look == :news ? Face(NEWS_TYPE, "", TEXT_SIZE * e.zoom, colours.ink, false) :
-                            Face(e.font, body_style(e.font, e.weight), TEXT_SIZE * e.zoom, colours.ink, false)
+# A look that code from the startup page gave the page has a typeface too. See `PageLook`.
+body(e) = begin
+  e.look == :site && return Face(SITE_FONT[], "", TEXT_SIZE * e.zoom, colours.ink, false)
+  look = given_look(e)
+  look === nothing || return Face(look.font, "", TEXT_SIZE * e.zoom, colours.ink, false)
+  Face(e.font, body_style(e.font, e.weight), TEXT_SIZE * e.zoom, colours.ink, false)
+end
 const HEADINGS = (2.1, 1.75, 1.4, 1.2, 1.05, 1.0)
 "How much bigger than the text each level of heading is on a page of a blog, as its site has them"
 const SITE_HEADINGS = (2.3, 1.4, 1.12, 1.0, 1.0, 1.0)
@@ -102,7 +105,8 @@ face(e, line::Line) = begin
   k = line.kind
   # A blog's site has its headings a little lighter than bold
   k == Kind.heading && e.look == :site && return Face(b, style=line.level == 4 ? "SemiBold Italic" : "SemiBold", size=b.size * SITE_HEADINGS[line.level])
-  k == Kind.heading && e.look == :news && return Face(b, style="Bold", size=b.size * NEWS_HEADINGS[line.level])
+  look = given_look(e)
+  k == Kind.heading && look !== nothing && return Face(b, style="Bold", size=b.size * look.headings[line.level])
   k == Kind.heading ? Face(emboldened(b), size=b.size * HEADINGS[line.level]) :
   # A callout's text is the page's own. Its title is bold, in the colour of its kind.
   opens_callout(line) ? Face(emboldened(b), color=callout_colour(line.lang)) :
@@ -961,13 +965,6 @@ geometry(node::GeometricUI) = detach!(node)
 
 "The family of the text of a page of a blog: Literata once its files are read, and Charter before that or without them"
 const SITE_FONT = Ref(SERIF)
-
-# A newspaper's look: Georgia, on newsprint, in black ink. The masthead is in Big Caslon. Both come with every Mac.
-"The typeface of a newspaper's text and headlines"
-const NEWS_TYPE = "Georgia"
-
-"How much bigger than the text each level of heading is in an article"
-const NEWS_HEADINGS = (2.0, 1.3, 1.1, 1.0, 1.0, 1.0)
 
 "True when the columns `lo` to `hi` of a line show their markup, where `open` is what `raw_part` gave for the line"
 markup_shows(open, lo::Int, hi::Int) = open !== nothing && any(r -> r[1] <= lo && hi <= r[2], open)

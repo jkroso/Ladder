@@ -45,7 +45,6 @@
 @use "../agent/pane" exports...
 @use "../code/code_thing" exports...
 @use "../agent/ask" exports...
-@use "../folders/news_page" exports... is_companion
 @use "../folders/folder_kinds" exports...
 @use "../folders/folder_theme" exports...
 @use "../files/remote_page" exports...
@@ -1026,8 +1025,7 @@ end
 """
 Each agent's pane of the window of `e`, with the place that it shows in: its
 `Tab`, the path of its session's file, or nothing for the pane that the
-window has while no tab shows. A reading companion's pane isn't one: it
-answers under the words that you marked, on the page that you read.
+window has while no tab shows.
 """
 agent_places(e) = begin
   out = Tuple{AgentPane,Any}[]
@@ -1037,7 +1035,7 @@ agent_places(e) = begin
   fallback = state_of(e, AgentMode).pane
   fallback isa AgentPane && push!(out, (fallback, nothing))
   for p in chats(e)
-    is_companion(p) || push!(out, (p, p.file))
+    push!(out, (p, p.file))
   end
   out
 end
@@ -1229,7 +1227,8 @@ describe_window(e::Editor) = begin
   clear_right_view!(e)
   # The theme of the folder that the window is in, or of the settings: see "a folder's own theme". Before all that reads `theme_shown`.
   shown = folder_theme_tick!(e)
-  use!(look == :site ? SITE : look == :news ? NEWS : getproperty(THEMES, shown))
+  given = given_look(e)
+  use!(look == :site ? SITE : given !== nothing ? given.colours : getproperty(THEMES, shown))
   use_code_font!(e)
   # What each part of Ladder does in this frame, before the page is laid out. Each one that's named here has an
   # order, and its line says what it must come before or after. Work with no order has no line here: its own file

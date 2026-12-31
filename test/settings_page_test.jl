@@ -8,7 +8,6 @@
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
-K.News.FILE[] = joinpath(dir, "news")
 
 const TERM_FIELDS = fieldnames(K.TermSettings)
 const TERM_WAS = Tuple(getfield(K.TERM_SETTINGS, f) for f in TERM_FIELDS)
@@ -87,15 +86,6 @@ try
       pick!(agent_dd, 2)
       @test e.ai == agent_dd.options[2]
     end
-
-    # News retention Dropdown & agent schedule RadioGroup
-    days_dd = only(d for d in drops if "A day" in d.options)
-    pick!(days_dd, findfirst(==("A day"), days_dd.options))
-    @test K.News.keep_days() == 1
-
-    news_rg = only(r for r in radios if "When I ask" in r.labels)
-    pick!(news_rg, findfirst(==("When I ask"), news_rg.labels))
-    @test K.News.agents() == :asked
 
     # Extension updates Dropdown (even after an earlier block re-evaluates)
     ext_dd = only(d for d in drops if "Once a week" in d.options)

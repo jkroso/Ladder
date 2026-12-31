@@ -4057,8 +4057,7 @@ chat_tick!(e) = begin
         Base.filter!(o -> o !== p, chats(e))
         continue
       end
-      # A reading companion's session has no tab of its own: it ends with its folder's tab
-      if s !== nothing && !s.busy && isempty(s.helpers) && isempty(s.waiting) && !has_tab(e, p.file) && !is_companion(p)
+      if s !== nothing && !s.busy && isempty(s.helpers) && isempty(s.waiting) && !has_tab(e, p.file)
         running(s) && close!(s)
         s.version != p.kept && keep_talk!(p)
         p.seen = s.version   # nothing shows it, so what it says isn't news to the window: see `outdated`
@@ -4077,7 +4076,6 @@ end
 "End the agent of every session's file of the window of `e`, and write each file: the window has closed"
 close_chats!(e) = begin
   isempty(chats(e)) && return nothing
-  end_companions!(e)
   for p in chats(e)
     s = p.session
     s === nothing && continue

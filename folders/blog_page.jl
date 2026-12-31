@@ -878,11 +878,22 @@ end
 # terminal's file in a blog's folder isn't a page of the blog, so it has the
 # theme's colours.
 
-"How the page that's in the window looks: :site for a page of a blog, on the Mac or on a web server, as its site has it, :news for a newspaper's front page or article, or :own, as the settings say"
-page_look(e) = !term_page(e.buf) && !cut_page(e.buf) && !art_page(e.buf) && (page_blog_folder(e) !== nothing || web_blog_page(e)) ? :site : news_look(e) ? :news : :own
+"""
+How the page that's in the window looks: `:site` for a page of a blog, on the
+Mac or on a web server, as its site has it, the name of a look that code gave
+the page (see `PAGE_LOOKS`), or `:own`, as the settings say.
+"""
+page_look(e) = begin
+  (term_page(e.buf) || cut_page(e.buf) || art_page(e.buf)) && return :own
+  (page_blog_folder(e) !== nothing || web_blog_page(e)) && return :site
+  for (name, look) in PAGE_LOOKS
+    in_latest(look.shows, e)::Bool && return name
+  end
+  :own
+end
 
 "True when the page that shows is from a web server, in a folder of a blog there: see \"a web folder's own page\""
 web_blog_page(e) = (o = text_object(e); o isa WebPage && o.parent isa WebFolder{<:BlogFolder})
 
-"What the window's colours are called now, for what's kept with them: :site on a page of a blog, or else the theme's name"
-look_key(e) = e.look in (:site, :news) ? e.look : theme_shown(e)
+"What the window's colours are called now, for what's kept with them: the page's look, like :site on a page of a blog, or else the theme's name"
+look_key(e) = e.look === :own ? theme_shown(e) : e.look

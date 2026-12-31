@@ -41,8 +41,12 @@ choice(name) = only(filter(k -> k.name == name, K.choices_for(K.KindChoice, e)))
 as!(k) = (Base.invokelatest(K.show_folder_as!, e, folder(), k); frames())
 
 @testset "the kinds that the command offers" begin
-  @test [k.name for k in K.choices_for(K.KindChoice, e)] == ["Desktop", "Notes", "Blog", "Downloads", "Pictures", "Screenshots", "News", "Video", "Image", "Plain"]
+  @test [k.name for k in K.choices_for(K.KindChoice, e)] == ["Desktop", "Notes", "Blog", "Downloads", "Pictures", "Screenshots", "Video", "Image", "Plain"]
   @test choice("Notes").from === K.NotesDirectory && choice("Plain").from === nothing
+  # An extension adds its own kind, by the address of its repository
+  push!(K.OWN_KINDS, K.KindChoice("Films", "github.com/a/films"))
+  @test choice("Films").from == "github.com/a/films" && last(K.choices_for(K.KindChoice, e)).name == "Plain"
+  pop!(K.OWN_KINDS)
   # The address of a repository is typed, as it is or as a browser shows it
   for text in ("github.com/jkroso/Media.lad", "https://github.com/jkroso/Media.lad", " github.com/jkroso/Media.lad/ ", "https://github.com/jkroso/Media.lad.git")
     k = K.typed_as(K.KindChoice, text)

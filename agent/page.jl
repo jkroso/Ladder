@@ -229,9 +229,6 @@ whose(e) = page_agents(e).last * "'s"
 sharer(e) = begin
   ws = agents(e)
   isempty(ws) || return first(ws).name
-  # An article of a folder of news has the folder's reading companion
-  p = readonly(e.buf) ? nothing : companion_pane(e, e.buf.path)
-  p === nothing || return p.session.agent
   sent = page_agents(e).sent
   sent !== nothing && sent[1] == e.buf.path ? sent[3] : ""
 end

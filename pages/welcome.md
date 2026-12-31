@@ -1916,7 +1916,7 @@ The command Show As App opens the page in a window that has only the page: no si
 
 ## Extensions
 
-An extension adds to Ladder: a kind of file, a kind of block, a kind of folder, or a viewer for a site. Mail.lad shows your email, X.lad shows x.com, and FEA.lad works out the stress in a solid part. To add one, press ⌘⇧P and run Install Extension. The list has each extension that Ladder knows, with what it does. Choose one, and Ladder gets its code, starts it at once, and adds it to the list under Extensions on your [startup page](settings/startup.md).
+An extension adds to Ladder: a kind of file, a kind of block, a kind of folder, or a viewer for a site. Mail.lad shows your email, News.lad makes a newspaper that agents write for you, X.lad shows x.com, and FEA.lad works out the stress in a solid part. To add one, press ⌘⇧P and run Install Extension. The list has each extension that Ladder knows, with what it does. Choose one, and Ladder gets its code, starts it at once, and adds it to the list under Extensions on your [startup page](settings/startup.md).
 
 Each extension in that list has a box with a tick. Take the tick out, and Ladder doesn't start the extension the next time that it opens. Its files stay on your Mac, so you can tick it again later. Click an extension's name to open its folder.
 
@@ -1982,12 +1982,11 @@ Ladder knows some folders by itself, and shows each in its own way:
 - **A folder of notes**, which is a folder with an `.obsidian` in it. Under the text of each page, "Linked from" lists the pages that link to it. Click the line over the list to see the folder's own page: the pages that changed last, the names that pages link to and that no page has yet, and the pages that no page links to. Click a name with no page to start that page.
 - **Downloads.** The newest file is first, in the groups of days that the Finder has. A file that a browser saved has the site that it came from after its name.
 - **Pictures.** The pictures show as a grid, the newest first, with the month over each group. The folders in it come first. Type in the field over the grid to leave only the pictures that have what you typed, in their names or in the words that they show, like the text of a screenshot. Your Mac reads the words of each picture the first time that you type there, which takes a part of a second for each picture. When photos say where they were taken, as a phone's photos do, a map over the grid has a dot for each one. Click a dot to go to its photo. The folder that your Mac saves screenshots to, and a folder called Screenshots in Pictures, show their pictures by the day.
-- **News**, the folder News in your home folder: a newspaper that agents write for you. See below.
 - **The Trash.** Your home folder lists it. Each thing has the folder that it was in. Choose one and press ⌘⌫, or right-click it and choose Put Back, to move it back there. Ladder never empties the Trash. The Finder does that.
 
 In Downloads, Pictures and the Trash, click a line or a picture to choose it, and click it twice to show it. Hold ⌘ or ⇧ to choose more. The arrow keys go from one to the next, Return shows what's chosen, and ⌘⌫ moves it to the Trash. Right-click for the menu of the file.
 
-To show another folder in one of these ways, open a file of the folder, press ⌘⇧P and choose Show Folder As. Choose the kind from the list: Desktop, Notes, Blog, Downloads, Pictures, Screenshots or News. Ladder writes the file `.ladder` in the folder, and the window shows the folder in its new way. Plain takes that file away, and the folder is as the Finder has it again. A folder with a theme of its own keeps the file, with only the line of its theme.
+To show another folder in one of these ways, open a file of the folder, press ⌘⇧P and choose Show Folder As. Choose the kind from the list: Desktop, Notes, Blog, Downloads, Pictures or Screenshots. Ladder writes the file `.ladder` in the folder, and the window shows the folder in its new way. Plain takes that file away, and the folder is as the Finder has it again. A folder with a theme of its own keeps the file, with only the line of its theme.
 
 Other people can write a kind of folder and keep it on GitHub. To use one, type its address in place of a kind from the list, like `github.com/jkroso/Media.lad`, which shows a folder of films as a page of posters. Ladder gets the code from GitHub the first time.
 
@@ -2007,68 +2006,7 @@ GitHub serves the site when the repository's settings say so: under Settings, th
 
 A blog can make its site and send it with a script of its own. Put the script in the blog's folder at `.bin/publish`. Then **Publish** runs that script, and Ladder writes no `docs`. After the script has done its work once, the list says which posts were made or changed since. The posts of such a blog are also its book reviews, the files that end in `.review`, and its pages of Julia code, the files that end in `.dom.jl`.
 
-A folder that shows as **News** is a newspaper that agents write for you. Press ⌘⇧P and choose Open News to make the folder News in your home folder and show it. Then click Interests, at the right of the top bar. It shows the page `Interests.md`, which says the kinds of news that you want. Write a heading for each kind, like `## AI`, and under it say in your own words what to look for, and what to leave out. The heading is the name of its section in the paper. What comes before the first `##` heading is for your own notes.
-
-Once a day, when the folder's front page shows, the agent that [Settings](settings/settings.md#news) chose reads each section of `Interests.md`, searches the web and writes the day's articles. To get the news again now, click the round arrow at the right of the top bar. It turns while the agents work, and a click on it then stops them. The front page says what each agent is doing, and what went wrong. Each day's articles go in a folder named by the day, like `2026-11-25`.
-
-The front page looks like a newspaper's: the folder's name at the top, then the most important story with its first paragraphs, the next stories beside it, and the rest in columns. The earlier days follow, with their headlines. Click a story to read its article. Ladder deletes each article after a week. Settings can keep the news for longer, or for ever. To keep one article, move it out of its day's folder. In a wide window, the front page stays as wide as a newspaper's, in the middle.
-
-### Your marks, and the reporters
-
-At the top of each article are two buttons: Liked it and Didn't like it. A click writes your mark in the article's front matter, as `liked: yes` or `liked: no`, and a second click takes it off. To mark a story without opening it, right-click it on the front page and choose Liked It or Didn't Like It. The mark that the article has now has a tick. The story on the front page shows your mark with a small hand.
-
-What you open is a kind of feedback too. When you click a story on the front page, Ladder writes `read:` and the time in its article. Ladder keeps what you did with each article in the file `feedback.csv` in the folder, also after the article has gone. It has a row for each article that you opened or marked, and for each article of an earlier day, so it also says what you didn't open. Ladder's agent reads it for its section, and so can an agent of your own.
-
-Each article's `by` is its reporter: an agent, or the author of a feed's post. Each agent reads `feedback.csv`, so it learns which of its articles you liked and which you read. So agents compete for your attention, as reporters compete for a newspaper's front page.
-
-### Talk with Grok about the news
-
-When you open a folder of news, Ladder starts Grok behind the page, to talk with about what you read. On any article, select words, right-click and choose Ask Grok…. Its answer shows under the words, and you can ask more there. It's one session for all your reading, so it remembers what you asked before, on any article. Grok reads the article, and searches the web or X when the article doesn't say.
-
-It's a session like the ones under [Work with an agent](#work-with-an-agent). Its file, `Talk with Grok.chat` in the folder of today's articles, keeps the whole talk. Open it to read it, or to talk with Grok there. A talk that the day already has goes on when you open the news again. It goes when that day's articles go. The front page has a tab in the sidebar, as a file has, and Grok ends when you close that tab. [Settings](settings/settings.md#news) can turn Grok off.
-
-### Feeds
-
-To list RSS and Atom feeds, press ⌘⇧P on the front page and choose Show Feeds. Ladder makes the page `Feeds.md` in the folder, which says what to do. Put each feed's address on a line, under a heading with the name of the section that its posts go in:
-
-```markdown
-## AI
-
-- https://simonwillison.net/atom/everything/
-```
-
-A line that says `Apple Podcasts` puts in the paper each new episode of the shows that you follow in Apple Podcasts. Ladder reads them from the Podcasts app's library on this Mac, so it needs no feed's address. Each episode is an article by its show, made from its show notes, and its link opens it in Apple Podcasts.
-
-Ladder gets each feed every hour while the front page shows, and when you click the round arrow in the top bar. Each new post becomes an article by its author, in the folder of the day that it was posted. A feed with no heading over it gets a section with the feed's name. Ladder remembers each post that it wrote, so a post that you delete doesn't come back.
-
-### News from another agent
-
-Another agent can write the articles, like one that runs on a server. In [Settings](settings/settings.md#news), set "Ladder's agent gets the news" to Never. Then Ladder won't start an agent automatically, and the front page shows what the other agent writes. Clicking the round arrow still gets the news when you ask.
-
-Ladder keeps a file called `AGENTS.md` in the folder, which tells the other agent what to write and where. Many agents read a file of that name by themselves when they start in a folder. Tell any other agent to read it first. Ladder keeps the file up to date while its first line says so. To change the file yourself, delete that line first, and Ladder leaves it as it is.
-
-The agent writes each article as a Markdown file in the folder of its day, like `2026-11-25/A rocket lands on its tower.md`:
-
-```markdown
----
-title: A rocket lands on its tower
-section: Space
-summary: The tower's arms caught the booster as it fell.
-importance: 7
-date: 2026-11-25T07:30
-by: Grok
----
-
-The article's paragraphs.
-
-## Sources
-
-- [example.com](https://example.com/rocket)
-```
-
-The title and the section are what make the file an article, and the section is the name of one of the headings of `Interests.md`, or of `Feeds.md`. The summary shows under the headline. The importance, from 1 to 10, puts the stories in order: the most important is the lead story. Without one, a story has 5. The date is when the agent wrote it, and Ladder deletes the article a week after that. Without a date, the article has noon of its folder's day.
-
-You can write the file `.ladder` yourself too. It ends with a block like the one for a desktop, with `Ladder.NotesDirectory`, `Ladder.BlogDirectory`, `Ladder.DownloadsDirectory`, `Ladder.PicturesDirectory`, `Ladder.ScreenshotsDirectory` or `Ladder.NewsDirectory`. Show Folder As leaves a file that you wrote as it is.
+You can write the file `.ladder` yourself too. It ends with a block like the one for a desktop, with `Ladder.NotesDirectory`, `Ladder.BlogDirectory`, `Ladder.DownloadsDirectory`, `Ladder.PicturesDirectory` or `Ladder.ScreenshotsDirectory`. Show Folder As leaves a file that you wrote as it is.
 
 The code of a `.ladder` page can make a kind of folder of its own too: a type under `Ladder.AbstractDirectory`, which the page ends with. Methods for that type say how the window shows the folder and what's in it. `Ladder.page_view` gives what the page shows. `Ladder.side_menu` gives a side menu of the folder's own, which takes the sidebar's place. `Ladder.compact_width` says how wide that menu stays while the sidebar is closed, for a menu with a compact form, like a rail of icons. The top bar then has no button of its own for the sidebar, and `Ladder.side_button` gives the menu's own. `Ladder.bread_crumb` gives what the middle of the top bar shows, in place of the file's name. `Ladder.window_view` makes all that the window shows.
 

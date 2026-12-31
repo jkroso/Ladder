@@ -446,7 +446,6 @@ const NAMES = [:agent_listed, :agent_listed!, :agent_names, :app_installed, :app
   :code_numbers, :code_numbers!, :code_shade, :code_shade!, :code_text_size, :code_text_size!, :code_weight,
   :code_weight!, :code_weights, :code_wrap, :code_wrap!, :default_app!, :every_agent, :extension_check_choices, :extension_checks, :extension_checks!, :extension_news,
   :extension_offer, :front_sounds, :front_sounds!, :key_bundle, :key_bundle!, :key_bundles, :key_list, :key_reset!, :keys_changed, :markdown_app,
-  :news_agents, :news_agents!, :news_companion, :news_companion!, :news_days, :news_days!,
   :notice_kinds, :notice_on, :notice_on!, :notice_sound, :notice_sound!, :notice_sounds, :page_agent, :page_agent!,
   :page_autosave, :page_autosave!, :page_bar_hides, :page_bar_hides!, :page_blocks_start, :page_blocks_start!, :page_font, :page_font!, :page_glide,
   :page_glide!, :page_peeks, :page_peeks!, :page_spelling, :page_spelling!, :page_text_size, :page_text_size!,
@@ -455,7 +454,7 @@ const NAMES = [:agent_listed, :agent_listed!, :agent_names, :app_installed, :app
   :term_copies!, :term_lines, :term_lines!, :term_meta, :term_meta!, :update!, :update_extensions!, :update_news,
   :update_offer]
 # The ones of them that hold no window. Each other one holds its window, so that a page's module calls it on the main thread: see `acts_on_window`.
-const HOLD_NO_WINDOW = [:bar_hidings, :block_starts, :code_family, :every_agent, :extension_check_choices, :key_bundles, :news_agents!, :news_companion!, :news_days!]
+const HOLD_NO_WINDOW = [:bar_hidings, :block_starts, :code_family, :every_agent, :extension_check_choices, :key_bundles]
 
 # What a name gives the code of a page, and the settings that it notes the running live block read: in a window
 # with every setting as it first is ...

@@ -816,7 +816,7 @@ const ADDED_ORDER = [
     :trust_site, :stop_trusting_site, :add_site_to_favourites, :remove_site_from_favourites,
     :right_panel, :push, :pull, :merge, :rebase, :commit, :commit_all, :commit_staged, :commit_ticked,
     :show_changes_in_place, :next_change, :previous_change,
-    :go_to_favourite, :show_folder_as, :show_interests, :show_feeds, :open_news, :get_the_news, :autosave]]
+    :go_to_favourite, :show_folder_as, :autosave]]
 
 """
 Put the commands of each group of `groups` that `ADDED_ORDER` names in its

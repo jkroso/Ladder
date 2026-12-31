@@ -20,7 +20,6 @@
 @use "../code/run_code" exports...
 @use "../agent/window" exports...
 @use "../agent/page" exports...
-@use "../folders/news_page" exports...
 @use "./showed_before" exports...
 @use "./top_bar" exports...
 @use "../page/editing" exports...
@@ -33,7 +32,7 @@ export tabs_at, TABS_MOST, TabClose, TabLabel, add_tab!, choose_tab!, close_tab!
        show_tab!, show_tab_page!, side_menu, side_tick!, sidebar_view, tab_after_close!, tab_dots,
        tab_folder, tab_keys, tab_keys_shown, tab_list, tab_marks, tab_menu!, tab_name, tab_rows,
        tab_tree, tabbable, NewTab, no_new_tab!, TabsState, OwnSideMenu, files_listed, menu_w,
-       news_tab, side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
+       side_button, side_least, TabItem, TAB_H, TAB_OVER, TAB_UNDER, TAB_LIST_X, tab_line, tab_place, TabFiles, toggle_tab_files!, tab_holds_files,
        TabsDrop, drop_tabs!, drop_tree, tabs_dropped, keep_preview!, forget_preview!, close_previews!, evict_closed!, close_html_node!, page_drawn!, preview_key, TabPreview, PreviewItem, joined_rect, files_open, cutout, tab_side, paint_points!
 
 const TAB_SUMMARY_HOOK = HookCache(Tuple{Any,Any})
@@ -214,9 +213,6 @@ True when the page at `path` gets a tab: any file, folder, new page, or page
 from a web server.
 """
 tabbable(path) = !isempty(path)
-
-"True when the folder at `path` is a folder of news, whose front page you read as a page: see `news_companion!`"
-news_tab(path) = isdir(path) && (try FS.get(FSPath(path)) isa NewsDirectory catch; false end)
 
 "Show the page of the tab of `path`: its file, or the folder's own page"
 show_tab_page!(e, path) = isdir(path) ? open_folder!(e, path, own=false) : open!(e, path)

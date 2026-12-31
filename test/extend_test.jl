@@ -42,7 +42,7 @@ process then have Ladder's own commands and menu.
 """
 forget() = begin
   foreach(t -> delete!(t, :notes), (K.EACH_FRAME, K.AT_QUIT, K.BAR_PARTS, K.BUTTONS, K.PAGE_TITLES, K.MATTER_TITLES, K.MATTER_CARDS,
-                                    K.PAGE_NAMES, K.FIELD_KEYS, K.SETTINGS_FOLDERS, K.NOTICE_CLICKS))
+                                    K.PAGE_NAMES, K.FIELD_KEYS, K.SETTINGS_FOLDERS, K.NOTICE_CLICKS, K.PAGE_LOOKS))
   delete!(K.COMMANDS, :note_file)
   filter!(g -> first(g) != "Notes", K.COMMAND_GROUPS)
   filter!(a -> last(a).name != :note_file, K.ADDED_COMMANDS)
@@ -216,6 +216,24 @@ end
   key(Keys.a)
   @test length(took) == 1
   K.focus(e); frames()
+end
+
+@testset "a look for some pages: its colours, its typeface, its headings and how wide the page is" begin
+  K.open!(e, joinpath(dir, "page.md")); frames()
+  K.PAGE_LOOKS[:notes] = K.PageLook(shows=innotes, colours=K.NIGHT, font="Georgia", headings=(3.0, 2.0, 1.0, 1.0, 1.0, 1.0), measure=20.0)
+  frames()
+  heading = K.classify(["# Two"])[1]
+  # A page that the look isn't for has the look of the settings
+  own, wide = K.body(e).family, K.text_width(e)
+  @test e.look == :own && K.colours.bg == K.SEPIA.bg && own != "Georgia" && K.look_key(e) == :sepia
+  K.open!(e, joinpath(notes, "two.md")); frames()
+  @test e.look == :notes && K.look_key(e) == :notes && K.colours.bg == K.NIGHT.bg
+  @test K.body(e).family == "Georgia" && K.face(e, heading).size == 3.0 * K.body(e).size
+  @test isapprox(K.num(K.text_width(e)), 20 * K.num(K.body(e).size)) && K.text_width(e) < wide
+  # With the look taken out again, its pages are as the settings say
+  forget(); frames()
+  @test e.look == :own && K.colours.bg == K.SEPIA.bg && K.body(e).family == own
+  K.focus(e)
 end
 
 @testset "a folder whose pages are pages of the settings" begin

@@ -33,7 +33,7 @@ export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top,
        Sheet, FileEntry, Crumb, Breadcrumb, FileText, Pages, ChartView, FilterRows, FilterView, SaveView,
        GalleryView, TermSettings, TERM_SETTINGS, ViewBlock, ItemClock, PlainLine, PlainCache, Rect, TranscriptButton,
        FileCheck, DesignSheet, FolderPage, SourceChooser, SearchView, SearchChoice, ChoiceMenu, ChoiceRow,
-       editors, EmailHead, EACH_FRAME, AT_QUIT, NOTICE_CLICKS, BAR_PARTS, STD_BAR_PARTS, BUTTONS, CATALOGUE, AgentKind, WebFolder, WebPage,
+       editors, EmailHead, EACH_FRAME, AT_QUIT, NOTICE_CLICKS, BAR_PARTS, STD_BAR_PARTS, BUTTONS, PageLook, PAGE_LOOKS, given_look, CATALOGUE, AgentKind, WebFolder, WebPage,
        PAGE_WINDOWS, OutcomeBody, Bound, AgentPane, Tab, tab_target, tab_path, FileBlock, Things, each_thing, CodePicker,
        Ties, ties, host!, shown_span, span!, WindowParts, window_parts, WindowModules, window_modules, BarSpace, bar_space,
        NextFrame, next_frame, one_more_frame!, ShownTheme, theme_shown,
@@ -391,7 +391,7 @@ Base.sizehint!(f::FlowStore, n) = (sizehint!(f.dict, n); f)
   pinned::Bool = false                  # a click on the file's name pinned the path in the top bar open. See "the path in the top bar".
   hide_bar::Symbol = :never             # when the top bar hides until the mouse is at the top of the window: :always, :full_screen or :never. See "a top bar that hides".
   theme::Symbol = :sepia
-  look::Symbol = :own                   # :site on a page of a blog, which looks as the blog's site does. See `page_look`.
+  look::Symbol = :own                   # :site on a page of a blog, which looks as the blog's site does, or a name in PAGE_LOOKS. See `page_look`.
   applied::Symbol = :none               # the theme the window was last told about
   font::String = SERIF                  # of the page's text
   weight::Int = 400                     # how heavy the page's text is: the Mac's number for a weight, like 300 for Light. 400 is Regular.
@@ -1188,6 +1188,24 @@ button_tip(s, e) = in_latest(s.tip, e)
 button_run!(s, e) = in_latest(s.run, e)
 button_half(s::ButtonSpec) = s.half
 button_half(s) = get(s, :half, false)
+
+"""
+A look that code from the startup page gives some pages, in place of the theme
+and the font that the settings chose: a newspaper's, for example.
+"""
+Base.@kwdef struct PageLook
+  shows::Function                      # `shows(e)` is true when the page that the window of `e` shows has this look
+  colours::Palette
+  font::String                         # the family of the page's text. Its headings are in the same family, in bold.
+  headings::NTuple{6,Float64}          # how much bigger than the text each level of heading is
+  measure::Float64                     # how many times the size of its text the page is wide
+end
+
+"The looks that code gives pages, by their names, like `:news`. See `page_look`."
+const PAGE_LOOKS = SyncDict{Symbol,PageLook}()
+
+"The look that code gave the page of the window of `e`, or nothing for a page that has none of `PAGE_LOOKS`"
+given_look(e) = e.look === :own ? nothing : get(PAGE_LOOKS, e.look, nothing)
 
 """
 The catalogue that prices a takeoff and makes its quote, when code from the

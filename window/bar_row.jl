@@ -17,7 +17,6 @@
 @use "../agent/window" exports...
 @use "../agent/page" exports...
 @use "../agent/pane" exports...
-@use "../folders/news_page" exports...
 @use "./showed_before" exports...
 @use "./markdown_app" exports...
 @use "./top_bar" exports...
@@ -154,13 +153,12 @@ bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=
   # own buttons. A page that shows the path itself, like a PDF's, has the ladder in its own toolbar, and the bar has no
   # right end then.
   # Nor does the bar say anything when the window shows no file.
-  # A folder of a blog that shows only its list has the blog's buttons in place of the words, and the
-  # front page of a folder of news has its buttons: Interests and the one that gets the news
+  # A folder of a blog that shows only its list has the blog's buttons in place of the words
   # A page that has a panel at the right has the button that hides it, at the end
   bar_ends(side) =
     nofile(e) ? right_part(e) :
     covered ? (own_ends..., mode..., right_part(e)...) :
-    readonly(b) && (page_object(e) isa BlogFolder || page_object(e) isa NewsFolder) ? (more..., mode..., outside...) :
+    readonly(b) && page_object(e) isa BlogFolder ? (more..., mode..., outside...) :
     shown ? (own_ends..., (isempty(b.about) ? () : (said_part(b.about, side - LOCK_W - (isempty(outside) ? 0px : 40px) - (isempty(mode) ? 0px : MODE_W)),))...,
              (term_shown(e) || chat_shown(e) || !(readonly(b) || b.fixed) || byte_edits(b) || !(o = page_object(e); o === nothing ? (!isdir(b.path) || !iswritable(b.path)) : Bool(Base.invokelatest(shows_lock, e, o))) ? () : (lock_part(e),))...,   # a terminal is yours to type in, and so are a session, a CSV file and a file's bytes
              mode...,

@@ -2,14 +2,12 @@
 
 @use "../blocks/sheet" units
 @use "../window/update" => Update
-@use "../folders/news" => News
 @use Colors: @colorant_str
 @use "../base" exports...
 @use "../blocks/live_view" USUAL share! reads! default_app!
 @use "../agent/for_agents" on_main
 @use "../term/terminal_view" TERM_BELLS term_setting! term_choice
 @use "../agent/kinds" AGENT_KINDS agent_listed! listed_agents
-@use "../folders/news_page" NEWS_PRUNED
 @use "../window/markdown_app" app_path
 @use "../window/commands" BUNDLES KeyList PAGE_NAMES bundle!
 @use "../window/app_updates" update_act! extensions_news extensions_act! update_news EXTENSION_CHECKS
@@ -128,14 +126,6 @@ sandbox(e) = begin
   Core.eval(m, :(const extension_offer = $(() -> (reads!(e, :extension_days); reads!(e, :extensions); Update.label(Update.extensions())))))
   Core.eval(m, :(const extension_check_choices = $(() -> last.(EXTENSION_CHECKS))))
   Core.eval(m, :(const update_extensions! = $(() -> extensions_act!(e))))
-  # ... and the news: `news_days()` is how many days Ladder keeps an article, 0 for ever, and `news_agents()` is
-  # when Ladder's own agents get the news: "daily", "asked" or "off". See "a folder of news".
-  Core.eval(m, :(const news_days = $(() -> (reads!(e, :news); News.keep_days()))))
-  Core.eval(m, :(const news_days! = $(n -> (News.keep_days!(Int(n)); empty!(NEWS_PRUNED); nothing))))
-  Core.eval(m, :(const news_agents = $(() -> (reads!(e, :news); String(News.agents())))))
-  Core.eval(m, :(const news_agents! = $(when -> (News.agents!(Symbol(when)); nothing))))
-  Core.eval(m, :(const news_companion = $(() -> (reads!(e, :news); News.companion()))))
-  Core.eval(m, :(const news_companion! = $(on -> (News.companion!(Bool(on)); nothing))))
   # ... and the notifications of the Mac. `notice_kinds()` gives each kind that the settings page lists, as its name =>
   # its words, like "agent_done" => "An agent finished". `notice_on(kind)` is true unless you turned the kind off, and
   # `notice_on!(kind, false)` turns it off. `notice_sounds()` gives the sounds that a kind can play, by name,
