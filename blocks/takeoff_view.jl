@@ -74,7 +74,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe inputs version reuse! window_of focus with_theme handled draw ui rect popup! close_popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch placed! with_clip with_round_clip image_source skia_font onpinch TextInput Icon
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use "../file_panel" ask_path
 @use "../files/pictures" pdf_pages pdf_page pdf_size pdf_part pdf_lines
 @use "../html" escape
 @use "../html_runtime" wrap_live
@@ -323,19 +323,9 @@ plan!(v::TakeoffView, path) = begin
   commit!(v)
 end
 
-"Ask which file holds the plan, with macOS's own panel"
+"Ask which file holds the plan, with the system's own panel"
 choose_plan!(v::TakeoffView, w) = begin
-  # A window that isn't on the screen, like one a test makes, has no panel to ask with
-  (Sys.isapple() && isopen(w)) || return handled
-  path = with_pool() do
-    panel = msg(cls("NSOpenPanel"), "openPanel")
-    msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(docdir(editor(v)))))
-    # 1 is the panel's Open button
-    ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-    jstring(msg(msg(panel, "URL"), "path"))
-  end
-  # The panel took the mouse, so the window never heard its button come up
-  Keys.mouse_left in w.keys && (w.keys ⊻= Keys.mouse_left)
+  path = ask_path(w; from=docdir(editor(v)))
   path === nothing || plan!(v, path)
   handled
 end

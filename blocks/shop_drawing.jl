@@ -59,7 +59,7 @@
 @use "../cad/view" => Designs
 @use "../cad/sheet_editor" => SheetEditor
 @use "../page/printing" print_panel! print_drawing!
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use "../file_panel" ask_path
 
 export SHOPDRAWING, ShopDrawingView, SheetArea, drawing_sheet, drawing_part, drawing_html, SheetsShown
 
@@ -374,37 +374,14 @@ sheet_size_key!(e, command::Symbol) = begin
   v isa Designs.DesignView && v.sheet ? SheetEditor.size_key!(v, command) : nothing
 end
 
-"Ask which file to put on the sheet, with the Mac's own panel: its path, or nothing"
+"Ask which file to put on the sheet, with the system's own panel: its path, or nothing"
 SheetEditor.choose_file(v::Designs.DesignView, kinds) = begin
-  w = window_of(v)
-  (Sys.isapple() && w !== nothing && isopen(w)) || return nothing
-  path = with_pool() do
-    panel = msg(cls("NSOpenPanel"), "openPanel")
-    msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(dirname(v.path))))
-    # 1 is the panel's Open button
-    ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-    jstring(msg(msg(panel, "URL"), "path"))
-  end
-  # The panel took the mouse, so the window never heard its button come up
-  Keys.mouse_left in w.keys && (w.keys ⊻= Keys.mouse_left)
+  path = ask_path(window_of(v); from=dirname(v.path), kinds)
   path === nothing || lowercase(lstrip(splitext(path)[2], '.')) in kinds ? path : nothing
 end
 
-"Ask where to write a file called `name`, with the Mac's own panel: its path, or nothing"
-SheetEditor.choose_save(v::Designs.DesignView, name) = begin
-  w = window_of(v)
-  (Sys.isapple() && w !== nothing && isopen(w)) || return nothing
-  path = with_pool() do
-    panel = msg(cls("NSSavePanel"), "savePanel")
-    msg(panel, "setNameFieldStringValue:", nsstring(name))
-    msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(dirname(v.path))))
-    # 1 is the panel's Save button
-    ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-    jstring(msg(msg(panel, "URL"), "path"))
-  end
-  Keys.mouse_left in w.keys && (w.keys ⊻= Keys.mouse_left)
-  path
-end
+"Ask where to write a file called `name`, with the system's own panel: its path, or nothing"
+SheetEditor.choose_save(v::Designs.DesignView, name) = ask_path(window_of(v); save=name, from=dirname(v.path))
 
 SheetEditor.print_sheets!(v::Designs.DesignView, window, bytes, title) = print_panel!(editor(v), window, bytes, title)
 

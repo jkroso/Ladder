@@ -6,7 +6,7 @@
 #   - `fit_transform` / `zoom_viewport!` / `pan_viewport!` / `fit_viewport!` — 2D pan/zoom camera math
 #   - `SvgParseCache` / `parsed_svg_for!` — bounded cache of parsed vector SVGs via `UI.jl/Interface/Web/svg.jl`
 #   - `PreviewQueue` — bounded async preview runner for `file_preview` breadcrumbs
-#   - `choose_save_path` / `export_svg_png` — macOS save dialog and Skia PNG raster export
+#   - `choose_save_path` / `export_svg_png` — the panel that asks where to save, and Skia PNG raster export
 #
 # Extensions loaded in Ladder access these through `Ladder.<name>` via `host.jl`.
 # Standalone extension unit tests can also `@use` this file directly without loading all of Ladder.
@@ -17,7 +17,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color measure_text
 @use "github.com/jkroso/UI.jl" px skia_font image_source forget_image!
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use "./file_panel" ask_path
 @use "github.com/jkroso/UI.jl/Interface/Web/svg" => WebSvg
 @use Skia
 @use SHA: sha256
@@ -60,8 +60,8 @@ const FALLBACK_PALETTE = (
   removed = colorant"rgb(186,52,40)",
 )
 
-const DEFAULT_SANS = Sys.iswindows() ? "Segoe UI" : isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
-const DEFAULT_MONO = Sys.iswindows() ? "Consolas" : isfile("/System/Library/Fonts/SFNSMono.ttf") ? ".SF NS Mono" : "Menlo"
+const DEFAULT_SANS = Sys.iswindows() ? "Segoe UI" : Sys.islinux() ? "sans-serif" : isfile("/System/Library/Fonts/SFNS.ttf") ? ".SF NS" : "Helvetica"
+const DEFAULT_MONO = Sys.iswindows() ? "Consolas" : Sys.islinux() ? "monospace" : isfile("/System/Library/Fonts/SFNSMono.ttf") ? ".SF NS Mono" : "Menlo"
 
 # --- bounded LRU cache -------------------------------------------------------------------
 
@@ -535,29 +535,10 @@ preview_clear!(q::PreviewQueue) = lock(q.lock) do
   nothing
 end
 
-# --- macOS save panel, Skia PNG export, and host helpers ---------------------------------
+# --- save panel, Skia PNG export, and host helpers ---------------------------------
 
-"Open a macOS `NSSavePanel` with `default_name`; returns `nothing` in headless runs or on cancel."
-choose_save_path(w, default_name::AbstractString; dir::AbstractString="") = begin
-  (Sys.isapple() && w !== nothing && isopen(w)) || return nothing
-  path = try
-    with_pool() do
-      panel = msg(cls("NSSavePanel"), "savePanel")
-      isempty(default_name) || msg(panel, "setNameFieldStringValue:", nsstring(String(default_name)))
-      if !isempty(dir) && isdir(dir)
-        msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(dir)))))
-      end
-      ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-      jstring(msg(msg(panel, "URL"), "path"))
-    end
-  catch
-    nothing
-  end
-  if hasproperty(w, :keys) && (Keys.mouse_left in w.keys)
-    w.keys ⊻= Keys.mouse_left
-  end
-  path
-end
+"Ask where to save a file, with `default_name` to start with; returns `nothing` in headless runs or on cancel. See `ask_path`."
+choose_save_path(w, default_name::AbstractString; dir::AbstractString="") = ask_path(w; save=default_name, from=dir)
 
 """
 Encode an SVG file at `svg_path` to PNG bytes at `out_path` via Skia using `rasterize(svg_path, side)`.

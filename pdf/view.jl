@@ -21,6 +21,7 @@
 @use "github.com/jkroso/MiniFB.jl" Keys KeyPress KeyRelease MouseMove Typed onkey onmouse ontype onscroll onfiledrop
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode Theme describe reuse! window_of focus theme handled draw hittest rect popup! close_popup! show_menu! show_tooltip! hide_tooltip! ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip drag_window! onpinch TextInput Icon clipboard! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use "../file_panel" ask_path
 @use Colors: Colorant, RGBA, RGB, @colorant_str, red, green, blue
 @use Skia
 @use Dates: Dates
@@ -150,87 +151,17 @@ function _hex_to_rgba(hex::AbstractString; alpha::Real=1.0)::RGBA{Float64}
 end
 
 # ---------------------------------------------------------------------------
-# Native macOS File Dialogs (Isolated so Headless Tests Never Block)
+# The System's File Dialogs (Isolated so Headless Tests Never Block)
 # ---------------------------------------------------------------------------
 
-function _has_live_window(w)::Bool
-  Sys.isapple() && w !== nothing && isopen(w)
-end
+"Ask which file to open; returns `nothing` in headless tests or on cancel."
+choose_open_file(w; dir::AbstractString="", types::AbstractVector{<:AbstractString}=String[])::Union{Nothing,String} = ask_path(w; from=dir, kinds=types)
 
-"Open a macOS `NSOpenPanel` for selecting a file; returns `nothing` in headless tests or on cancel."
-function choose_open_file(w; dir::AbstractString="", types::AbstractVector{<:AbstractString}=String[])::Union{Nothing,String}
-  _has_live_window(w) || return nothing
-  path = try
-    with_pool() do
-      panel = msg(cls("NSOpenPanel"), "openPanel")
-      if !isempty(dir) && isdir(dir)
-        msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(dir)))))
-      end
-      if !isempty(types)
-        arr = msg(cls("NSMutableArray"), "array")
-        for ext in types
-          clean = lstrip(lowercase(String(ext)), '.')
-          isempty(clean) || msg(arr, "addObject:", nsstring(clean))
-        end
-        msg(panel, "setAllowedFileTypes:", arr)
-      end
-      ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-      jstring(msg(msg(panel, "URL"), "path"))
-    end
-  catch
-    nothing
-  end
-  if hasproperty(w, :keys) && (Keys.mouse_left in w.keys)
-    w.keys ⊻= Keys.mouse_left
-  end
-  path
-end
+"Ask where to save a file, with `default_name` to start with; returns `nothing` in headless tests or on cancel."
+choose_save_file(w, default_name::AbstractString; dir::AbstractString="")::Union{Nothing,String} = ask_path(w; save=default_name, from=dir)
 
-"Open a macOS `NSSavePanel` with `default_name`; returns `nothing` in headless tests or on cancel."
-function choose_save_file(w, default_name::AbstractString; dir::AbstractString="")::Union{Nothing,String}
-  _has_live_window(w) || return nothing
-  path = try
-    with_pool() do
-      panel = msg(cls("NSSavePanel"), "savePanel")
-      isempty(default_name) || msg(panel, "setNameFieldStringValue:", nsstring(String(default_name)))
-      if !isempty(dir) && isdir(dir)
-        msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(dir)))))
-      end
-      ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-      jstring(msg(msg(panel, "URL"), "path"))
-    end
-  catch
-    nothing
-  end
-  if hasproperty(w, :keys)
-    w.keys = Keys(0)
-  end
-  path
-end
-
-"Open a macOS `NSOpenPanel` configured to choose a directory; returns `nothing` in headless tests or on cancel."
-function choose_open_directory(w; dir::AbstractString="")::Union{Nothing,String}
-  _has_live_window(w) || return nothing
-  path = try
-    with_pool() do
-      panel = msg(cls("NSOpenPanel"), "openPanel")
-      ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Bool), panel, sel("setCanChooseFiles:"), false)
-      ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Bool), panel, sel("setCanChooseDirectories:"), true)
-      ccall((:objc_msgSend, libobjc), Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}, Bool), panel, sel("setCanCreateDirectories:"), true)
-      if !isempty(dir) && isdir(dir)
-        msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(dir)))))
-      end
-      ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-      jstring(msg(msg(panel, "URL"), "path"))
-    end
-  catch
-    nothing
-  end
-  if hasproperty(w, :keys) && (Keys.mouse_left in w.keys)
-    w.keys ⊻= Keys.mouse_left
-  end
-  path
-end
+"Ask for a folder; returns `nothing` in headless tests or on cancel."
+choose_open_directory(w; dir::AbstractString="")::Union{Nothing,String} = ask_path(w; folder=true, from=dir)
 
 """
 Resolve Ladder-native colours for `v` across Light, Sepia, Paper, and Dark themes.

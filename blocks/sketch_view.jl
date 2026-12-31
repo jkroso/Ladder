@@ -44,7 +44,6 @@
 @use "./sheet" parts
 @use "./sketch" => Sketches
 @use "../pasteboard" => Pasteboard
-@use InteractiveUtils: clipboard
 @use Colors: RGBA
 @use "../html_runtime" wrap_live
 @use "../base" exports...
@@ -1077,7 +1076,7 @@ end
 const DRAWING_CLIP = Ref{Any}(nothing)
 
 clip_write!(e, text::AbstractString) = Sys.isapple() ? Pasteboard.set_text!(text) : copy_text!(e, text)
-clip_read() = String(strip(replace(Sys.isapple() ? Pasteboard.text() : clipboard(), "\r\n" => "\n", '\r' => '\n')))
+clip_read() = String(strip(replace(Pasteboard.text(), "\r\n" => "\n", '\r' => '\n')))
 
 copy_drawing!(e, kind::Symbol, item, text::AbstractString) = begin
   t = String(strip(text))

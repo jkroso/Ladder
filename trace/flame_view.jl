@@ -597,7 +597,7 @@ onkey(b::FlameButton, ev::KeyPress{Keys.mouse_left}) = begin
   elseif b.kind == :save
     td = flame_data(v)
     stamp = Dates.format(Dates.now(), "yyyy-mm-dd-HHMMSS")
-    out = choose_save_path("Save Profile", "profile-$stamp.jlprof", "jlprof")
+    out = choose_save_path(ev.window, "profile-$stamp.jlprof"; dir=dirname(v.path))
     if out !== nothing && !isempty(out)
       save_jlprof(out, td)
       v.path = out

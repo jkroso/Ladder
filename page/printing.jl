@@ -3,7 +3,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw rect scene nswindow
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe draw rect scene nswindow open_url
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool send
 @use "../markdown" Kind spans
 @use "../base" exports...
@@ -26,7 +26,9 @@ export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_
 # has on screen, and the lines are as long as the paper allows. A page ends
 # under a line of text or a row of a table or a sheet, never through one, and
 # never right under a heading. Then the Mac's print panel slides down over the
-# window with the PDF in it. The panel can save the PDF as a file too.
+# window with the PDF in it. The panel can save the PDF as a file too. Windows
+# and Linux have no such panel, so there the PDF opens in the program that the
+# person reads PDFs with, and that prints it.
 #
 # A SolidCraft design's drawing prints too. SolidCraft writes every sheet of
 # it into a PDF, each sheet on a page of its own size, and the same panel
@@ -252,9 +254,17 @@ A page is made smaller when it's too big for what the printer can print on the
 paper chosen in the panel. With `exact`, it keeps its size, in the middle of
 what the printer can print on, and what doesn't fit there is cut off: a
 drawing at its real size must stay so.
+
+On Windows and on Linux, the person's own program for PDFs opens it instead.
 """
 print_panel!(e, w, bytes, title; exact::Bool=false) = begin
-  (Sys.isapple() && isopen(w)) || return
+  isopen(w) || return
+  if !Sys.isapple()
+    path = joinpath(mktempdir(), replace(title, r"[<>:\"/\\|?*\0-\x1f]" => "-") * ".pdf")
+    write(path, bytes)
+    open_url(path)
+    return
+  end
   # PDFKit draws a PDF for the Mac's printing. AppKit doesn't load it by itself.
   Base.Libc.Libdl.dlopen("/System/Library/Frameworks/PDFKit.framework/PDFKit")
   with_pool() do

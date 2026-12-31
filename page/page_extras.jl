@@ -10,7 +10,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use "../file_panel" ask_path
 @use "../spelling" misspelt learn!
 @use "../text_search" SHORT_QUERY ascii_lower ascii_match
 @use "../html" html footnotes NOTE escape inline_pictures
@@ -1371,23 +1371,12 @@ page_html(e; unshown=String[]) = with_sync_page() do
 end
 
 "Ask where to save a file, with `name` to start with, in the document's folder. It gives the path, or nothing if you cancel."
-save_panel(e, name) = with_pool() do
-  panel = msg(cls("NSSavePanel"), "savePanel")
-  msg(panel, "setNameFieldStringValue:", nsstring(name))
-  msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(docdir(e))))
-  # 1 is the panel's Save button
-  ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-  jstring(msg(msg(panel, "URL"), "path"))
-end
+save_panel(e, name) = ask_path(window_of(e); save=name, from=docdir(e))
 
 "Write the document as a page of HTML, to the file that you choose"
 export_html!(e, w) = begin
   e.buf.view == :markdown || return nothing   # only a Markdown file is a page
-  # A window that isn't on the screen, like one a test makes, has no panel to ask with
-  (Sys.isapple() && isopen(w)) || return nothing
   path = save_panel(e, title(e.buf.path) * ".html")
-  # The panel took the keyboard, so the window never heard the keys that opened it come up
-  w.keys = Keys(0)
   path === nothing && return nothing
   write_html!(e, path)
 end

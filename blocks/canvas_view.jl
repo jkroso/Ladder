@@ -46,7 +46,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus with_theme handled draw ui rect ishovered cursor redraw_in! MouseScroll Pinch with_clip with_round_clip image_source image_aspect onpinch TextInput
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use "../file_panel" ask_path
 @use "../files/pictures" picture
 @use "../markdown" words fence_lang
 @use "./sheet" parts
@@ -56,7 +56,6 @@
 @use "./sketch" => Sketches
 @use "./canvas" => Canvases
 @use Colors: RGBA
-@use InteractiveUtils: clipboard
 @use "../html_runtime" wrap_live
 @use "../base" exports...
 @use "./linkcard_view" exports...
@@ -1424,19 +1423,9 @@ canvas_context_menu!(v::CanvasView, w) = begin
   handled
 end
 
-"Ask which pictures go on the board, with macOS's own panel"
+"Ask which pictures go on the board, with the system's own panel"
 choose_pictures!(v::CanvasView, w) = begin
-  # A window that isn't on the screen, like one a test makes, has no panel to ask with
-  (Sys.isapple() && isopen(w)) || return handled
-  path = with_pool() do
-    panel = msg(cls("NSOpenPanel"), "openPanel")
-    msg(panel, "setDirectoryURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(docdir(editor(v)))))
-    # 1 is the panel's Open button
-    ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), panel, sel("runModal")) == 1 || return nothing
-    jstring(msg(msg(panel, "URL"), "path"))
-  end
-  # The panel took the mouse, so the window never heard its button come up
-  Keys.mouse_left in w.keys && (w.keys ⊻= Keys.mouse_left)
+  path = ask_path(w; from=docdir(editor(v)))
   path === nothing || put_on_board!(v, [path], board_middle(v))
   handled
 end
