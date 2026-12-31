@@ -28,3 +28,17 @@
   K.move_old_folders!(empty)
   @test !ispath(joinpath(empty, "Library"))
 end
+
+@testset "on Windows, the files that were in Library go to the folder that has the rest" begin
+  home = mktempdir()
+  support = joinpath(home, "AppData", "Local", "Ladder")
+  put(parts...) = (path = joinpath(home, parts...); mkpath(dirname(path)); write(path, parts[end]))
+  put("Library", "Application Support", "Ladder", "settings")
+  put("Library", "Application Support", "Ladder", "place")
+  put("Library", "Caches", "Ladder", "media", "a.png")
+  put("AppData", "Local", "Ladder", "place")
+  K.move_old_folders!(home; windows=true, support)
+  @test isfile(joinpath(support, "settings")) && isfile(joinpath(support, "Caches", "media", "a.png"))
+  @test isfile(joinpath(home, "Library", "Application Support", "Ladder", "place"))   # the new folder had one, so this one stays
+  @test !ispath(joinpath(home, "Library", "Caches"))
+end

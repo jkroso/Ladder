@@ -7,6 +7,7 @@
 #     page_note(e, :downloads, "Nothing has been downloaded yet.")
 
 @use "github.com/jkroso/Prospects.jl" @def mixin!
+@use "./app/facts" support_dir caches_dir
 @use "github.com/jkroso/MiniFB.jl"...
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
@@ -350,7 +351,7 @@ onkey(b::PageButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> b.off 
 "The button of the view `v` that's kept under `key`, with what a click on it does and what it shows now"
 page_button!(v, key, act; icon="", words="", off=false) = begin
   b = get!(() -> own!(v, PageButton()), v.buttons, key)
-  b.act, b.icon, b.words, b.off = act, icon, words, off
+  b.act, b.icon, b.words, b.off = act, icon, key_tip(words), off
   b
 end
 
@@ -404,7 +405,7 @@ whole_picture(file) = try image_aspect(file) > 0 catch; false end
 const MEDIA_CACHE = Ref("")   # the folder a test keeps the copies in, in place of the one in the Mac's caches
 
 "The folder that keeps the copies of the videos and the sounds from the web"
-media_dir() = isempty(MEDIA_CACHE[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "media") : MEDIA_CACHE[]
+media_dir() = isempty(MEDIA_CACHE[]) ? joinpath(caches_dir(), "media") : MEDIA_CACHE[]
 
 "`path` with ~ for the home folder, as the sidebar writes it"
 tilde(path::AbstractString) = (home = homedir(); path == home ? "~" : startswith(path, home * "/") ? "~" * path[length(home)+1:end] : String(path))
@@ -431,7 +432,7 @@ end
 "The file of Ladder's settings that a test gives, so that it doesn't change yours, or \"\" for the usual one"
 const SETTINGS_FILE = Ref("")
 
-settings_file() = isempty(SETTINGS_FILE[]) ? joinpath(homedir(), "Library", "Application Support", "Ladder", "settings") : SETTINGS_FILE[]
+settings_file() = isempty(SETTINGS_FILE[]) ? joinpath(support_dir(), "settings") : SETTINGS_FILE[]
 
 "The browser folder of a test, or \"\" for ~/web"
 const BROWSER_FOLDER = Ref("")

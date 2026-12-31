@@ -106,9 +106,23 @@ windows_zip_file(version) = joinpath(BUILD_DIR, "$APP_NAME-Windows-$version.zip"
 "The folder that the built app writes the page skill's files to, in `dir`, Ladder's folder for app data"
 skill_dir(dir=support_dir()) = joinpath(dir, "skills", "page")
 
-"Ladder's folder for app data (Application Support on macOS, AppData\\Local on Windows)"
-support_dir() = Sys.iswindows() ? joinpath(get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local")), APP_NAME) :
-                                  joinpath(homedir(), "Library", "Application Support", APP_NAME)
+"The tar file for a Linux release of `version`, for an Intel or AMD processor or, with `arm=true`, an ARM one"
+linux_tar_file(version; arm=false) = joinpath(BUILD_DIR, "$APP_NAME-Linux-$(arm ? "ARM-" : "")$version.tar.gz")
+
+"Ladder's folder for app data: in Application Support on macOS, AppData\\Local on Windows and ~/.local/share on Linux"
+support_dir() = joinpath(data_home(), APP_NAME)
+data_home() = Sys.isapple() ? joinpath(homedir(), "Library", "Application Support") :
+              Sys.iswindows() ? get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local")) :
+              startswith(get(ENV, "XDG_DATA_HOME", ""), '/') ? ENV["XDG_DATA_HOME"] : joinpath(homedir(), ".local", "share")
+
+"""
+Ladder's folder for what it can make again, like the small pictures of videos:
+in Library/Caches on macOS, in the folder of its data on Windows, and in
+~/.cache on Linux
+"""
+caches_dir() = Sys.isapple() ? joinpath(homedir(), "Library", "Caches", APP_NAME) :
+               Sys.iswindows() ? joinpath(support_dir(), "Caches") :
+               joinpath(startswith(get(ENV, "XDG_CACHE_HOME", ""), '/') ? ENV["XDG_CACHE_HOME"] : joinpath(homedir(), ".cache"), APP_NAME)
 
 "Names of all Bootstrap SVG icons in UI.jl's Icons folder, excluding the combined sprite sheet"
 bundled_icons(dir::AbstractString) =

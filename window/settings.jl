@@ -20,6 +20,7 @@
 @use "../blocks/sleep" BLOCK_STARTS start_name start_named blocks_start!
 @use "../folders/folder_theme" theme_here!
 @use "../notices" => Notices
+@use "../app/facts" support_dir
 
 export adopt_settings!, pages_dir, settings_dir, show_settings!,
        share_settings!, Setting, SETTINGS, SHARED, FOLLOWED, HIDINGS, on_unless_false, off_unless_true,
@@ -368,8 +369,19 @@ end
 # name, so the settings and the Welcome pages stay. A folder that has the new
 # name already stays as it is, and so does the old one.
 
-"Give the app's folders in `home`'s Library the name Ladder, if they still have the old name Kaydown"
-move_old_folders!(home=homedir()) =
+# On Windows, versions up to 0.12 kept some files in a folder called Library, as on
+# a Mac. They go to the folder that has the rest.
+
+"""
+Give the app's folders in `home`'s Library the name Ladder, if they still have
+the old name Kaydown. On Windows, move Ladder's files out of Library.
+"""
+move_old_folders!(home=homedir(); windows::Bool=Sys.iswindows(), support=support_dir()) = begin
+  if windows
+    leave_library!(joinpath(home, "Library", "Application Support", "Ladder"), support)
+    leave_library!(joinpath(home, "Library", "Caches", "Ladder"), joinpath(support, "Caches"))
+    return
+  end
   for parts in (("Application Support",), ("Caches",))
     old, new = joinpath(home, "Library", parts..., "Kaydown"), joinpath(home, "Library", parts..., "Ladder")
     (isdir(old) && !ispath(new)) || continue
@@ -379,6 +391,27 @@ move_old_folders!(home=homedir()) =
       @warn "Ladder couldn't give its folder its new name" old new exception=err
     end
   end
+end
+
+"Move each file and folder in `old` to `new`, unless `new` has one of that name"
+leave_library!(old, new) = begin
+  isdir(old) || return
+  for name in readdir(old)
+    from, to = joinpath(old, name), joinpath(new, name)
+    ispath(to) && continue
+    try
+      mkpath(new)
+      mv(from, to)
+    catch err
+      @warn "Ladder couldn't move its file to its new folder" from to exception=err
+    end
+  end
+  # The empty folders go too, up to Library itself. One that has something in it stays.
+  for dir in (old, dirname(old), dirname(dirname(old)))
+    isempty(readdir(dir)) || break
+    try rm(dir) catch; break end
+  end
+end
 
 """
 Give the other windows the settings of `e`, and write them to their file if

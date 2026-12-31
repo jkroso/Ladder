@@ -37,6 +37,7 @@
 @use "../blocks/live_view" exports...
 @use "./email_view" exports...
 @use "../blocks/csv_view" celltext
+@use "../app/facts" caches_dir
 @use "../window/showed_before" in_tab!
 
 export Picture, own_width, pictures_dir, picture_item, image_header_size, decode_imageio_bgra,
@@ -85,7 +86,7 @@ onkey(p::Picture, ev::KeyPress{Keys.mouse_left}) = begin
   click_page!(p, ev)
 end
 
-pictures_dir() = joinpath(homedir(), "Library", "Caches", "Ladder", "pictures")
+pictures_dir() = joinpath(caches_dir(), "pictures")
 
 """
 The file that holds the picture at the web address `url`. It's nothing while

@@ -38,6 +38,7 @@
 @use "../files/database" => Databases
 @use "../base" exports...
 @use "./json_view" exports...
+@use "../app/facts" caches_dir
 @use "./schedule_view" exports...
 
 export LOAD_CACHE, LOAD_WAIT, load_dir, load_stem, load_copy, isload_copy, load_url, load_key,
@@ -53,7 +54,7 @@ const LOAD_CACHE = Ref("")   # the folder a test keeps the copies in, in place o
 const LOAD_WAIT = 1.0        # seconds that a new address has to stay the same before the server is asked
 
 "The folder that keeps a copy of the rows that each address last gave"
-load_dir() = isempty(LOAD_CACHE[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "loads") : LOAD_CACHE[]
+load_dir() = isempty(LOAD_CACHE[]) ? joinpath(caches_dir(), "loads") : LOAD_CACHE[]
 
 "The start of the path of the copy of what `url` gave. One address always has the same one."
 load_stem(url) = joinpath(load_dir(), string(hash(String(strip(url))), base=16))

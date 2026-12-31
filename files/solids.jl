@@ -23,6 +23,7 @@
 
 @use "github.com/jkroso/UI.jl" STLViewer Mesh show!
 @use "../cad/engine" program
+@use "../app/facts" caches_dir
 @use SHA: sha1
 
 export SolidModel, solid_state, solid!, solid_made, solid_folder, MOST_SOLIDS
@@ -57,7 +58,7 @@ const MOST_SOLIDS = 200
 const FOLDER = Ref("")
 
 "The folder where Ladder keeps the models that SolidCraft made"
-solid_folder() = isempty(FOLDER[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "solids") : FOLDER[]
+solid_folder() = isempty(FOLDER[]) ? joinpath(caches_dir(), "solids") : FOLDER[]
 
 "Where the model of the file at `path`, as it is now, goes"
 model_path(path) = begin

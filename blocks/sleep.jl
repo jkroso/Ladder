@@ -54,6 +54,7 @@
 @use SHA: sha1
 @use Colors: RGBA
 @use "github.com/jkroso/JSON.jl" => JSON
+@use "../app/facts" caches_dir
 @use "../base" exports...
 
 export SleepView, Sleeper, SLEEP_FOLDER, BLOCK_STARTS, start_name, start_named, blocks_start!,
@@ -79,7 +80,7 @@ blocks_start!(e, how::Symbol) = (how in first.(BLOCK_STARTS) && (e.blocks_start 
 "A folder for the notes and pictures, in place of Ladder's cache folder. A test names one of its own."
 const SLEEP_FOLDER = Ref("")
 
-sleep_folder() = isempty(SLEEP_FOLDER[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "blocks") : SLEEP_FOLDER[]
+sleep_folder() = isempty(SLEEP_FOLDER[]) ? joinpath(caches_dir(), "blocks") : SLEEP_FOLDER[]
 
 "The most notes that the folder keeps. The oldest go first, with their pictures."
 const MOST = 400

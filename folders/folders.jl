@@ -21,6 +21,7 @@
 # ignored file or folder, so the Finder and the other apps still show it.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use "../app/facts" support_dir
 @use FileWatching
 
 "Order names case-insensitively, folding each name only once. Ties keep their original order."
@@ -35,7 +36,7 @@ const FILE = Ref("")
 The path of the file that keeps the favourites. It's called `home`, since the
 home folder's page showed the favourites when the file was first written.
 """
-file() = isempty(FILE[]) ? joinpath(homedir(), "Library", "Application Support", "Ladder", "home") : FILE[]
+file() = isempty(FILE[]) ? joinpath(support_dir(), "home") : FILE[]
 
 """
 What the file keeps: the favourite folders in their order, and the files and

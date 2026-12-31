@@ -4,6 +4,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe hide_titlebar! place_window_buttons!
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "../base" exports...
+@use "../app/facts" support_dir
 @use "../cad/design_view" exports...
 @use "./showed_before" exports...
 @use "../page/copied_blocks" exports...
@@ -42,7 +43,7 @@ The file that keeps where Ladder was when it last quit. Its path is worked out
 at each use, and not once into `PLACE_FILE`: a built app would keep the home
 folder of the Mac that built it.
 """
-place_file() = isempty(PLACE_FILE[]) ? joinpath(homedir(), "Library", "Application Support", "Ladder", "place") : PLACE_FILE[]
+place_file() = isempty(PLACE_FILE[]) ? joinpath(support_dir(), "place") : PLACE_FILE[]
 
 "The last window that was in front, or nothing"
 const LAST_FRONT = Ref{Any}(nothing)

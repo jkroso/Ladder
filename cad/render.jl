@@ -35,6 +35,7 @@
 @use "./design" => Designs
 @use "./trace" => Tracer
 @use "github.com/jkroso/JSON.jl" => JSON
+@use "../app/facts" caches_dir
 @use SHA: sha1
 
 export start, tick!, settle!, close!, bodies, Live, step!, busy, model_path, cached, picture_path, listed, model_names, fits, STUDIO_VERSION, RAYS, remember!, recall, expire_parts!, design_materials
@@ -51,7 +52,7 @@ const RAYS = 512
 const FOLDER = Ref("")
 
 "The folder where Ladder keeps the pictures that it rendered, and the bodies that SolidCraft wrote for them"
-folder() = isempty(FOLDER[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "renders") : FOLDER[]
+folder() = isempty(FOLDER[]) ? joinpath(caches_dir(), "renders") : FOLDER[]
 
 "The most pictures that the cache folder keeps. The oldest go first."
 const MOST = 300

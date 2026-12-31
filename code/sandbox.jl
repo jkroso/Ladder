@@ -15,6 +15,7 @@
 @use "./guard" => Guard
 @use "../base" exports...
 @use "../files/remote_page" exports...
+@use "../app/facts" caches_dir
 @use "../agent/kinds" kind_command agent_kind
 
 export ASKING_AGENT, PACKAGE_AGENT, PACKAGE_ASKER, PACKAGE_CHECKS, PACKAGE_DOWNLOADER,
@@ -277,7 +278,7 @@ const PACKAGE_READER = Ref{Any}(nothing)
 package_repo(a::Guard.Action) = (m = match(r"^package github\.com/([^/\s]+/[^/\s]+)$", a.key); m === nothing ? nothing : String(m[1]))
 
 "The folder that Ladder downloads packages to for an agent to read"
-package_checks_dir() = joinpath(homedir(), "Library", "Caches", "Ladder", "package checks")
+package_checks_dir() = joinpath(caches_dir(), "package checks")
 
 "The words that an agent is given to read the package `repo`, which a page of `site` wants to load"
 package_prompt(repo::AbstractString, site::AbstractString) =

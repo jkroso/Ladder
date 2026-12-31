@@ -26,6 +26,7 @@
 @use "github.com/jkroso/JSON.jl/read"
 @use Dates: Date
 @use "github.com/jkroso/UI.jl/Interface/Web/fetch" => Webfetch
+@use "./app/facts" caches_dir
 @use "./shared" SUMS_AGAIN STARTUP_WAKE
 
 "The address that gives the European Central Bank's latest rates"
@@ -38,7 +39,7 @@ const AGAIN = Ref(30.0)
 
 "The file that keeps the site's last answer, or \"\" for the one in ~/Library/Caches/Ladder"
 const FILE = Ref("")
-file() = isempty(FILE[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "rates.json") : FILE[]
+file() = isempty(FILE[]) ? joinpath(caches_dir(), "rates.json") : FILE[]
 
 "How much of each currency one euro buys, on the bank's `day`"
 struct Rates

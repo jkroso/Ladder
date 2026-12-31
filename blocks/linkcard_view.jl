@@ -30,6 +30,7 @@
 @use "./linkcard" => Cards
 @use "../files/eml" => Eml
 @use Colors: RGBA
+@use "../app/facts" caches_dir
 @use "../base" exports...
 
 export BROWSER, cards_dir, LinkCard, CARD_TITLE, CARD_WORDS, CARD_SOURCE, CARD_LINE, CARD_PAD, card_tall,
@@ -41,7 +42,7 @@ push!(BLOCK_ICONS, "globe")
 const BROWSER = Ref{Function}(open_url)
 
 "The folder that keeps what the cards read from the web, and their pictures"
-cards_dir() = isempty(MEDIA_CACHE[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "cards") : joinpath(MEDIA_CACHE[], "cards")
+cards_dir() = isempty(MEDIA_CACHE[]) ? joinpath(caches_dir(), "cards") : joinpath(MEDIA_CACHE[], "cards")
 
 "A card that a line of the page shows: what the web page at the line's address says of itself"
 @def mutable struct LinkCard <: SemanticUI

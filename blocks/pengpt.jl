@@ -10,6 +10,7 @@
 @use "github.com/jkroso/JSON.jl" => JSON
 @use Downloads
 @use LinearAlgebra: mul!
+@use "../app/facts" caches_dir
 @use Random: MersenneTwister
 
 export PenModel, load_pen, pen_model_path, writers_list, generate_handwriting,
@@ -25,7 +26,7 @@ const RELEASE = "models-2026-11-16"
 const MAX_FORMAT = 2
 
 const MODEL_DIR = Ref("")
-model_dir() = isempty(MODEL_DIR[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "models", "pengpt") : MODEL_DIR[]
+model_dir() = isempty(MODEL_DIR[]) ? joinpath(caches_dir(), "models", "pengpt") : MODEL_DIR[]
 pen_model_path(name::AbstractString="hand.npz") = joinpath(model_dir(), String(name))
 
 # --- Pure-Julia .npy and .npz reader -------------------------------------------------

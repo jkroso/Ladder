@@ -8,6 +8,7 @@
 # needed and kept in the Mac's caches under a name that changes when its source
 # changes.
 
+@use "./app/facts" caches_dir
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 
 const RETRY = 60   # seconds after a helper fails before Ladder runs it again
@@ -16,7 +17,7 @@ const RETRY = 60   # seconds after a helper fails before Ladder runs it again
 target() = "$(Sys.ARCH == :aarch64 ? "arm64" : "x86_64")-apple-macos26.0"
 
 "The folder of the Mac's caches that keeps programs compiled from Swift source"
-programs() = joinpath(homedir(), "Library", "Caches", "Ladder")
+programs() = caches_dir()
 
 "The program called `name` in the Ladder app, or nothing when Ladder runs from its source"
 bundled(name::AbstractString) = begin

@@ -10,6 +10,7 @@
 #     reading()        # how many pictures still wait
 #     version[]        # grows each time a picture has been read
 
+@use "../app/facts" caches_dir
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg get_value nsstring jstring with_pool
 
 const Object = Ptr{Cvoid}
@@ -46,7 +47,7 @@ const reader = Ref{Function}(read_words)
 "The file that keeps the words of each picture, in the home folder of whoever runs Ladder. A test names one of its own."
 const words_file = Ref("")
 "The file that keeps the words of each picture when nothing else is named"
-usual_words_file() = joinpath(homedir(), "Library", "Caches", "Ladder", "picture-words.tsv")
+usual_words_file() = joinpath(caches_dir(), "picture-words.tsv")
 
 const words_lock = ReentrantLock()
 "The words of each picture that was read, in small letters, by its path, with when its file had changed"

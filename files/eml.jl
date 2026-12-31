@@ -18,6 +18,7 @@
 # work of code that the startup page loads.
 
 @use "./mime" message page addresses webpage headers oneline unworded
+@use "../app/facts" caches_dir
 @use "../markdown" front_matter
 
 "True for the name of a file that holds an email as a server sends one"
@@ -53,7 +54,7 @@ written(people) = join((isempty(strip(name)) ? address : occursin(r"[,<>\"]", na
 
 "The folder that holds the files of the emails that were opened, like a PDF that came with one. A test names a folder of its own in `CACHE`."
 const CACHE = Ref("")
-cache() = isempty(CACHE[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "email") : CACHE[]
+cache() = isempty(CACHE[]) ? joinpath(caches_dir(), "email") : CACHE[]
 
 "The folder of Ladder's cache that keeps the files that came with the email at `path`"
 attachments(path) = joinpath(cache(), string(hash(abspath(path)), base=16))
