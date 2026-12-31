@@ -810,6 +810,17 @@ shows no file and no tab is open.
 """
 close_file_or_window!(e, w) = (nofile(e) && isempty(tabs(e)) && !new_tab(e)) ? (closes!(e, w) && close(w)) : close_file!(e)
 
+"""
+What Ctrl+Q does on Windows and Linux: close each window, after it has asked
+about changes that aren't saved. Ladder quits when its last window closes. On a
+Mac, ⌘Q is in the menu of the app, and macOS asks MiniFB, which does the same.
+"""
+close_windows!() =
+  for e in copy(editors)
+    w = window_of(e)
+    w === nothing || closes!(e, w) && close(w)
+  end
+
 # --- the whole window ---------------------------------------------------------------------
 
 "Number of built-in FRAME_TICKS registered at startup; extra hooks bypass the stationary Editor fast path."

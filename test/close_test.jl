@@ -218,3 +218,16 @@ end
   @test K.closes!(e, w)
   close(w)
 end
+
+@testset "quitting closes each window, and one with changes asks and stays" begin
+  e, w, folder = window("a.md")
+  e2, w2, _ = window("b.md")
+  e.autosave = e2.autosave = false
+  type!(e2, w2, "New ")
+  # On a Mac, ⌘Q is the app's own menu's, so no command of a window has it
+  Sys.isapple() ? K.close_windows!() : key(w, Keys.q, Keys.ctrl)
+  @test !(e in K.editors) && e2 in K.editors
+  @test asked(w2) !== nothing
+  @test Sys.isapple() == !haskey(K.COMMANDS, :quit)
+  close(w2)
+end

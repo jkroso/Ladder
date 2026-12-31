@@ -39,7 +39,7 @@ export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_
        command_focus, copied!, mark_chips, mark_preview, text_width, code_module!, page_value,
        page_code, show_opened!, toast!, untoast!, news!, part_page, site_code_changed!, go_heading!, known_lang,
        reset_module!, bar_parts, bar_sliding, bar_top, blank_editor, block, callable_methods,
-       close_file!, close_file_or_window!, code_module, delete_lines!, directory, ended_rename!,
+       close_file!, close_file_or_window!, close_windows!, code_module, delete_lines!, directory, ended_rename!,
        enter_part!, file_tree, file_tree_view, fill_selection, fill_tree!, find!, finder_key!, folder_trail,
        inside_path, issettings, ladder_runs, load_settings!, mark, mark_pointed,
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
@@ -906,6 +906,9 @@ function close_file! end
 
 "What ⌘W does: close the file that the window shows, or the window when it shows a page of the settings, or no file and no tab is open."
 function close_file_or_window! end
+
+"Quit Ladder: close every window that has nothing to ask first. A window with changes that aren't saved asks, and stays."
+function close_windows! end
 
 "A new module for the code of the startup page, or of a folder's page, at `path`."
 function code_module end

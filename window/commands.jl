@@ -862,6 +862,8 @@ const COMMAND_GROUPS = with_added([
     Command(:export, "Export the page as HTML", :window, "cmd+shift+e", (e, w, _) -> export_html!(e, w)),
     Command(:slides, "Show the page as slides, or as a page again", :window, "ctrl+cmd+shift+p", (e, w, _) -> slides!(e)),
     Command(:close, "Close the file, or the window when it shows no file", :window, "cmd+w", (e, w, _) -> close_file_or_window!(e, w)),
+    # On a Mac, it's in the menu of the app
+    (Sys.isapple() ? () : (Command(:quit, "Quit Ladder", :window, "cmd+q", (e, w, _) -> close_windows!()),))...,
     Command(:settings, "Show or hide the settings", :window, "cmd+comma", (e, w, _) -> toggle_settings!(e)),
     Command(:sidebar, key_tip("Show or hide the sidebar, or with the right ⌘ key the panel at the right, or with both ⌘ keys the two"), :window, "cmd+backslash", (e, w, _) -> side_key!(e, w)),
     Command(:sidebar_keys, "Give the sidebar the keyboard", :window, "cmd+shift+backslash", (e, w, _) -> focus_panel!(e)),
