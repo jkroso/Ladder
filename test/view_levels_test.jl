@@ -134,6 +134,8 @@ end
   at((r.left + r.width / 2, r.top + r.height / 2)); frames()
   l = e.nodes[:side_ladder]
   @test l.of === v1 && length(l.rungs) == 3
+  # The page goes to the window's edge, so the small ladder is all on it, with no strip under it
+  @test !l.past && all(c -> c.name != "Small strip", describe(l).children)
   # The mouse over the small ladder opens it. A click on the middle rung shows the file's lines.
   at(l); sleep(2K.OPENS_IN); frames()
   @test l.open
@@ -145,3 +147,55 @@ end
 end
 
 close(w)
+
+# Beside an agent, the page is on a card with little room at the right of its text: less than a ladder needs.
+# The buttons beside a block go over the card's edge there, and the ladder is under them, not over the block.
+@testset "the ladder is under the buttons beside a block of a page on a card" begin
+  K.SESSION_COMMAND[] = `sh -c 'cat > /dev/null'`   # a program that stays and says nothing
+  write(page, "# Shapes\n\n```view\nplan.shapes\n```\n\nWords under it.\n")
+  e2 = K.build_editor(page)
+  w2 = Window(e2, size=(1800px, 1000px))
+  w2.focus = e2
+  d = drive(w2, frames=3, latest=true)
+  try
+    d.frames()
+    K.agent_mode(e2) || K.agent_mode!(e2)
+    d.frames()
+    v = e2.nodes[(:block, "view", page, 1)]
+    e2.buf.caret = e2.buf.anchor = (1, 0)
+    for outline in (true, false)
+      K.right_on(e2) == outline || K.toggle_right!(e2)
+      d.at((5, 300)); sleep(2K.OPENS_IN); d.frames()
+      f = K.fills(e2)[objectid(v)]
+      card = rect(K.node!(K.Page, e2, :page))
+      # The card has less room beside the block than the ladder needs
+      @test rect(f).left + rect(f).width + K.LADDER_OUT + K.FILL_SIDE > card.left + card.width
+      d.at(middle(rect(f))); d.frames()
+      l = e2.nodes[:side_ladder]
+      last_button = rect(K.fill_buttons(f)[end])
+      @test l.of === v && !l.open
+      @test rect(l).left == last_button.left
+      @test rect(l).top == last_button.top + last_button.height + K.FILL_GAP
+      # The card's edge runs through the small ladder, so it has a strip under it, as the open one has
+      @test l.past && describe(l).children[1].name == "Small strip"
+      # The part of the ladder that's past the card's edge opens it too
+      r = rect(l)
+      past = (r.left + r.width - 2px, r.top + r.height / 2)
+      @test past[1] > card.left + card.width
+      d.at(past); sleep(2K.OPENS_IN); d.frames()
+      @test l.of === v && l.open
+      # Its tags are over the outline, and at its left where the window ends beside the card
+      @test l.left == !outline
+      tag = l.rungs[2].tags[1]
+      d.at(middle(rect(tag))); d.frames()
+      @test l.open
+      d.click(middle(rect(tag))); d.frames()
+      @test K.level(v) == 2
+      K.level!(v, 3); d.frames()
+    end
+  finally
+    K.agent_mode(e2) && K.agent_mode!(e2)
+    close(w2)
+    K.SESSION_COMMAND[] = nothing
+  end
+end

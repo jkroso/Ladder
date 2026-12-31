@@ -24,7 +24,9 @@
 #
 # Where the window has no room for the tags at the right of the ladder, they
 # are at its left, over the block. In a window with no room at the right of
-# the block at all, the ladder is in the block's top right corner.
+# the block at all, the ladder is in the block's top right corner. The room is
+# the window's, not the page's: beside an agent the page is on a card, and the
+# ladder goes over the card's edge, as the buttons beside a picture do.
 #
 # While the page shows the lines of a block as they're written, a button is
 # over the ladder, where a block that shows what its lines make has the button
@@ -57,7 +59,7 @@ export SideLadder, SideRung, SideTag, LADDER_OUT, laddered, ladder_over, block_b
        LinesFill, LinesBack, fills_lines, lines_back_over, widens_code
 
 const LADDER_OUT = FILL_OUT   # between a block's right edge and its ladder: the marks round a selected block are in that room, and the buttons over the ladder are as far out
-const LADDER_IN = 4px     # between the ladder and the edge of the page, and of the block where the ladder is in the block's corner
+const LADDER_IN = 4px     # between the ladder and the edge of the window, and of the block where the ladder is in the block's corner
 const SIDE_W = FILL_SIDE   # how wide the ladder's strip is: as wide as the buttons over it that make a picture fill the window
 const SMALL_PAD = 4px     # the room over and under the rails of the small ladder, which the mouse can open it from too
 
@@ -69,7 +71,8 @@ const SMALL_PAD = 4px     # the room over and under the rails of the small ladde
   open::Bool = false           # the mouse is over it, so it's open, or opening, with its tags
   since::Float64 = 0.0         # when it started to open or to close
   from::Float64 = 0.0          # how far open it was then, from 0 to 1: see `openness`
-  left::Bool = false           # its tags are at the left of its rungs, where the page has no room at the right
+  left::Bool = false           # its tags are at the left of its rungs, where the window has no room at the right
+  past::Bool = false           # it's over the edge of the card that the page is on, so the small ladder has a strip under it too
   at::Any = nothing            # where the block was when the ladder was put beside it
   fills::Bool = false          # the page shows the block's lines, and they can fill the window: a button is over the ladder
   fill::Any = nothing          # that button, its LinesFill, once it has shown
@@ -142,15 +145,14 @@ line_under(e, y) = begin
 end
 
 """
-Where the ladder of a block at `r` goes, as `(left, top, inside)`, on a page
-that's at `page` in the window, for a ladder that's `tall`. It's beside the
-block's right edge, level with its top. While the block's top is under the
-top bar, the ladder stays in sight under the bar, for as long as the block
-has room for it. On a page with no room at the right of the block, it's
-`inside`: in the block's top right corner. `fills` and `wides` say which
-buttons are over it: see `SideLadder`.
+Where the ladder of a block at `r` goes, as `(left, top, inside)`, for a
+ladder that's `tall`. It's beside the block's right edge, level with its top.
+While the block's top is under the top bar, the ladder stays in sight under
+the bar, for as long as the block has room for it. In a window with no room
+at the right of the block, it's `inside`: in the block's top right corner.
+`fills` and `wides` say which buttons are over it: see `SideLadder`.
 """
-ladder_spot(e, r, page, tall, fills=false, wides=false) = begin
+ladder_spot(e, r, tall, fills=false, wides=false) = begin
   top = max(r.top, min(above_page(e) + LADDER_IN, r.top + r.height - tall))
   left = r.left + r.width + LADDER_OUT
   # A block whose picture has buttons beside it, like a `view` block, has the ladder under them, in line with them
@@ -163,7 +165,8 @@ ladder_spot(e, r, page, tall, fills=false, wides=false) = begin
     spot[1] > r.left + r.width / 2 && (under === nothing || low > under[2]) && (under = (spot[1], low))
   end
   under === nothing || ((left, top) = (under[1], max(top, under[2] + FILL_GAP)))
-  left + SIDE_W + LADDER_IN <= page.left + page.width && return (left, top, false)
+  # The window's edge is the limit, as it is for those buttons: see `fill_spot`. The page's card, beside an agent, ends before it.
+  left + SIDE_W + LADDER_IN <= window_size(e)[1] && return (left, top, false)
   (r.left + r.width - SIDE_W - LADDER_IN, top + LADDER_IN, true)
 end
 
@@ -209,16 +212,16 @@ small_tall(@nospecialize(v)) = (RUNGS - 1) * RUNG_GAP + 2RAIL_END + 2SMALL_PAD
 Where the ladder `l` of a block at `r` is in the window, as a rectangle, with
 `open` saying whether it's open, with its tags. Shut, it's the small ladder,
 at the top of the room that it opens into. The tags are at the right of its
-rungs where the page has room for them, and at the left where it has none.
+rungs where the window has room for them, and at the left where it has none.
 Sets which side that is.
 """
-ladder_box(e, l::SideLadder, r, page, open) = begin
+ladder_box(e, l::SideLadder, r, open) = begin
   v = l.of
   tall = length(levels(v)) * LEVEL_ROW_H
-  left, top, inside = ladder_spot(e, r, page, tall, l.fills, l.wides)
+  left, top, inside = ladder_spot(e, r, tall, l.fills, l.wides)
   open || return (left=left, top=top, width=SIDE_W, height=small_tall(v))
   wide = tags_wide(v)
-  l.left = inside || left + SIDE_W + wide + LADDER_IN > page.left + page.width
+  l.left = inside || left + SIDE_W + wide + LADDER_IN > window_size(e)[1]
   (left=l.left ? left - wide : left, top=top, width=SIDE_W + wide, height=tall)
 end
 
@@ -294,11 +297,13 @@ ladder_over(e) = begin
   win === nothing && return gone!(l)
   page = rect(node!(Page, e, :page))
   page === nothing && return gone!(l)
-  # The page's room goes under the panel at the right, like the outline. A ladder with no other room is over that panel's edge:
-  # in the block's corner, it would cover what the block has there, like the button that runs a `check` block again.
+  # A ladder with no other room is over the edge of the panel at the right, like the outline: in the block's corner, it would cover
+  # what the block has there, like the button that runs a `check` block again. So the mouse can be anywhere from the page's left to
+  # the window's right edge. The page's room goes under that panel, but beside an agent it's a card that ends before it.
   x, y = num(win.mouse[1]), num(win.mouse[2])
-  # A mouse over the top bar, or out of the page, is over no block, but a ladder that's going up into the small one still goes up
-  inpage = holds_place(page, x, y) && y >= num(above_page(e))
+  # A mouse over the top bar, or out of that room, is over no block, but a ladder that's going up into the small one still goes up
+  room = (left=page.left, top=page.top, width=max(page.width, window_size(e)[1] - page.left), height=page.height)
+  inpage = holds_place(room, x, y) && y >= num(above_page(e))
   going = nothing
   # The block that has the ladder keeps it while the mouse is over the ladder, which can reach under a short block. Any other mouse is asked for the block under it.
   for i in (was === nothing ? 0 : line, inpage ? line_under(e, y) : 0)
@@ -312,12 +317,13 @@ ladder_over(e) = begin
     l.wides = l.fills && widens_code(e, (s, t))
     # The ladder of another block starts small
     v === was || ((l.open, l.from, l.since) = (false, 0.0, 0.0))
-    shut = ladder_box(e, l, r, page, false)
+    shut = ladder_box(e, l, r, false)
+    l.past = shut.left + shut.width > page.left + page.width
     # It opens when the mouse comes over the small ladder, and stays open while the mouse is over its rows or its tags
-    open = inpage && (holds_place(shut, x, y) || (l.open && holds_place(ladder_box(e, l, r, page, true), x, y)))
+    open = inpage && (holds_place(shut, x, y) || (l.open && holds_place(ladder_box(e, l, r, true), x, y)))
     # It opens or shuts from as far open as it is, so a mouse that comes back while it shuts opens it again from there
     open == l.open || ((l.from, l.since, l.open) = (now, time(), open))
-    box = openness(l) > 0 ? ladder_box(e, l, r, page, true) : shut
+    box = openness(l) > 0 ? ladder_box(e, l, r, true) : shut
     # The rows of the window that the block is in, from the block to the far side of its ladder
     left = min(r.left, box.left)
     rows = (left=left, top=r.top, width=max(r.left + r.width, box.left + box.width) - left, height=r.height)
@@ -440,7 +446,7 @@ describe(l::SideLadder) = begin
   length(l.rungs) == n || (l.rungs = Any[own!(l, SideRung(level=i)) for i in 1:n])
   time() - l.since < OPENS_IN && redraw_in!(l, 1/60)
   k = openness(l)
-  k > 0 || return small_ladder(v)
+  k > 0 || return small_ladder(v, l.past)
   full = n * LEVEL_ROW_H
   wide = SIDE_W + tags_wide(v)
   # It drops down from the small ladder, so its top stays where the small ladder's is
@@ -467,13 +473,16 @@ level that the block shows at is in the accent colour and 2 high, as the
 coloured rungs of the other ladders are. It's as far down the ladder as the
 level's row is down the open ladder, as in the top bar: see `level_rung`. The
 top rung is the highest level's, and it's coloured too, as the block's level
-is always one of its own.
+is always one of its own. With `strip`, it's on a strip like the open
+ladder's: over the edge of the page's card, the card's line runs through it,
+and a rail on that line would be lost.
 """
-small_ladder(@nospecialize(v)) = begin
+small_ladder(@nospecialize(v), strip=false) = begin
   now = level_rung(v)
   rung(r) = Box(width(8px), height(r == now ? 2px : 1px), offset_y=(r - (RUNGS + 1) ÷ 2) * RUNG_GAP, name=r == now ? "Rung" : "",
                 background(r == now ? colours.accent : colours.faint))
   Stack(width(SIDE_W), height(small_tall(v)), Alignment.Center, name="Small ladder",
+    (strip ? (Box(width(SIDE_W), height(small_tall(v)), radius(6px), background(colours.float), border(1px, :solid, colours.line), name="Small strip"),) : ())...,
     Box(width(SIDE_W), height((RUNGS - 1) * RUNG_GAP + 2RAIL_END), rails(colours.faint, SIDE_W)),
     (rung(r) for r in 1:RUNGS)...)
 end
