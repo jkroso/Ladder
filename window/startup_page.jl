@@ -627,7 +627,8 @@ const KNOWN_EXTENSIONS = (
   ExtensionChoice("Dyad.lad", "github.com/jkroso/Dyad.lad", "physical system schematics & simulation"),
   ExtensionChoice("WireViz.lad", "github.com/jkroso/WireViz.lad", "wire harnesses, pinouts & cut-list BOMs"),
   ExtensionChoice("Wave.lad", "github.com/jkroso/Wave.lad", "digital timing diagrams, VCD/FST waveforms & bus decoding"),
-  ExtensionChoice("GCode.lad", "github.com/jkroso/GCode.lad", "3D print & CNC toolpaths, DXF editor & 2D CAM"),
+  ExtensionChoice("GCode.lad", "github.com/jkroso/GCode.lad", "3D print & CNC toolpaths, and the cuts of a DXF drawing"),
+  ExtensionChoice("DXF.lad", "github.com/jkroso/DXF.lad", "see, change, dimension and print DXF drawings"),
 )
 
 "True when the extension repository `spec` (`github.com/user/repo`) is already in `Kip.repos`."
