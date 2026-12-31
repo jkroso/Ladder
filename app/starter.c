@@ -7,15 +7,77 @@
 //
 // The app has Julia's own starter too, as ../bin/julia. Julia runs that one, with the same image,
 // each time it compiles a cache of a package.
-#ifdef _WIN32
-#include <windows.h>
+// Off a Mac it has one more job. `ladder --join <socket>` joins what it's given and what it writes to a
+// socket of a Ladder that's open, or to a pipe on Windows. An agent's program starts it that way to reach
+// the tool that Ladder gives it: see agent/repl.jl. A Mac has a program of its own for that.
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
 extern int jl_load_repl(int argc, char *argv[]);
 
+// Start Julia with the image at `image`, and give the app all that this program was given
+static int start(int argc, char *argv[], char *image) {
+  char **args = calloc(argc + 8, sizeof(char *));
+  int n = 0;
+  args[n++] = argv[0];
+  args[n++] = "-J";
+  args[n++] = image;
+#ifdef THREADS
+  // LADDER_THREADS changes how many threads the app has, for a computer that has trouble with more than one
+  static char threads[64];
+  const char *wanted = getenv("LADDER_THREADS");
+  snprintf(threads, sizeof threads, "--threads=%s", wanted && *wanted ? wanted : THREADS);
+  args[n++] = threads;
+#endif
+  /* The app must not run ~/.julia/config/startup.jl: that file is for the person's own Julia, and an error in it stops the app */
+  args[n++] = "--startup-file=no";
+  args[n++] = "-e";
+  args[n++] = "";
+  args[n++] = "--";
+  for (int i = 1; i < argc; i++) args[n++] = argv[i];
+  return jl_load_repl(n, args);
+}
+
+#ifdef _WIN32
+#include <windows.h>
+
+static HANDLE joined;
+
+// Send all that `from` gives to `to`. One of them is the pipe, which reads and writes at the same time.
+static void pass(HANDLE from, HANDLE to) {
+  char bytes[65536];
+  OVERLAPPED reading = {0}, writing = {0};
+  reading.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+  writing.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+  for (;;) {
+    DWORD n = 0;
+    BOOL ok = ReadFile(from, bytes, sizeof bytes, &n, from == joined ? &reading : NULL);
+    if (!ok && GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(from, &reading, &n, TRUE);
+    if (!ok || n == 0) return;
+    for (DWORD at = 0; at < n;) {
+      DWORD m = 0;
+      ok = WriteFile(to, bytes + at, n - at, &m, to == joined ? &writing : NULL);
+      if (!ok && GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(to, &writing, &m, TRUE);
+      if (!ok || m == 0) return;
+      at += m;
+    }
+  }
+}
+static DWORD WINAPI send_input(LPVOID nothing) {
+  pass(GetStdHandle(STD_INPUT_HANDLE), joined);
+  ExitProcess(0);   // the agent's program has closed it, so there's nobody to answer
+}
+static int join(const char *path) {
+  joined = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+  if (joined == INVALID_HANDLE_VALUE) return 1;
+  CreateThread(NULL, 0, send_input, NULL, 0, NULL);
+  pass(joined, GetStdHandle(STD_OUTPUT_HANDLE));
+  return 0;
+}
+
 int main(int argc, char *argv[]) {
+  if (argc == 3 && strcmp(argv[1], "--join") == 0) return join(argv[2]);
   char exe[MAX_PATH], image[MAX_PATH];
   DWORD len = GetModuleFileNameA(NULL, exe, MAX_PATH);
   if (len == 0 || len >= MAX_PATH) {
@@ -26,53 +88,60 @@ int main(int argc, char *argv[]) {
   if (!slash) slash = strrchr(exe, '/');
   if (slash) *slash = '\0';
   snprintf(image, sizeof image, "%s\\" IMAGE, exe);
-  char **args = calloc(argc + 8, sizeof(char *));
-  int n = 0;
-  args[n++] = argv[0];
-  args[n++] = "-J";
-  args[n++] = image;
-#ifdef THREADS
-  args[n++] = "--threads=" THREADS;
-#endif
-  /* The app must not run ~/.julia/config/startup.jl: that file is for the person's own Julia, and an error in it stops the app */
-  args[n++] = "--startup-file=no";
-  args[n++] = "-e";
-  args[n++] = "";
-  args[n++] = "--";
-  for (int i = 1; i < argc; i++) args[n++] = argv[i];
-  return jl_load_repl(n, args);
+  return start(argc, argv, image);
 }
 #else
-#include <mach-o/dyld.h>
 #include <limits.h>
-#include <stdlib.h>
-#include <stdio.h>
 #include <libgen.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#else
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
-extern int jl_load_repl(int argc, char *argv[]);
+static int pass(int from, int to) {
+  char bytes[65536];
+  ssize_t n = read(from, bytes, sizeof bytes);
+  if (n <= 0) return 0;
+  for (ssize_t at = 0; at < n;) {
+    ssize_t m = write(to, bytes + at, n - at);
+    if (m <= 0) return 0;
+    at += m;
+  }
+  return 1;
+}
+static int join(const char *path) {
+  struct sockaddr_un place = {.sun_family = AF_UNIX};
+  if (strlen(path) >= sizeof place.sun_path) return 1;
+  strcpy(place.sun_path, path);
+  int joined = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (joined < 0 || connect(joined, (struct sockaddr *)&place, sizeof place) != 0) return 1;
+  struct pollfd both[2] = {{0, POLLIN, 0}, {joined, POLLIN, 0}};
+  while (poll(both, 2, -1) > 0) {
+    if (both[0].revents && !pass(0, joined)) return 0;
+    if (both[1].revents && !pass(joined, 1)) return 0;
+  }
+  return 0;
+}
+#endif
 
 int main(int argc, char *argv[]) {
-  char raw[PATH_MAX], exe[PATH_MAX], image[PATH_MAX];
+  char exe[PATH_MAX], image[PATH_MAX + 64];
+#ifdef __APPLE__
+  char raw[PATH_MAX];
   uint32_t size = sizeof raw;
-  if (_NSGetExecutablePath(raw, &size) != 0 || realpath(raw, exe) == NULL) {
+  int found = _NSGetExecutablePath(raw, &size) == 0 && realpath(raw, exe) != NULL;
+#else
+  if (argc == 3 && strcmp(argv[1], "--join") == 0) return join(argv[2]);
+  int found = realpath("/proc/self/exe", exe) != NULL;
+#endif
+  if (!found) {
     fprintf(stderr, "%s: can't find its own place\n", argv[0]);
     return 1;
   }
   snprintf(image, sizeof image, "%s/../lib/" IMAGE, dirname(exe));
-  char **args = calloc(argc + 8, sizeof(char *));
-  int n = 0;
-  args[n++] = argv[0];
-  args[n++] = "-J";
-  args[n++] = image;
-#ifdef THREADS
-  args[n++] = "--threads=" THREADS;
-#endif
-  /* The app must not run ~/.julia/config/startup.jl: that file is for the person's own Julia, and an error in it stops the app */
-  args[n++] = "--startup-file=no";
-  args[n++] = "-e";
-  args[n++] = "";
-  args[n++] = "--";
-  for (int i = 1; i < argc; i++) args[n++] = argv[i];
-  return jl_load_repl(n, args);
+  return start(argc, argv, image);
 }
 #endif

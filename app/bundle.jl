@@ -200,7 +200,8 @@ Returns the path to the app.
 """
 build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothing, plist="", helpers=String[],
             releasing=is_releasing(), signer=default_signer(), packages=find_packages()) = begin
-  cpu = option("CPU", Sys.isapple() ? "apple-m1" : "generic")
+  # Every PC since 2009 has x86-64-v2, and Windows 11 needs it. It rounds a number with one instruction, which laying out a page does a lot.
+  cpu = option("CPU", Sys.isapple() ? "apple-m1" : Sys.ARCH === :x86_64 ? "x86-64-v2" : "generic")
   strips = split(option("STRIP", ""), ',', keepempty=false)
   imaged = option("FORM", "image") == "image"
   # An app that can compile a cache keeps every library. A package that it loads later can need one
@@ -227,7 +228,7 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   isempty(changed) || println("Building with the changes that aren't committed in ", join(changed, ", ", " and "))
 
   options = threads === nothing ? Dict{String,String}() : Dict("threads" => threads)
-  img_ext = Sys.iswindows() ? ".dll" : ".dylib"
+  img_ext = Sys.iswindows() ? ".dll" : Sys.isapple() ? ".dylib" : ".so"
   exe_ext = Sys.iswindows() ? ".exe" : ""
   build_time = try
     @elapsed begin
@@ -302,6 +303,12 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
     imaged && windows_starter!(contents, program, threads; icon=ico)
     bundle_windows_dlls!(joinpath(contents, "bin"))
     foreach(h -> cp(h, joinpath(contents, "bin", basename(h)); force=true), helpers)
+  else
+    imaged && linux_starter!(contents, program, threads)
+    bundle_script_engine!(joinpath(contents, "lib", "webkit"))
+    icon === nothing || cp(icon, joinpath(contents, "Resources", program * ".png"); force=true)
+    write_installer!(contents, name, program)
+    println("Trimming what only a compiler reads saved ", mb(trim_artifacts(contents)))
   end
 
   executable = Sys.isapple() ? joinpath(contents, "MacOS", program) : joinpath(contents, "bin", program * exe_ext)
@@ -325,7 +332,8 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
   println(app, ": ", mb(disk_size(app)))
   parts = Sys.isapple() ?
     ("MacOS/$program", "lib", "Resources", "share", (imaged ? ("lib/$program.dylib", "libexec") : ())...) :
-    ("bin/$program.exe", "bin", "Resources", "share", (imaged ? ("bin/$program.dll", "libexec") : ())...)
+    Sys.iswindows() ? ("bin/$program.exe", "bin", "Resources", "share", (imaged ? ("bin/$program.dll", "libexec") : ())...) :
+    ("bin", "lib", "Resources", "share", (imaged ? ("lib/$program.so", "libexec") : ())...)
   for part in parts
     p = joinpath(contents, part)
     ispath(p) && println("  ", rpad(part, 18), lpad(mb(disk_size(p)), 10))
@@ -372,6 +380,71 @@ starter!(contents, program, threads) = begin
   helpers = joinpath("share", "julia", "test", "testhelpers")
   mkpath(joinpath(contents, dirname(helpers)))
   cp(normpath(Sys.BINDIR, "..", helpers), joinpath(contents, helpers))
+  nothing
+end
+
+"""
+Build the Linux starter (`bin/<program>`), and give the app what it needs to
+compile a cache of a package, as `starter!` does on a Mac.
+"""
+linux_starter!(contents, program, threads) = begin
+  bindir, lib = joinpath(contents, "bin"), joinpath(contents, "lib")
+  mkpath(bindir)
+  flags = threads === nothing ? String[] : ["-DTHREADS=\"$threads\""]
+  # RPATH and not RUNPATH: Julia's own libraries find each other with it too
+  paths = "-Wl,--disable-new-dtags,-rpath,\$ORIGIN/../lib,-rpath,\$ORIGIN/../lib/julia,--allow-shlib-undefined"
+  run(`cc -O1 $(Facts.STARTER_FILE) -DIMAGE=\"$program.so\" $flags -o $(joinpath(bindir, program)) -L$lib -ljulia $paths`)
+  cp(joinpath(Sys.BINDIR, "julia"), joinpath(bindir, "julia"); force=true)
+  mkpath(joinpath(contents, "libexec"))
+  cp(joinpath(Sys.BINDIR, Base.PRIVATE_LIBEXECDIR), joinpath(contents, "libexec", "julia"); force=true)
+  # What Julia's linker puts around a cache's code, and the library that Pkg works out versions with
+  own = normpath(Sys.BINDIR, Base.PRIVATE_LIBDIR)
+  for file in readdir(own)
+    (endswith(file, r"\.[oa]") || startswith(file, "libpicosat.so")) && file != "libjulia-internal.a" || continue
+    to = mkpath(joinpath(lib, "julia"))
+    ispath(joinpath(to, file)) || cp(joinpath(own, file), joinpath(to, file); follow_symlinks=true)
+  end
+  stdlib = joinpath(contents, "share", "julia", "stdlib")
+  mkpath(stdlib)
+  cp(Sys.STDLIB, joinpath(stdlib, basename(Sys.STDLIB)); force=true)
+  helpers = joinpath("share", "julia", "test", "testhelpers")
+  mkpath(joinpath(contents, dirname(helpers)))
+  cp(normpath(Sys.BINDIR, "..", helpers), joinpath(contents, helpers); force=true)
+  nothing
+end
+
+"""
+Copy the script engine that this computer has, WebKitGTK's JavaScriptCore, into
+`dir`, with the ICU libraries that it was built for. Each release of a Linux
+system has another version of ICU, so an app that only named the engine would
+find it on few of them. jsc.jl in UI.jl loads it from there.
+"""
+bundle_script_engine!(dir) = begin
+  named = Dict(String(m[1]) => String(m[2]) for m in eachmatch(r"^\s*(\S+) .*=> (\S+)$"m, read(`ldconfig -p`, String))
+               if occursin(Sys.ARCH === :aarch64 ? "AArch64" : "x86-64", m.match))
+  engine = "libjavascriptcoregtk-4.1.so.0"
+  haskey(named, engine) || error("The build needs the script engine that the app takes with it. Install it with `apt install libjavascriptcoregtk-4.1-0`.")
+  mkpath(dir)
+  waiting, done = [engine], Set{String}()
+  while !isempty(waiting)
+    name = pop!(waiting)
+    name in done && continue
+    push!(done, name)
+    to = joinpath(dir, name)
+    cp(realpath(named[name]), to; force=true)
+    chmod(to, 0o755)
+    run(`patchelf --set-rpath $("\$ORIGIN") $to`)   # so that it finds the others beside it
+    append!(waiting, filter(startswith("libicu"), split(read(`patchelf --print-needed $to`, String))))
+  end
+  println("Took the script engine from this computer: ", join(sort!(collect(done)), ", "))
+  nothing
+end
+
+"Write `install.sh` into a Linux app: it puts the app in the person's own folders, with an entry in the desktop's list of apps"
+write_installer!(contents, name, program) = begin
+  file = joinpath(contents, "install.sh")
+  write(file, replace(read(joinpath(@__DIR__, "install.sh"), String), "@NAME@" => name, "@PROGRAM@" => program))
+  chmod(file, 0o755)
   nothing
 end
 
@@ -714,7 +787,7 @@ end
 
 """
 For `APP_FORM=image` builds (which keep plugin libraries like libiconv intact):
-replace macOS-unused ICU dylibs (~44 MB, eagerly dlopened by ICU_jll even though
+on a Mac, replace unused ICU dylibs (~44 MB, eagerly dlopened by ICU_jll even though
 Skia uses Apple's CoreText) with empty stubs, and remove non-runtime build files
 (headers, static archives, docs, pkgconfig/cmake). Returns how many bytes it freed.
 """
@@ -739,11 +812,13 @@ trim_artifacts(contents) = begin
 end
 
 """
-Install `app`: into /Applications on macOS, or `%LOCALAPPDATA%\\Programs\\<Name>`
+Install `app`: into /Applications on macOS, into the person's own folders with the app's install.sh on Linux, or `%LOCALAPPDATA%\\Programs\\<Name>`
 with Start Menu and Desktop shortcuts on Windows.
 """
 install(app) = begin
-  if Sys.iswindows()
+  if Sys.islinux()
+    run(`$(joinpath(app, "install.sh"))`)
+  elseif Sys.iswindows()
     name = basename(app)
     local_app = get(ENV, "LOCALAPPDATA", joinpath(homedir(), "AppData", "Local"))
     roaming = get(ENV, "APPDATA", joinpath(homedir(), "AppData", "Roaming"))

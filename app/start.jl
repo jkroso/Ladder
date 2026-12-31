@@ -74,21 +74,22 @@ libraries, which don't take kindly to starting twice. app.jl calls this again
 after it loads the example, for the packages the example loaded.
 """
 start_packages() = begin
-  waiting = filter(collect(values(Base.loaded_modules))) do m
+  # In the order that they loaded in, so a library starts after the ones it needs. On Linux the order matters: a
+  # library that starts too early gets the system's older copy of one that the app has, and the app's others then fail.
+  waiting = filter(unique(vcat(Base.loaded_modules_order, collect(values(Base.loaded_modules))))) do m
     # Kip runs the __init__ of each UI.jl file itself, as it includes it
     !(m in started || m in (Core, Base, Main) || string(nameof(m)) in stdlibs ||
       Base.PkgId(m) in Base._sysimage_modules || m in values(Kip.modules)) && isdefined(m, :__init__)
   end
-  # There's no record of the order they loaded in, so one that needs another
-  # library loaded first just tries again after the rest
+  # One that still needs another library loaded first tries again after the rest
   problems = Dict{Module,Any}()
   for _ in 1:4
     failed = Module[]
     for m in waiting
       try
-        # On macOS native backend, GLFW is never initialized; otherwise avoid GLFW's atexit hook during build.
+        # MiniFB opens the system's own windows, so GLFW starts only when it's asked for. Its own __init__ adds a hook for the exit of the build.
         if m === GLFW
-          if !(Sys.isapple() && get(ENV, "MINIFB_BACKEND", "native") != "glfw")
+          if get(ENV, "MINIFB_BACKEND", "native") == "glfw"
             Sys.isapple() && GLFW.InitHint(GLFW.COCOA_CHDIR_RESOURCES, false)
             GLFW.Init()
           end
@@ -114,7 +115,7 @@ so build-time warm-ups don't compile every Skia wrapper twice and leave stale
 CodeInstances in the image.
 """
 relocate_skia!() = begin
-  target = Sys.iswindows() ? "Skia.dll" : "@rpath/libskia.dylib"
+  target = Sys.iswindows() ? "Skia.dll" : Sys.isapple() ? "@rpath/libskia.dylib" : "libskia.so"
   Skia.libskia == target || Core.eval(Skia, :(const libskia = $target))
 end
 
@@ -133,7 +134,7 @@ unless the project has a Skia of its own (see `use_own_skia` in bundle.jl). The
 one in ~/.julia is another version then, so the app is told to load its own.
 """
 relocate!() = begin
-  jll = Skia.Skia_jll
+  jll = Sys.iswindows() ? nothing : Skia.Skia_jll   # Windows' Skia.dll is in no package
   own_skia = Sys.isapple() && !startswith(jll.libskia_path, jll.artifact_dir)
   for m in values(Base.loaded_modules)
     name = string(nameof(m))
@@ -147,13 +148,28 @@ relocate!() = begin
   relocate_skia!()
 end
 
+"Each of UI.jl's files, in the order that Kip loaded them in: see `remember_order!`"
+const loaded_in_order = String[]
+
+"""
+Note the order that Kip loaded UI.jl's files in, before the image is saved. A
+file starts after the ones it uses, as when Julia loads it. Kip's own list has
+no order. In a wrong one, MiniFB opened its connection to the screen before the
+file with the connection had let go of the one from the build.
+"""
+remember_order!() = begin
+  # Julia counts up as it defines each function, so a file's number is higher than those of the files it uses
+  born(path) = (m = Kip.modules[path]; isdefined(m, :__init__) ? first(methods(getfield(m, :__init__))).primary_world : zero(UInt))
+  append!(empty!(loaded_in_order), sort!(collect(Kip.fallback_paths); by=born))
+end
+
 """
 Run the __init__ of each of UI.jl's files. Kip included them while the app was
 built, so Julia doesn't know to run them when the app starts.
 """
 start_ui() = begin
   n = 0
-  for path in Kip.fallback_paths
+  for path in loaded_in_order
     m = Kip.modules[path]
     isdefined(m, :__init__) || continue
     Base.invokelatest(getfield(m, :__init__))

@@ -276,13 +276,17 @@ stage_bundle!(dest) = begin
       mkpath(dirname(out))
       cp(old, out; force=true)
     end
-    tar = Sys.iswindows() ? joinpath(get(ENV, "SystemRoot", "C:\\Windows"), "System32", "tar.exe") : "/usr/bin/tar"
+    tar = tar_program()
     run(`$tar -czf $(joinpath(dest, "sources.tar.gz")) -C $src_stage .`)
   finally
     rm(src_stage, recursive=true, force=true)
   end
   nothing
 end
+
+"The program that packs and unpacks tar files. Windows and a Mac have it in one place, and Linux in one of a few."
+tar_program() = Sys.iswindows() ? joinpath(get(ENV, "SystemRoot", "C:\\Windows"), "System32", "tar.exe") :
+                Sys.isapple() ? "/usr/bin/tar" : something(Sys.which("tar"), "/usr/bin/tar")
 
 building && haskey(ENV, "APP_BUNDLE_DIR") && stage_bundle!(ENV["APP_BUNDLE_DIR"])
 
@@ -322,7 +326,7 @@ unpack(dir) = begin
     tarball = res === nothing ? "" : joinpath(res, "sources.tar.gz")
     if isfile(tarball)
       mkpath(repos)
-      tar = Sys.iswindows() ? joinpath(get(ENV, "SystemRoot", "C:\\Windows"), "System32", "tar.exe") : "/usr/bin/tar"
+      tar = tar_program()
       run(`$tar -xzf $tarball -C $repos`)
     else
       for (old, at) in source_map
@@ -338,6 +342,7 @@ unpack(dir) = begin
     welcome_names = Set(Facts.WELCOME_FILES)
     for name in Facts.WELCOME_FILES
       data = read_welcome_file(name)
+      Sys.isapple() || !endswith(name, ".md") || (data = Vector{UInt8}(LookMod.page_words(String(data))))
       file, was = joinpath(welcome, name), joinpath(dir, "written", name)
       # Leave a page alone if you changed it and this version's page is the one it wrote before
       (isfile(file) && isfile(was) && read(was) == data) && continue
@@ -719,7 +724,7 @@ check_terminal(; shell=false) = begin
   path = joinpath(dir, "work.vt")
   write(path, shell ? "" : "\e[1;31mred\e[0m \e[4munder\e[0m ╭─╮ ║ ░ 界 é\r\nplain")
   was = Terms.USUAL[]
-  Terms.USUAL[] = ["/bin/sh"]   # a shell that reads none of the settings of whoever builds the app
+  Terms.USUAL[] = Sys.iswindows() ? ["powershell.exe", "-NoLogo", "-NoProfile"] : ["/bin/sh"]   # a shell that reads none of the settings of whoever builds the app
   e = build_editor(path)
   w = window!(e, title="terminal", size=(700px, 400px))
   frame(w); frame(w)
@@ -729,7 +734,7 @@ check_terminal(; shell=false) = begin
     foreach(c -> ontype(w, Typed(c, w)), "echo ok-\$((40+2))")
     onkey(w, KeyPress{Keys.enter}(0, w))
     began = time()
-    while !wrote && time() - began < 10
+    while !wrote && time() - began < 30
       sleep(0.02)
       frame(w)
       wrote = occursin("ok-42", Terms.Screens.words(v.term))
@@ -744,7 +749,7 @@ end
 
 "True in an app whose image is a file of its own (APP_FORM=image in bundle.jl), with Julia's own starter beside the app's. Only that app can compile a cache."
 can_cache() = begin
-  exe, ext = Sys.iswindows() ? ("julia.exe", ".dll") : ("julia", ".dylib")
+  exe, ext = Sys.iswindows() ? ("julia.exe", ".dll") : ("julia", Sys.isapple() ? ".dylib" : ".so")
   isfile(joinpath(Sys.BINDIR, exe)) && endswith(unsafe_string(Base.JLOptions().image_file), ext)
 end
 
@@ -795,6 +800,49 @@ build_startup_exts!(code::AbstractString) = begin
   end
   isempty(active) || prune_stale_ext_caches!(cache_root, active)
   nothing
+end
+
+"""
+Precompile what the window of `system`, MiniFB's module for Windows or for
+Linux, does from its first frame on. Each kind of event has a method of its own.
+"""
+precompile_windows(system::Module) = begin
+  shared = system.Shared
+  native = shared.Native{system.System}
+  for f in (:show!, :redraw, :shut!, :close!, :front!, :is_focused, :should_close, :framebuffer_size, :clipboard,
+            :make_context_current, :drag_by_mouse!, :cursor_pos, :getscreen)
+    precompile(getglobal(system, f), (Window,))
+  end
+  for f in (:init!, :screens, :primary_screen, :poll_events, :drain_events!, :wait_events, :has_pending_events, :clipboard,
+            :wake!, :wait_animating, :terminate!, :cmd_sides)
+    precompile(getglobal(system, f), ())
+  end
+  precompile(system.wait_events, (Float64,))
+  precompile(system.set_dark!, (Window, Bool))
+  precompile(system.set_animating!, (Bool,))
+  precompile(system.clipboard!, (String,))
+  precompile(system.apply_title!, (Window, String))
+  precompile(system.apply_cursor!, (Window, MiniFB.Cursor))
+  precompile(system.apply_size!, (Window, Vec2{px}))
+  precompile(system.apply_position!, (Window, Vec2{px}))
+  precompile(system.set_ime_rect!, (Window, px, px, px, px))
+  precompile(shared.tell!, (shared.Event,))
+  precompile(shared.tell_windows!, ())
+  for kind in (:key, :text, :move, :button, :leave, :scroll, :pinch, :resize, :place, :scale, :focus, :close, :files, :stale)
+    precompile(shared.tell!, (Window, native, shared.Event, Val{kind}))
+  end
+  if system === MiniFB.X11
+    precompile(system.wait_for_input, (Float64,))
+    precompile(system.hear!, (Ptr{UInt8},))
+    for f in (:hear_place!, :hear_message!, :typed)
+      precompile(getglobal(system, f), (system.Server, native, Ptr{UInt8}))
+    end
+    precompile(system.hear_key!, (system.Server, native, Ptr{UInt8}, Bool))
+    precompile(system.hear_input!, (system.Server, Ptr{UInt8}))
+  else
+    precompile(system.wait_for_message, (UInt32, Bool))
+    precompile(system.hear, (native, UInt32, UInt, Int))
+  end
 end
 
 """
@@ -930,12 +978,16 @@ export start
   precompile(MiniFB.cmd_sides, (Window,))
   precompile(MiniFB.is_focused, (Window,))
   precompile(MiniFB.front!, (Window,))
-  precompile(MiniFB.MacOS.show!, (Window,))
-  precompile(MiniFB.MacOS.redraw, (Window,))
-  precompile(MiniFB.MacOS.shut!, (Window,))
-  precompile(MiniFB.MacOS.drain_events!, ())
-  precompile(MiniFB.MacOS.dispatch_event!, (MiniFB.MacOS.MacEvent, String))
-  precompile(MiniFB.MacOS.modifiers!, (Window, UInt32))
+  if Sys.isapple()
+    precompile(MiniFB.MacOS.show!, (Window,))
+    precompile(MiniFB.MacOS.redraw, (Window,))
+    precompile(MiniFB.MacOS.shut!, (Window,))
+    precompile(MiniFB.MacOS.drain_events!, ())
+    precompile(MiniFB.MacOS.dispatch_event!, (MiniFB.MacOS.MacEvent, String))
+    precompile(MiniFB.MacOS.modifiers!, (Window, UInt32))
+  else
+    precompile_windows(Sys.iswindows() ? MiniFB.Win32 : MiniFB.X11)
+  end
   precompile(MiniFBSkia.gpu!, (Window,))
   precompile(MiniFBSkia.make_gpu_surface!, (MiniFBSkia.GPU, Tuple{Int, Int}))
   precompile(MiniFBSkia.draw_with_gpu, (Function, MiniFBSkia.GPU, Window))
@@ -1955,6 +2007,7 @@ Engines.stop_all!()
 
 if building
   relocate!()
+  remember_order!()
   # Cleanly shut down the active windowing backend before saving the image.
   MiniFB.terminate!()
   scrub_for_image!()

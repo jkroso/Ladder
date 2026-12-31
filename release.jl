@@ -3,6 +3,10 @@
 #     julia +nightly --project=. release.jl             builds build/Ladder-<version>.zip
 #     julia +nightly --project=. release.jl --publish   then puts it on GitHub as a release
 #
+# `--windows <zip file>` and `--linux <tar.gz file>` add the apps for those systems, which are
+# built on them: app/build.jl makes build/Ladder there, and that folder goes in the file whole.
+# Give `--linux` once for each kind of processor. `Facts.linux_tar_file` names the files.
+#
 # The app is built with Julia 1.15 or later: see app/build.jl.
 #
 # The version comes from the VERSION file. Change it before each release.
@@ -43,9 +47,22 @@ include("app/build.jl")   # defines `Build` (with `Build.Bundle` and `Build.buil
 output(cmd) = readchomp(setenv(cmd, dir=Facts.ROOT))
 ok(cmd) = success(pipeline(setenv(cmd, dir=Facts.ROOT), stdout=devnull, stderr=devnull))
 
+"How to install each file of a release, for the page of the release on GitHub"
+install_notes(zip, windows, linux) = begin
+  lines = ["- **Mac**: open `$(basename(zip))` and move Ladder to your Applications folder. It updates itself after that."]
+  isempty(windows) || push!(lines, "- **Windows 10 and 11**: unpack `$(basename(windows))` where you want to keep it, and open `Ladder\\bin\\ladder.exe`.")
+  for f in linux
+    push!(lines, "- **Linux, $(occursin("ARM", basename(f)) ? "with an ARM processor" : "with an Intel or AMD processor")**: run `tar xzf $(basename(f))`, then `Ladder/install.sh`. " *
+                 "It needs Ubuntu 22.04, Debian 12, Fedora 36 or a later one.")
+  end
+  isempty(windows) && isempty(linux) || push!(lines, "\nOn Windows and Linux, get the new file from this page when there's a newer version.")
+  "## Install\n\n" * join(lines, "\n") * "\n"
+end
+
 "Make a notarised release of Ladder, and with `publish=true` publish it on GitHub"
 function release(; publish::Bool=false,
                    windows::AbstractString="",
+                   linux::Vector{String}=String[],
                    profile::AbstractString=get(ENV, "NOTARY_PROFILE", "kaydown"),
                    signer::AbstractString=get(ENV, "APP_SIGN", "Developer ID Application"))
   version = Facts.app_version()
@@ -54,6 +71,7 @@ function release(; publish::Bool=false,
   string(something(tryparse(VersionNumber, version), "")) == version ||
     error("The VERSION file says \"", version, "\". Write the version with three numbers, like 1.2.0.")
   isempty(windows) || isfile(windows) || error("Windows release zip not found: ", windows)
+  foreach(f -> isfile(f) || error("Linux release file not found: ", f), linux)
 
   # Find what would stop the release before the build, which takes a few minutes
   ok(`xcrun notarytool history --keychain-profile $profile`) ||
@@ -104,9 +122,9 @@ function release(; publish::Bool=false,
     # GitHub writes the notes from the commits when the release is in the repo of the source
     ours = endswith(replace(output(`git remote get-url origin`), r"\.git$" => ""), "/" * repo)
     title = "$(Facts.APP_NAME) $version"
-    notes = ours ? `--generate-notes` : `--notes $title`
+    notes = ours ? `--generate-notes --notes $(install_notes(zip, windows, linux))` : `--notes $(install_notes(zip, windows, linux))`
     # GitHub shows the release only once all files are there, so latest.txt never names a file that isn't
-    assets = isempty(windows) ? [zip, latest] : [zip, latest, windows]
+    assets = filter(!isempty, [zip, latest, windows, linux...])
     run(`gh release create $tag $assets --repo $repo --title $title $notes`)
     println("Published ", tag, " on github.com/", repo, ". Each copy of the app gets it within a day.")
   else
@@ -116,7 +134,6 @@ function release(; publish::Bool=false,
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-  i = findfirst(==("--windows"), ARGS)
-  win = i !== nothing && i < length(ARGS) ? ARGS[i + 1] : ""
-  release(publish="--publish" in ARGS, windows=win)
+  after(option) = [ARGS[i + 1] for i in 1:length(ARGS)-1 if ARGS[i] == option]
+  release(publish="--publish" in ARGS, windows=something(get(after("--windows"), 1, nothing), ""), linux=after("--linux"))
 end
