@@ -373,7 +373,18 @@ read_page(path) = begin
   end
   b
 end
-text(path) = String.(split(replace(read(path, String), "\r\n" => "\n"), '\n'))
+text(path) = source_lines(read(path, String))
+
+"The lines of `s`, without the \\n or \\r\\n that ends each"
+source_lines(s) = begin
+  lines = sizehint!(String[], count(==(UInt8('\n')), codeunits(s)) + 1)
+  start = 1
+  while (stop = findnext('\n', s, start)) !== nothing
+    push!(lines, String(chomp(SubString(s, start, stop))))
+    start = stop + 1
+  end
+  push!(lines, String(SubString(s, start)))
+end
 
 """
 The email file at `path`, as a page that's read and not changed: who it's from
@@ -1054,7 +1065,7 @@ read_code(path) = begin
   (0x00 in view(bytes, 1:min(length(bytes), 4000))) && return nothing
   s = String(bytes)
   isvalid(s) || return nothing
-  String.(split(replace(s, "\r\n" => "\n"), '\n'))
+  source_lines(s)
 end
 
 const MOST_TEXT = 400_000    # bytes. The preview of a longer file stops there.
