@@ -145,6 +145,40 @@ else
       sleep(0.05)
       @test all(p -> !process_running(p), procs)
     end
+
+    if Sys.isunix()
+      @testset "killing Ladder with SIGKILL also stops its warm HTTP server" begin
+        script = joinpath(dir, "orphan_check.jl")
+        eng_path = joinpath(@__DIR__, "..", "cad", "engine")
+        write(script, string(
+          "@", "use ", repr(eng_path), " => Engines\n",
+          "e = Engines.start(", repr(joinpath(dir, "orphan.sc")), ")\n",
+          "println(stdout, e.server.pid)\n",
+          "flush(stdout)\n",
+          "sleep(60)\n",
+        ))
+        child_cmd = addenv(`$(Base.julia_cmd()) -O0 --project=$(dirname(@__DIR__)) $script`, "KIP_FROZEN" => "1")
+        p = open(pipeline(child_cmd, stderr=devnull), "r")
+        server_pid = 0
+        try
+          line = readline(p)
+          server_pid = parse(Int, strip(line))
+          @test server_pid > 0
+          @test ccall(:kill, Cint, (Cint, Cint), server_pid, 0) == 0
+          # SIGKILL the parent Julia process directly so its atexit hooks cannot run
+          kill(p, Base.SIGKILL)
+          wait(p)
+          deadline = time() + 5.0
+          while ccall(:kill, Cint, (Cint, Cint), server_pid, 0) == 0 && time() < deadline
+            sleep(0.05)
+          end
+          @test ccall(:kill, Cint, (Cint, Cint), server_pid, 0) != 0
+        finally
+          process_running(p) && try kill(p, Base.SIGKILL) catch end
+          server_pid > 0 && try ccall(:kill, Cint, (Cint, Cint), server_pid, 9) catch end
+        end
+      end
+    end
   finally
     Engines.stop_all!()
     rm(dir, recursive=true, force=true)

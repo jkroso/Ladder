@@ -59,6 +59,7 @@ mutable struct Server
   cli::String
   scope::String                 # "" for --allow-any-path, or a single --allow-path folder
   process::Any
+  pid::Int                      # OS pid of `solidcraft-cli` (from info.json), or 0
   port::Int
   token::String
   info_file::String
@@ -114,11 +115,45 @@ end
 
 alive(s::Server) = !s.dead && process_running(s.process)
 
+# Keep a pipe open from Ladder to this wrapper on Unix: when Ladder dies (even on
+# SIGKILL or macOS Jetsam), the OS closes the pipe, `read` sees EOF at once, and the
+# wrapper terminates `solidcraft-cli` so no headless server is left behind as an orphan.
+const WATCHDOG = """
+exec 3<&0
+"\$@" </dev/null 3<&- &
+child=\$!
+trap 'kill -TERM "\$child" 2>/dev/null; wait "\$child" 2>/dev/null; exit 0' TERM INT HUP
+(
+  while IFS= read -r _ <&3; do :; done
+  kill -TERM "\$child" 2>/dev/null
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "\$child" 2>/dev/null || exit 0
+    sleep 0.2
+  done
+  kill -KILL "\$child" 2>/dev/null
+) &
+watcher=\$!
+exec 3<&-
+wait "\$child"
+status=\$?
+kill "\$watcher" 2>/dev/null
+exit "\$status"
+"""
+
+"Stop a launched server process (and its wrapped `solidcraft-cli` child `pid`, while still owned)"
+stop_process!(proc, pid::Int=0) = begin
+  running = try process_running(proc) catch; false end
+  try close(proc.in) catch end
+  pid > 0 && running && Sys.isunix() && try ccall(:kill, Cint, (Cint, Cint), pid, 15) catch end
+  try kill(proc) catch end
+  nothing
+end
+
 "Close a server process and remove its info file"
 kill_server!(s::Server) = begin
   s.dead = true
   s.reaper === nothing || (try close(s.reaper) catch end; s.reaper = nothing)
-  try kill(s.process) catch end
+  stop_process!(s.process, s.pid)
   isempty(s.info_file) || try rm(s.info_file, force=true) catch end
   nothing
 end
@@ -147,7 +182,12 @@ launch_server(cli::String, scope::String; initial_sessions::Int=1) = begin
   access = isempty(scope) ? ["--allow-any-path"] : ["--allow-path", scope]
   cmd = `$cli mcp --headless --http 127.0.0.1:0 --http-session-designs --http-info-file $info $access`
   proc = try
-    open(pipeline(cmd, stdin=devnull, stdout=devnull, stderr=devnull))
+    if Sys.isunix()
+      wrapped = `/bin/sh -c $WATCHDOG _ $cli mcp --headless --http 127.0.0.1:0 --http-session-designs --http-info-file $info $access`
+      open(pipeline(wrapped, stdout=devnull, stderr=devnull), "w")
+    else
+      open(pipeline(cmd, stdin=devnull, stdout=devnull, stderr=devnull))
+    end
   catch
     rm(dir, recursive=true, force=true)
     return nothing
@@ -168,23 +208,24 @@ launch_server(cli::String, scope::String; initial_sessions::Int=1) = begin
     sleep(0.005)
   end
   if meta === nothing
-    try kill(proc) catch end
+    stop_process!(proc)
     rm(dir, recursive=true, force=true)
     return nothing
   end
+  pid = Int(get(meta, "pid", 0))
   port = parse_port(String(meta["url"]))
   token = String(meta["token"])
   # Verify loopback connect works (e.g. sandboxes may block local sockets)
   probe = try Sockets.connect(Sockets.IPv4(127, 0, 0, 1), port) catch; nothing end
   if probe === nothing
-    try kill(proc) catch end
+    stop_process!(proc, pid)
     rm(dir, recursive=true, force=true)
     return nothing
   end
   try close(probe) catch end
   try rm(dir, recursive=true, force=true) catch end
   ensure_atexit!()
-  Server(cli, scope, proc, port, token, "", initial_sessions, 0, 0, false, 0, nothing, false)
+  Server(cli, scope, proc, pid, port, token, "", initial_sessions, 0, 0, false, 0, nothing, false)
 end
 
 """
