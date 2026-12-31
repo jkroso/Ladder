@@ -43,6 +43,8 @@
 # shell's settings is. They're never in the terminal's own file, which can be
 # in a project that other people write to.
 
+@use "../app/facts" support_dir
+
 const CODE = "7577"
 const TOKEN_NAME = "OSC7577_TOKEN"
 const NEAR = 60            # seconds that a report's time can be from now
@@ -55,7 +57,7 @@ const OLD_RUN = 86_400.0   # seconds after which a file of a command that never 
 const STORE = Ref("")
 
 "The folder that keeps the records: with the app's own files, unless `STORE` names another"
-place() = isempty(STORE[]) ? joinpath(homedir(), "Library", "Application Support", "Ladder", "resume") : STORE[]
+place() = isempty(STORE[]) ? joinpath(support_dir(), "resume") : STORE[]
 
 # A built app starts with what this held while it was built
 __init__() = (tidied[] = false; nothing)

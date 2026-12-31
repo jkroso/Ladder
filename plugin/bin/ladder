@@ -52,6 +52,18 @@ real() {
 
 app="${LADDER_APP:-Ladder}"
 
+# Ladder's own folder, and how a file opens in it. A Mac finds the app by its name. On Linux it's where its installer put it.
+if [ "$(uname)" = Darwin ]; then
+  own="$HOME/Library/Application Support/Ladder"
+  open_file() { open -a "$app" "$1" 2>/dev/null; }
+  open_behind() { open -g -a "$app" "$1" 2>/dev/null; }
+else
+  own="${XDG_DATA_HOME:-$HOME/.local/share}/Ladder"
+  program="${LADDER_APP:-$HOME/.local/opt/Ladder/bin/ladder}"
+  open_file() { [ -x "$program" ] && { nohup "$program" "$1" >/dev/null 2>&1 & }; }
+  open_behind() { open_file "$1"; }
+fi
+
 # True when a Ladder that can send a page to an agent is open. It names a file for its process as it opens.
 ladder_open() {
   for f in "$1"/*.app; do
@@ -65,7 +77,7 @@ ladder_open() {
 show() {
   [ $# -ge 1 ] || { usage >&2; exit 1; }
   [ -e "$1" ] || fail "there's no file or folder at $1"
-  open -a "$app" "$(real "$1")" 2>/dev/null || fail "Ladder isn't installed on this Mac. It's at https://github.com/jkroso/Ladder" 3
+  open_file "$(real "$1")" || fail "Ladder isn't installed on this computer. It's at https://github.com/jkroso/Ladder" 3
 }
 
 wait_for() {
@@ -91,7 +103,7 @@ wait_for() {
   fi
   page="$(real "$page")"
 
-  dir="$HOME/Library/Application Support/Ladder/agents"
+  dir="$own/agents"
   mkdir -p "$dir" || fail "can't make the folder $dir"
   me="$dir/$$"
   trap 'rm -f "$me.wait" "$me.seen" "$me.sent" "$me.part" "$me.new"' EXIT
@@ -109,7 +121,7 @@ wait_for() {
         :
       elif [ $opened -eq 0 ] && [ $SECONDS -ge 3 ]; then
         opened=$SECONDS
-        open -g -a "$app" "$page" 2>/dev/null || fail "Ladder isn't installed on this Mac. It's at https://github.com/jkroso/Ladder" 3
+        open_behind "$page" || fail "Ladder isn't installed on this computer. It's at https://github.com/jkroso/Ladder" 3
       elif [ $opened -gt 0 ] && [ $((SECONDS - opened)) -ge 30 ]; then
         fail "Ladder opened, but it didn't answer in 30 seconds. Ask the user to look at Ladder: it may show a question from macOS that they must answer, or it may be a version from before it could send a page to an agent. Then run this again." 3
       fi

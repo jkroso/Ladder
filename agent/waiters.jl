@@ -23,12 +23,13 @@
 #                  in place. The request names the file. See `answer_file`.
 
 @use "../merge" unified
+@use "../app/facts" support_dir
 
 "A test names a folder of its own here, to keep out of the real one"
 const place = Ref("")
 
 "The folder that the script and Ladder talk through"
-folder() = isempty(place[]) ? joinpath(homedir(), "Library", "Application Support", "Ladder", "agents") : place[]
+folder() = isempty(place[]) ? joinpath(support_dir(), "agents") : place[]
 
 "An agent that's waiting for you to send a page"
 struct Waiter

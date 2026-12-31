@@ -14,7 +14,6 @@
 @use "github.com/jkroso/UI.jl/Interface/Web/source" => Sources
 @use "github.com/jkroso/URI.jl/FS" => FS AbstractDirectory
 @use Colors: RGBA
-@use InteractiveUtils: clipboard
 @use "../base" exports...
 @use "../rich" end_room flow
 @use "../additions" exports...
@@ -33,6 +32,7 @@
 @use "./pointing" exports...
 @use "../window/showed_before" note_place!
 @use "../page/caret_span" caret_span caret_left
+@use "../app/facts" caches_dir
 @use "../markdown" Kind words words_in
 
 export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
@@ -1851,7 +1851,7 @@ since nothing keeps its session after the window closes.
 """
 agent_pictures(p::AgentPane) = begin
   dir = on_page(p) && !isempty(p.file) ? joinpath(dirname(abspath(p.file)), PAGE_MEDIA) :
-        isempty(AGENT_PICTURES[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "Agent pictures") : AGENT_PICTURES[]
+        isempty(AGENT_PICTURES[]) ? joinpath(caches_dir(), "Agent pictures") : AGENT_PICTURES[]
   mkpath(dir)
   dir
 end
@@ -1891,7 +1891,7 @@ screenshot. Another file goes in as its path, and anything else as text.
 paste_for_agent!(p::AgentPane, sub) = begin
   paths = Pasteboard.files()
   if isempty(paths)
-    text = Sys.isapple() ? Pasteboard.text() : clipboard()
+    text = Pasteboard.text()
     # A picture that's copied from a web page comes with its address as text, and the picture is what's wanted
     found = isempty(strip(text)) || occursin(r"^\s*\w+://\S+\s*$", text) ? Pasteboard.media() : nothing
     if found !== nothing && ispicture("pasted." * found[1])

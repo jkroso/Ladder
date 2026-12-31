@@ -22,9 +22,11 @@
 @use "github.com/jkroso/UI.jl/Interface/Web/jsc" => JSC
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 @use Dates: Dates
+@use Skia
 @use Base64: base64encode
 @use "../base" exports...
-@use "../app/facts" => Facts
+@use "../image/io" => ImageIO
+@use "../app/facts" => Facts caches_dir
 @use "../files/webpage_view" html_shown html_part
 @use "../blocks/calc_async" calcs_run
 @use "../blocks/view_block" shown_embed view_named
@@ -454,15 +456,47 @@ catch
   nothing
 end
 
+"The picture in the file at `path`, no more than `most` pixels on its longer side, as one of Skia's that the caller lets go of"
+smaller_picture(path, most) = begin
+  whole = ImageIO.decode_image_file(path)
+  whole == C_NULL && error("Ladder can't read the picture $(basename(path))")
+  w, h = Int(Skia.sk_image_get_width(whole)), Int(Skia.sk_image_get_height(whole))
+  k = min(1, most / max(w, h))
+  tw, th = max(1, round(Int, w * k)), max(1, round(Int, h * k))
+  info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(tw), Int32(th)))
+  surface = GC.@preserve info Skia.sk_surface_make_raster_n32_premul(pointer_from_objref(info), C_NULL)
+  try
+    from, to = Ref(Skia.sk_rect_t(0, 0, w, h)), Ref(Skia.sk_rect_t(0, 0, tw, th))
+    smooth = Ref(Skia.sk_sampling_options_t(Int32(0), false, Skia.sk_cubic_resampler_t(0f0, 0f0), Skia.SK_FILTER_MODE_LINEAR, Skia.SK_MIPMAP_MODE_LINEAR))
+    Skia.sk_canvas_draw_image_rect(Skia.sk_surface_get_canvas(surface), whole, from, to, smooth, C_NULL, Skia.SRC_RECT_CONSTRAINT_STRICT)
+    Skia.sk_surface_make_image_snapshot(surface)
+  finally
+    Skia.sk_surface_unref(surface)
+    Skia.sk_image_unref(whole)
+  end
+end
+
 """
 The file at `path`, or a copy of it that Claude takes: a PNG file, or a JPEG
 file when the PNG has too many bytes, no more than 1568 pixels on its longer
 side. Claude makes a picture that size itself, so nothing is lost. macOS's
-`sips` makes the copy.
+`sips` makes the copy, and Skia does on Windows and on Linux.
 """
 sendable_picture(path) = begin
   haskey(AGENT_PICTURE_KINDS, lowercase(splitext(path)[2])) && filesize(path) <= AGENT_PICTURE_MOST && return path
   out = joinpath(mktempdir(), "picture.png")
+  if !Sys.isapple()
+    small = smaller_picture(path, 1568)
+    try
+      write(out, ImageIO.encode_skimage(small, "png"))
+      filesize(out) <= AGENT_PICTURE_MOST && return out
+      jpeg = joinpath(dirname(out), "picture.jpg")
+      write(jpeg, ImageIO.encode_skimage(small, "jpg", quality=80))
+      return jpeg
+    finally
+      Skia.sk_image_unref(small)
+    end
+  end
   run(pipeline(`sips -Z 1568 -s format png $path --out $out`, stdout=devnull, stderr=devnull))
   filesize(out) <= AGENT_PICTURE_MOST && return out
   jpeg = joinpath(dirname(out), "picture.jpg")
@@ -1462,7 +1496,7 @@ end
 
 "The folder of the pictures that `look()` saves for agents. A test names one of its own."
 const AGENT_LOOKS = Ref("")
-agent_looks() = isempty(AGENT_LOOKS[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "Agent looks") : AGENT_LOOKS[]
+agent_looks() = isempty(AGENT_LOOKS[]) ? joinpath(caches_dir(), "Agent looks") : AGENT_LOOKS[]
 
 "True when `path` is a file in the folder of the pictures that `look()` saves"
 a_look(path) = path isa AbstractString && startswith(normpath(path), joinpath(normpath(agent_looks()), ""))

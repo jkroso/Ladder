@@ -17,7 +17,8 @@
 # folder that only you can read, one for each session. The agent's program
 # starts `nc -U` on that socket once, as its tool server, and the two talk in
 # lines of JSON through it for the whole session. So a call of the tool starts
-# no program.
+# no program. Linux has several programs called `nc` and often none, and Windows
+# has none, so there the app's own starter joins the two: see app/starter.c.
 #
 # The code runs in a thread of its own, one piece at a time for a session, so
 # code that takes long doesn't stop the window. It runs in the sandbox of
@@ -35,9 +36,17 @@
 @use "./for_agents" => Offer
 @use "github.com/jkroso/JSON.jl" => JSON
 @use Sockets
+@use Random
 @use "../shared" working!
 
-const NC = "/usr/bin/nc"                 # the program that joins an agent's program to the socket
+const NC = "/usr/bin/nc"                 # the program that joins an agent's program to the socket on a Mac
+# The same in Julia, for a Ladder that runs from its source on another system
+const JOIN = """
+using Sockets
+joined = connect(ARGS[1])
+@async (while !eof(joined); write(stdout, readavailable(joined)); flush(stdout); end; exit(0))
+while !eof(stdin); write(joined, readavailable(stdin)); end
+"""
 const MOST = 4000                        # how many characters of what the code comes to go back to the agent, unless it asks for more
 const MOST_EVER = 60_000                 # and the most that it can ask for
 
@@ -193,10 +202,14 @@ Listen for the program of the agent of `r` on a socket of its own, and give
 serve!(r::Repl) = begin
   r.server === nothing || return r
   # A socket's path can have only about 100 characters, which the Mac's own folder of temporary files can pass
-  dir = mktempdir()
-  length(joinpath(dir, "julia")) < 100 || (dir = mktempdir("/tmp"))
-  chmod(dir, 0o700)
-  r.socket = joinpath(dir, "julia")
+  if Sys.iswindows()   # it has pipes in place of files, and only the person can write to this one
+    r.socket = "\\\\.\\pipe\\ladder-" * bytes2hex(rand(Random.RandomDevice(), UInt8, 16))
+  else
+    dir = mktempdir()
+    length(joinpath(dir, "julia")) < 100 || (dir = mktempdir("/tmp"))
+    chmod(dir, 0o700)
+    r.socket = joinpath(dir, "julia")
+  end
   server = r.server = Sockets.listen(r.socket)
   @async while isopen(server)
     talk = try Sockets.accept(server) catch; break end
@@ -207,7 +220,13 @@ serve!(r::Repl) = begin
 end
 
 "The command that an agent's program starts as the tool server of `r`: the program and what it's given"
-command(r::Repl) = (serve!(r); (NC, ["-U", r.socket]))
+command(r::Repl) = begin
+  serve!(r)
+  Sys.isapple() && return (NC, ["-U", r.socket])
+  starter = joinpath(Sys.BINDIR, Sys.iswindows() ? "ladder.exe" : "ladder")
+  isfile(starter) && return (starter, ["--join", r.socket])
+  (joinpath(Sys.BINDIR, Sys.iswindows() ? "julia.exe" : "julia"), ["--startup-file=no", "-e", JOIN, r.socket])
+end
 
 "Read each line that the agent's program sends through `talk`, and answer it. A call of the tool is answered when its code has run, and other lines are answered meanwhile."
 hear(r::Repl, talk) = begin

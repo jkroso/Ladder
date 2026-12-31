@@ -22,6 +22,11 @@
 # key went down. So from the first `start` on, a thread of its own does
 # Julia's reading and writing: see `own_io!`.
 
+# Windows has another kind of terminal, which console.jl opens. It gives what
+# this file needs of a program and of its input and output.
+
+@use "./console" => Consoles
+
 const O_RDWR = Base.Filesystem.JL_O_RDWR
 const O_NOCTTY = Base.Filesystem.JL_O_NOCTTY
 # The number of the call that sets the size of a terminal
@@ -32,13 +37,15 @@ const MOST_WAITING = 4_000_000   # bytes that a program can have written before 
 mutable struct Shell
   fd::Cint
   tty::String                      # the name of the terminal's device, as the program has it
-  io::Base.TTY
-  process::Base.Process
+  io::Union{Base.TTY,Consoles.Ends}
+  process::Union{Base.Process,Consoles.Program}
   got::Vector{UInt8}               # what the program wrote and nothing took yet
   lock::ReentrantLock
   out::Channel{Vector{UInt8}}      # what waits to be sent to the program
   wake::Any
   ended::Bool                      # every program let go of the terminal: nothing more will be written
+  said::Bool                       # the program has written something
+  Shell(fd, tty, io, process, wake) = new(fd, tty, io, process, UInt8[], ReentrantLock(), Channel{Vector{UInt8}}(Inf), wake, false, false)
 end
 
 # A Shell shows as one word. Its process holds the whole environment, which has the person's keys and
@@ -78,8 +85,12 @@ end
 
 "The shell that the person uses, with what makes it read their settings as a terminal app's shell does"
 shell() = begin
-  sh = get(ENV, "SHELL", "")
-  [isfile(sh) ? sh : "/bin/zsh", "-l"]
+  if Sys.iswindows()
+    found = Sys.which("pwsh")     # the PowerShell that a person installs is newer than Windows' own
+    return [something(found, "powershell.exe"), "-NoLogo"]
+  end
+  tried = (get(ENV, "SHELL", ""), "/bin/zsh", "/bin/bash", "/bin/sh")
+  [tried[something(findfirst(isfile, tried), 4)], "-l"]
 end
 
 const io_moved = Ref(false)
@@ -107,8 +118,12 @@ another thread, each time the program has written more and when it ends.
 """
 start(command::Vector{String}=shell(); dir=homedir(), rows=24, cols=80, env=(), wake=() -> nothing) = begin
   own_io!()
+  if Sys.iswindows()
+    io, program = Consoles.open_console(command, surroundings(env), isdir(dir) ? dir : homedir(), rows, cols)
+    return watched(Shell(Cint(-1), "", io, program, wake))
+  end
   fd = ccall(:posix_openpt, Cint, (Cint,), O_RDWR | O_NOCTTY)
-  fd == -1 && error("This Mac gave no pseudo-terminal.")
+  fd == -1 && error("The system gave no pseudo-terminal.")
   if ccall(:grantpt, Cint, (Cint,), fd) != 0 || ccall(:unlockpt, Cint, (Cint,), fd) != 0
     ccall(:close, Cint, (Cint,), fd)
     error("The pseudo-terminal can't be used.")
@@ -123,13 +138,17 @@ start(command::Vector{String}=shell(); dir=homedir(), rows=24, cols=80, env=(), 
     close(io)
     rethrow()
   end
-  s = Shell(fd, name, io, process, UInt8[], ReentrantLock(), Channel{Vector{UInt8}}(Inf), wake, false)
+  watched(Shell(fd, name, io, process, wake))
+end
+
+"Read, write and wait for the program of `s`, each in its own time"
+watched(s::Shell) = begin
   Threads.@spawn read_all!(s)
   Threads.@spawn write_all!(s)
   # The reading ends when the last program that has the terminal lets go of it. A shell can end and leave one behind,
   # like a job that it started with &. So the end of the shell itself wakes the window too, a moment after, when what
   # it last wrote has been read.
-  Threads.@spawn (wait(process); sleep(0.05); s.wake())
+  Threads.@spawn (wait(s.process); sleep(0.05); s.wake())
   s
 end
 
@@ -138,6 +157,7 @@ read_all!(s::Shell) = begin
     while !eof(s.io)
       bytes = readavailable(s.io)
       @lock s.lock append!(s.got, bytes)
+      s.said = true
       s.wake()
       # A program that writes faster than the window reads waits, as it does in any terminal
       while isopen(s.io) && @lock(s.lock, length(s.got)) > MOST_WAITING
@@ -184,7 +204,8 @@ True while a program that the shell started runs in the terminal, like `sleep`
 or an editor, and false while the shell waits for a command. The program that
 has the terminal's foreground is another than the shell then.
 """
-busy(s::Shell) = !s.ended && alive(s) && (group = ccall(:tcgetpgrp, Cint, (Cint,), s.fd); group > 0 && group != getpid(s.process))
+busy(s::Shell) = !s.ended && alive(s) && (Sys.iswindows() ? Consoles.has_child(s.process) : has_foreground(s))
+has_foreground(s::Shell) = (group = ccall(:tcgetpgrp, Cint, (Cint,), s.fd); group > 0 && group != getpid(s.process))
 
 "The number of the program that was started. A shell keeps it for as long as it runs."
 pid(s::Shell) = Int(getpid(s.process))
@@ -203,6 +224,7 @@ shell starts, and while a program of its settings asks a question.
 """
 reading(s::Shell) = begin
   (s.ended || !alive(s) || busy(s)) && return false
+  Sys.iswindows() && return s.said     # Windows doesn't say. A shell writes its prompt when it's ready.
   settings = zeros(UInt8, 256)
   ccall(:tcgetattr, Cint, (Cint, Ptr{UInt8}), s.fd, settings) == 0 || return false
   settings[LINE_FLAGS+1:LINE_FLAGS+4] |> flags -> reinterpret(UInt32, flags)[1] & WHOLE_LINES == 0
@@ -216,12 +238,19 @@ status(s::Shell) = alive(s) ? nothing : s.process.exitcode
 
 "Tell the program that its terminal has `rows` lines and `cols` cells now"
 Base.resize!(s::Shell, rows::Integer, cols::Integer) = begin
+  Sys.iswindows() && (s.ended || Consoles.resize_console!(s.process, rows, cols); return s)
   s.ended || ccall(:ioctl, Cint, (Cint, Culong, Ptr{UInt16}...), s.fd, SET_SIZE, UInt16[rows, cols, 0, 0])
   s
 end
 
 "End the program: it's told that its terminal has gone, as when a terminal app's window closes"
 stop!(s::Shell) = begin
+  if Sys.iswindows()
+    isopen(s.out) && close(s.out)
+    p = s.process     # its reader goes on until the console has closed, as Windows waits for its last words to be read
+    Threads.@spawn (Consoles.close_console!(p); sleep(0.5); kill(p); close(s.io))
+    return s
+  end
   alive(s) && (try kill(s.process, Base.SIGHUP) catch end)
   isopen(s.out) && close(s.out)
   isopen(s.io) && close(s.io)
