@@ -9,6 +9,7 @@
 @use "../page/caret_span" caret_span
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse onscroll
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use "./drive" drive middle
 @use GeometryBasics: Vec2
 
@@ -130,6 +131,32 @@ wheel(by) = begin
   w.mouse = typeof(w.mouse)(K.text_left(e) + 40px, 400px)
   onscroll(w, Vec2{px}(0px, px(-by / 30)), true)
   frames(3)
+end
+
+"The outline's pixels, as the next frame shows them. With `afresh`, the frame paints the whole window."
+outline_pixels(; afresh=false) = begin
+  saved = skipping[]
+  afresh && (skipping[] = false)
+  p = try copy(frame(w)) finally skipping[] = saved end
+  r, k = K.rect(e.nodes[:outline_pane]), size(p, 2) / W
+  y, x = round.(Int, k .* K.num.((r.top, r.left)))
+  p[y+1:end, x+1:end]
+end
+
+@testset "A row of the outline keeps its words as the mouse comes to it and leaves" begin
+  frames()
+  before = outline_pixels()
+  for row in rows()   # one a level in, "Colours", is clear of the line at the left, so only its words are painted
+    x, y = middle(row)
+    w.mouse = Vec2{px}(x * px, y * px); onmouse(w, MouseMove(w.mouse, w))
+    over = outline_pixels()
+    @test frame_stats(w).dirty_area < 0.3
+    @test (over == before) == (row.now && !row.opens)   # the row that you're reading has the colour already
+    @test over == outline_pixels(afresh=true)
+    frames(1)
+    w.mouse = Vec2{px}(500px, 400px); onmouse(w, MouseMove(w.mouse, w))
+    @test outline_pixels() == before
+  end
 end
 
 @testset "When the caret moves, the outline's dot goes to it, and when you scroll it's where you read" begin
