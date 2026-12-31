@@ -32,7 +32,9 @@
 @use "../files/pictures" forget_pictures!
 @use "../page/page_async" wake_page!
 
-export FREES, FREEING, forget_buffer!, forget_drawings!, forget_layouts!, forget_views!, forget_page_pictures!, free_memory!, free_soon!, give_back!, names_path, time_to_free
+export FREES, FREEING, IDLE_WATCHING, IDLE_QUIET, IDLE_EVERY, IDLE_ALLOC,
+       forget_buffer!, forget_drawings!, forget_layouts!, forget_views!, forget_page_pictures!,
+       free_memory!, free_soon!, give_back!, names_path, time_to_free, time_to_idle_free, watch_idle!
 
 "True when the key `k` of a window's parts has the path `path` in it, at any depth"
 names_path(k, path) = k isa AbstractString ? k == path : k isa Tuple && any(x -> names_path(x, path), k)
@@ -165,8 +167,12 @@ give_back!() = begin
   end
 end
 
+const FREE_LOCK = ReentrantLock()
+const LAST_FREED = Ref(0.0)
+const LAST_ALLOC = Ref(Int64(0))
+
 "Collect all of Julia's garbage and hand its memory back to macOS. It gives how many bytes macOS took."
-free_memory!() = begin
+free_memory!() = lock(FREE_LOCK) do
   live = Base.gc_live_bytes()
   STOP_RATE[] = @elapsed(GC.gc(true)) / max(live, 1)
   # What a picture or a model had on the graphics card goes in the window's next frame
@@ -174,7 +180,10 @@ free_memory!() = begin
   sleep(0.2)
   # A window empties its own store of what it drew after 10 seconds. Nothing empties the one for pictures off the screen.
   purge_cache!(cached_offscreen_ctx[])
-  give_back!()
+  got = give_back!()
+  LAST_FREED[] = time()
+  LAST_ALLOC[] = Int64(Base.gc_total_bytes(Base.gc_num()))
+  got
 end
 
 "True or false to free the memory of a closed page or not, whatever its window. When it's nothing, a window on the screen does."
@@ -186,6 +195,10 @@ const SHORT_STOP = 0.1    # seconds
 "How many seconds a full collection takes for each byte of live data: a guess, until the first one has run"
 const STOP_RATE = Ref(4e-10)
 
+const IDLE_QUIET = Ref(15.0)                # seconds of no input before an idle full collection runs
+const IDLE_EVERY = Ref(45.0)                # minimum seconds between idle full collections
+const IDLE_ALLOC = Ref(32 * 1024 * 1024)    # bytes allocated since the last sweep before idling collects again
+
 """
 True when a full collection that stops the windows for about `stop` seconds can
 run now: `closed` seconds after the last page closed, and `still` seconds after
@@ -195,8 +208,26 @@ for 10 seconds, so it doesn't come between two words that somebody types.
 time_to_free(closed, still, stop) =
   closed >= FREE_AFTER && still >= max(QUIET, 10stop) || closed >= FREE_BY && stop < SHORT_STOP
 
+"""
+True when an idle full collection can run now: `since_free` seconds since the
+last full collection, `still` seconds since somebody last used a window, `stop`
+seconds of expected pause, and `allocated` bytes allocated since the last sweep.
+"""
+time_to_idle_free(since_free, still, stop, allocated) =
+  allocated >= IDLE_ALLOC[] && since_free >= IDLE_EVERY[] && still >= max(IDLE_QUIET[], 10stop)
+
 const CLOSED_AT = Ref(0.0)
 const FREEING = Threads.Atomic{Bool}(false)
+const IDLE_WATCHING = Threads.Atomic{Bool}(false)
+
+__init__() = begin
+  CLOSED_AT[] = 0.0
+  LAST_FREED[] = 0.0
+  LAST_ALLOC[] = Int64(0)
+  FREEING[] = false
+  IDLE_WATCHING[] = false
+  nothing
+end
 
 "What changes in the windows while somebody uses them"
 in_use() = Any[(w = window_of(e); w === nothing ? nothing : (w.mouse, w.keys, e.scroll.offset, e.buf.version, e.buf.caret)) for e in copy(editors)]
@@ -227,7 +258,42 @@ finally
   FREEING[] = false
 end
 
+"Start watching open windows so memory is reclaimed whenever the app sits idle after doing work."
+watch_idle!() = begin
+  FREES[] === false && return nothing
+  Threads.atomic_cas!(IDLE_WATCHING, false, true) && return nothing
+  errormonitor(Threads.@spawn idle_when_quiet!())
+  nothing
+end
+
+"While any window is open, run `free_memory!` whenever the app sits idle after allocating memory."
+idle_when_quiet!() = try
+  LAST_FREED[] == 0.0 && (LAST_FREED[] = time())
+  LAST_ALLOC[] == 0 && (LAST_ALLOC[] = Int64(Base.gc_total_bytes(Base.gc_num())))
+  was, since = in_use(), time()
+  while !isempty(editors) && FREES[] !== false
+    sleep(min(1.0, max(0.05, IDLE_QUIET[] / 4)))
+    (isempty(editors) || FREES[] === false) && break
+    now_t = time()
+    now_state = in_use()
+    if !isequal(now_state, was)
+      was, since = now_state, now_t
+      continue
+    end
+    FREEING[] && continue
+    allocated = Int64(Base.gc_total_bytes(Base.gc_num())) - LAST_ALLOC[]
+    if time_to_idle_free(now_t - LAST_FREED[], now_t - since, STOP_RATE[] * Base.gc_live_bytes(), allocated)
+      free_memory!()
+      was, since = in_use(), time()
+    end
+  end
+finally
+  IDLE_WATCHING[] = false
+end
+
 # The build of the app closes tabs in a window that isn't on the screen, so it never runs these
 precompile(free_when_quiet!, ())
+precompile(idle_when_quiet!, ())
+precompile(watch_idle!, ())
 precompile(free_memory!, ())
 precompile(give_back!, ())

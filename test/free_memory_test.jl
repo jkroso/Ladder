@@ -163,3 +163,36 @@ end
     K.FREES[] = nothing
   end
 end
+
+@testset "idle memory reclamation waits for quiet, cooldown, and new allocations" begin
+  quiet, every, alloc = K.IDLE_QUIET[], K.IDLE_EVERY[], K.IDLE_ALLOC[]
+  try
+    K.IDLE_QUIET[] = 15.0
+    K.IDLE_EVERY[] = 45.0
+    K.IDLE_ALLOC[] = 32 * 1024 * 1024
+    @test !K.time_to_idle_free(60.0, 20.0, 0.05, 1_000_000)         # not enough allocated
+    @test !K.time_to_idle_free(30.0, 20.0, 0.05, 64_000_000)        # too soon since last sweep
+    @test !K.time_to_idle_free(60.0, 10.0, 0.05, 64_000_000)        # not quiet long enough
+    @test !K.time_to_idle_free(60.0, 18.0, 2.0, 64_000_000)         # long pause waits 10x stop
+    @test K.time_to_idle_free(60.0, 20.0, 2.0, 64_000_000)
+    @test K.time_to_idle_free(45.0, 15.0, 0.05, 32 * 1024 * 1024)
+
+    # End-to-end: watch_idle! triggers a full sweep when the window sits idle after allocating
+    e, w = window()
+    K.IDLE_QUIET[] = 0.2
+    K.IDLE_EVERY[] = 0.2
+    K.IDLE_ALLOC[] = 1_000_000
+    K.FREES[] = true
+    before = Base.gc_num().full_sweep
+    K.watch_idle!()
+    @test K.IDLE_WATCHING[]
+    # Allocate > 1 MB of garbage so the idle watcher has work to collect
+    _ = [Vector{UInt8}(undef, 256 * 1024) for _ in 1:8]
+    @test timedwait(() -> Base.gc_num().full_sweep > before, 30.0) == :ok
+  finally
+    K.FREES[] = false
+    timedwait(() -> !K.IDLE_WATCHING[], 5.0)
+    K.IDLE_QUIET[], K.IDLE_EVERY[], K.IDLE_ALLOC[] = quiet, every, alloc
+    K.FREES[] = nothing
+  end
+end

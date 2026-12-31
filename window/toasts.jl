@@ -13,6 +13,7 @@
 @use "../files/file_view" exports...
 @use "./last_place" exports...
 @use "./recent" keep_recent!
+@use "./free_memory" watch_idle!
 @use "../app/env" => AppEnv
 @use "../app/facts" => Facts
 @use "../app/crash" leave
@@ -533,6 +534,7 @@ open_editor(args) = begin
   was === nothing || put_place!(e, was)
   active = join(filter(!isempty, (e.folder, e.buf.path)), "\n")
   async_startup && start_startup_async!(home; active, defer=true)
+  watch_idle!()
   # This returns when the last window has closed. The window is drawn with the methods of the startup page's code too.
   Base.invokelatest(display, w)
   keep_place!(quit_editor(e))
