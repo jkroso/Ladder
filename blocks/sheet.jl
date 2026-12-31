@@ -245,6 +245,21 @@ nudged(text::AbstractString, steps::Int) = begin
 end
 
 """
+What `typed` writes in the place of `was`, a number and its unit like 1800mm.
+A number typed with no unit keeps the unit that was there, so 2000 is 2000mm.
+A number can have commas, as the page shows 1,800mm. It's nothing when nothing
+is typed.
+"""
+retyped(was::AbstractString, typed::AbstractString) = begin
+  new = strip(typed)
+  isempty(new) && return nothing
+  new = replace(new, r"^-?\d{1,3}(?:,\d{3})+(?![\d,])" => s -> replace(s, "," => ""))
+  new = replace(new, r"^(-?)(?=\.\d)" => s"\g<1>0")   # .5m is 0.5m, which a drag can change
+  at = number_at(was)
+  at !== nothing && occursin(r"^-?\d+(?:\.\d+)?$", new) ? new * chop(was, head=at[2], tail=0) : String(new)
+end
+
+"""
 What a row came to. `text` is its value as the row shows it, or what went
 wrong. `solved` is true for a row that the sheet worked out backwards, from the
 answer that a row under it must come to. `value` is the value itself when the
@@ -1187,6 +1202,6 @@ run_in_row(mod::Module, code::AbstractString, rows, r::Int; given=()) = begin
   run_row(mod, g === nothing ? ex : g[1])
 end
 
-export SHEET, Result, NONE, opens_card, result_of_value, Given, NoValue, NO_VALUE, hand_down, PageVars, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, cases, properties_at,
+export SHEET, Result, NONE, opens_card, result_of_value, Given, NoValue, NO_VALUE, hand_down, PageVars, CompiledNames, compile_names, add_compiled!, sheetcells, parts, ident, uses, tally, known, name_values, number_at, nudged, retyped, cases, properties_at,
        sheet_module, page_names, run_in_row, unknown, units, assign!, RUN_ROW, SHEET_PAGE,
        var"@page_use", load_page_vars, LOAD_PAGE_VARS, IMPORTS_VERSION, page_use_bindings, has_page_use, is_markdown_spec, parse_page_use

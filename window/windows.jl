@@ -738,6 +738,7 @@ leave_page!(e, path; record=true) = begin
   bring_back!(e, path)   # the page that shows now can be one that an agent works on behind the window
   # A sound that the last page was playing stops. A new window has no last page, and another window's sound plays on.
   isempty(e.buffers) || silence!()
+  settle_number!(e) || drop_number!(e)   # a number that's typed goes into the page that leaves
   write_blocks!(e)   # the page that leaves keeps what its blocks hold
   e.buf.offset = e.scroll.offset
   from = e.buf.path

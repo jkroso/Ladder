@@ -450,6 +450,8 @@ A sum can make a component too, like UI.jl's ProgressBar: !`ProgressBar(value = 
 
 A sum that is one number has a line of dashes under what it shows, like the 16m and the 2.4m above. Drag it to the right or to the left to change the number. The sums that use its name follow while the mouse moves, so the area and the paint above change with the wall. The further the mouse goes, the faster the number changes. Hold ⇧ to make each step ten times as big. ⌘Z takes a drag back.
 
+To type the number, click it. The number and its unit are selected where they are, so what you type goes in their place. Press Return, or click anywhere else, and the sums follow. Escape leaves the number as it was. A number that you type with no unit keeps its unit: type 20 over the 16m above, and the wall is 20m long. You can type another unit, like `1650cm`, or a sum, like `h * 6`.
+
 While a sum shows its code, put the caret in the code and press ⌘Return. A box under the code shows what the sum comes to, as it does for a `julia` block. Select part of the code first, like the `l` of \!`wall_area = l * h`, to see what only that part comes to. The box goes when the caret leaves the sum.
 
 A sum can use the rows of every sheet above it on the page, with a `_` for each space in a row's name: \!`wall_length` shows !`wall_length`, from the sheets above.

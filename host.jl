@@ -32,7 +32,7 @@ export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_
        lens_shapes, theirs, right_opened, in_focus, right_view, commit_talk, ask_talk!, page_module,
        detail_view, type_brief, line_rect, declared, detail_wide, sandbox, coloured, show_method!,
        code_blocks, select_all!, add_block!, sources_tick!, from_pick_tick!, page_span, isword,
-       places, run!, as_app, bar_tint, right_panel, side_part, each_selection!, nofile, scrub_tick!, scrubbing, scrub_preview, scrub_deferring, scrub_measure!, preview_shown,
+       places, run!, as_app, bar_tint, right_panel, side_part, each_selection!, nofile, scrub_tick!, scrubbing, scrub_preview, scrub_deferring, scrub_measure!, number_moved!, settle_number!, drop_number!, preview_shown,
        end_companions!, eased, omni_arc, tabs, tab_at, active_tab, all_tabs, has_tab, tab_paths, clear_tabs!, close_tabs_inside!, tab_before, preferred_agent!, inline_tick!, unused, is_companion, outline,
        companion_pane, screen_room, palette_click!, show_window!, shown_parts, window!,
        paper_window, todo_box, go_chip!, palette_chips, palette, under_palette, startup_page,
@@ -733,8 +733,17 @@ function scrub_tick! end
 "True while the mouse holds a number of the page of `e`"
 function scrubbing end
 
-"Pending deferred scrub preview `(line, lo, hi, text, display)` while dragging, or nothing"
+"What shows in the place of a number while a drag changes it or while it's typed, as `(line, lo, hi, text, display, field)`, or nothing"
 function scrub_preview end
+
+"The number that ended at column `hi` of line `i` has a new text, `by` characters longer"
+function number_moved! end
+
+"Write the number that's typed into the page's text, and take its field away. It's false when what's typed can't be read."
+function settle_number! end
+
+"Take away the field that a number is typed in, and leave the number as it was"
+function drop_number! end
 
 "True while an active scrub drag is deferring downstream side effects"
 function scrub_deferring end

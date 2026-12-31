@@ -1,6 +1,6 @@
 # Sums in a line of text
 
-A sum can go in a line of text: a `!`, and then the sum between backticks. The page shows what the sum comes to. A sum that is only a number has a line of dashes under it, and the user drags it to change it. Each sum that uses its name follows while the mouse moves. Use it to explain how numbers depend on each other, in sentences.
+A sum can go in a line of text: a `!`, and then the sum between backticks. The page shows what the sum comes to. A sum that is only a number has a line of dashes under it. The user drags it to change it, or clicks it to type a new number. Each sum that uses its name follows. Use it to explain how numbers depend on each other, in sentences.
 
 ```
 A wall that is !`l = 16m` long and !`h = 2.4m` high has an area of !`wall_area = l * h`.

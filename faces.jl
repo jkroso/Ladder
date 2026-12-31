@@ -11,6 +11,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI WrapMode Theme light describe inputs detach! skia_font installed_faces weight_of weight_name isitalic Icon
 @use "github.com/jkroso/UI.jl" handled cursor rect popup! popups show_tooltip! hide_tooltip! click_starts! click_ends! Bubble
+@use "github.com/jkroso/UI.jl/Interface/abstract" scale theme
 @use "./html" NOTE PICTURE LINK_END not_pictures
 @use "./markdown" Kind Line Span spans words isdone MATTER TOML_MATTER opens_callout indented_code
 @use "./markdown" COMMENT
@@ -36,7 +37,7 @@ export note_mark, notes_stamp, col_slice, equation, ticked_then, evaluate, evalu
        converted_sum!, converted_sum, any_converted,
        SYMBOLS, symbols!, codeblock, code_size, CELL_LANG, geometry, SITE_FONT, NEWS_TYPE, NEWS_HEADINGS,
        markup_shows, component_theme, SHEET_FILE, SHEET_FONT, SHEET_WEIGHT, capitals, capital,
-       picture_piece, pictures_in, shows_pictures, clicks_through
+       picture_piece, pictures_in, shows_pictures, clicks_through, TYPED_HIGH
 
 # The kinds of block and of mark decide these, so this file only names them.
 
@@ -732,6 +733,7 @@ const INLINE_W = 180px   # of a node in a line of text that has no width of its 
 inline(e, i::Int, s::Span, base::Face) = begin
   pv = scrub_preview(e)
   if pv !== nothing && pv.line == i && s.col <= pv.lo && pv.hi <= s.col + length(s.text)
+    pv.field === nothing || return typed_piece(s, pv.field, base)
     return piece(preview_shown(pv.display, pv.text), s.col, Face(base, color=base.color, highlit=s.highlit), atomic=true, n=length(s.text), words=true)
   end
   k = ordinal(e, i, s)
@@ -744,6 +746,16 @@ inline(e, i::Int, s::Span, base::Face) = begin
   failed && return piece(s.text, s.col, base, atomic=true, n=n, node=sum_error(e, s.text, k, text, base))
   # A value between == and ==, or in the words that a comment is about, has the highlighter's colour behind it too
   piece(text, s.col, Face(base, highlit=s.highlit), atomic=true, n=n, words=true)
+end
+
+const TYPED_HIGH = 1.2   # how tall the field of a number that's typed is, in sizes of its text
+
+"The piece that stands for the sum `s` while its number is typed in the field `input`: the field, as wide as what's typed, in the look of the text round it"
+typed_piece(s::Span, input, base::Face) = begin
+  # The field makes its text bigger or smaller with its theme, and the face has its size on the page already
+  input.font_family, input.font_size, input.color = base.family, base.size / scale(theme(input)), base.color
+  node = Inline(input, measure(base, input.text) + 2px, base.size * TYPED_HIGH)   # 2px is for the caret at the end
+  piece(s.text, s.col, base, atomic=true, n=length(s.text), node=node)
 end
 
 # --- a sum that went wrong -----------------------------------------------------------------

@@ -23,6 +23,7 @@
 @use "../agent/kinds" exports...
 @use "../agent/ask" exports...
 @use "./drag_number" exports...
+@use "./type_number" exports...
 @use "../code/givers" exports...
 @use "../code/page_run" exports...
 @use "./page_mouse" exports...
@@ -327,12 +328,17 @@ scrubbing(e) = (st = get(e.states, Scrubbing, nothing); st !== nothing && st.hel
 "True while an active scrub drag is deferring downstream side effects"
 scrub_deferring(e) = (st = get(e.states, Scrubbing, nothing); st !== nothing && st.held !== nothing && st.pending !== nothing)
 
-"Pending deferred scrub preview `(line, lo, hi, text, display)` while dragging, or nothing"
+"""
+What shows in the place of a number that isn't in the page's text yet, as
+`(line, lo, hi, text, display, field)`, or nothing. It's the pending deferred
+preview of a number while a drag changes it, with no `field`, or a number
+that's typed, with the field that it's typed in: see `number_preview`.
+"""
 scrub_preview(e) = begin
   st = get(e.states, Scrubbing, nothing)
-  (st === nothing || st.held === nothing || st.pending === nothing) && return nothing
+  (st === nothing || st.held === nothing || st.pending === nothing) && return number_preview(e)
   h, p = st.held, st.pending
-  (line=h.line, lo=h.lo, hi=h.hi, text=p.text, display=p.display)
+  (line=h.line, lo=h.lo, hi=h.hi, text=p.text, display=p.display, field=nothing)
 end
 
 "Replace the number inside `display` (like \"1,850mm\" or \"\$1,200\") with `new_num` formatted via `shown`, without eval."
@@ -476,8 +482,23 @@ scrub_to!(e, pos) = begin
   scrub_apply!(e, new, steps)
 end
 
-"What happens in each frame to a number that the mouse holds: deferred previews flush after a brief pause or when the mouse lets go. A press that never moved was a click, and puts the caret there."
+"The number that ended at column `hi` of line `i` has a new text, `by` characters longer. A number after it on the line, which the mouse holds, moves along."
+number_moved!(e, i::Int, hi::Int, by::Int) = begin
+  st = get(e.states, Scrubbing, nothing)
+  (st === nothing || st.held === nothing) && return e
+  s = st.held
+  s.line == i && s.lo >= hi && (st.held = (; s..., lo=s.lo + by, hi=s.hi + by))
+  e
+end
+
+"""
+What happens in each frame to a number that the mouse holds: deferred previews
+flush after a brief pause or when the mouse lets go. A press that never moved
+was a click, and puts a field there to type the number in: see `type_number!`.
+In a sheet, and where the page shows as text, it puts the caret there.
+"""
 scrub_tick!(e) = begin
+  number_tick!(e)
   st = get(e.states, Scrubbing, nothing)
   (st === nothing || st.held === nothing) && return e
   if held(e, Keys.mouse_left)
@@ -499,7 +520,7 @@ scrub_tick!(e) = begin
   b = e.buf
   b.typed = 0.0
   w = window_of(e)
-  if !s.moved && w !== nothing
+  if !s.moved && w !== nothing && !type_number!(e, s.line, s.lo)
     b.caret = b.anchor = settle(b, locate(e, w.mouse))
     touch!(e)
   end

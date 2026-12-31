@@ -308,7 +308,7 @@ A `spreadsheet` is a grid. Column letters and row numbers name the cells, and a 
 
 #### Sums in a line of text
 
-A sum can go in a line of text: a `!`, and then the sum between backticks. The page shows what the sum comes to. A sum that is only a number has a line of dashes under it, and the user drags it to change it. Each sum that uses its name follows while the mouse moves. Use it to explain how numbers depend on each other, in sentences.
+A sum can go in a line of text: a `!`, and then the sum between backticks. The page shows what the sum comes to. A sum that is only a number has a line of dashes under it. The user drags it to change it, or clicks it to type a new number. Each sum that uses its name follows. Use it to explain how numbers depend on each other, in sentences.
 
 Before you write one, read the file `sums.md` in the folder of this skill. It has examples, and how a sum uses names. They are in a file of their own because Claude Code runs a `!` and a code span in a skill as a shell command.
 

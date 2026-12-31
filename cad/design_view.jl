@@ -651,6 +651,7 @@ that saves a page when you leave its window, the pages are saved here instead.
 """
 closes!(e, w) = begin
   state_of(e, CloseAnyway).on && return true
+  settle_number!(e) || drop_number!(e)   # a number that's typed goes into the page
   write_blocks!(e)   # a block's own changes count as changes to the page
   if e.autosave
     # A page that can't be written is asked about, and Save then says why it can't
