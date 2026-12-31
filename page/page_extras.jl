@@ -7,6 +7,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl/skia" rectangle rounded_rectangle sk_color with_fill_paint
+@use Base64: base64encode
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
@@ -1209,8 +1210,14 @@ can't be drawn as a diagram. It has the Sepia colours, which the page of HTML
 has too, and it's as big as it is in the editor at its usual size. Its text is
 drawn as shapes, so it looks the same on a computer that hasn't got the font.
 `language` names the kind of code whose first line doesn't say it, like "d2".
+Windows's Skia can't write SVG, so there the SVG holds a sharp PNG of the diagram.
 """
 diagram_svg(code::AbstractString; language="") = begin
+  Sys.iswindows() && return drawn_diagram(code; language) do scene, size, w, h
+    png = scene_png(scene, size, w, h, 3)
+    png === nothing ? nothing : "<svg viewBox=\"0 0 $w $h\" role=\"img\" xmlns=\"http://www.w3.org/2000/svg\" width=\"$w\" height=\"$h\">" *
+      "<image width=\"$w\" height=\"$h\" href=\"data:image/png;base64,$(base64encode(png))\"/></svg>"
+  end
   stream = Skia.sk_dynamic_memory_wstream_new()
   try
     drawn_diagram(code; language) do scene, size, w, h
@@ -1237,7 +1244,11 @@ The diagram that `code` describes, as the bytes of a PNG picture, or nothing
 if the code can't be drawn as a diagram. It has the colours of paper, white
 behind black, and `scale` pixels to each px, so it's sharp on a page or a slide.
 """
-diagram_png(code::AbstractString; language="", scale=2) = drawn_diagram(code; language, palette=PAPER) do scene, size, w, h
+diagram_png(code::AbstractString; language="", scale=2) =
+  drawn_diagram((scene, size, w, h) -> scene_png(scene, size, w, h, scale; paper=colours.bg), code; language, palette=PAPER)
+
+"The bytes of a PNG of `scene`, which is laid out in `w` × `h` px, with `scale` pixels to each px. Nothing is behind it unless `paper` gives a colour. It's nothing when the picture is too big."
+scene_png(scene, size, w, h, scale; paper=nothing) = begin
   W, H = ceil(Int, w * scale), ceil(Int, h * scale)
   info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_RGBA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(W), Int32(H)))
   GC.@preserve info begin
@@ -1245,7 +1256,7 @@ diagram_png(code::AbstractString; language="", scale=2) = drawn_diagram(code; la
     surface == C_NULL && return nothing
     try
       canvas = Skia.sk_surface_get_canvas(surface)
-      Skia.sk_canvas_clear(canvas, sk_color(colours.bg))
+      Skia.sk_canvas_clear(canvas, paper === nothing ? 0x00000000 : sk_color(paper))
       Skia.sk_canvas_scale(canvas, Float32(scale), Float32(scale))
       draw(canvas, size, scene)
       image = Skia.sk_surface_make_image_snapshot(surface)

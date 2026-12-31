@@ -128,7 +128,8 @@ end
   for (name, (good, bad)) in KINDS
     svg = K.diagram_svg(good)
     # Its lines and its words are all shapes, so it looks the same where the font isn't
-    @test svg !== nothing && count("<path", svg) > 10 && !occursin("<text", svg)
+    # Windows's Skia can't write shapes, so there they're in a picture.
+    @test svg !== nothing && !occursin("<text", svg) && (Sys.iswindows() ? occursin("data:image/png;base64,", svg) : count("<path", svg) > 10)
     @test K.diagram_svg(bad) === nothing
     @test occursin("<pre><code class=\"language-mermaid\">" * K.escape(bad) * "</code></pre>", out)
   end
