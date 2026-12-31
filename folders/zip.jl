@@ -129,9 +129,11 @@ contents(path::AbstractString) = begin
       dir in have || (push!(have, dir); push!(entries, Entry(name=dir)))
     end
   end
-  sort!(entries, by=en -> lowercase.(split(rstrip(en.name, '/'), '/')))
-  unique!(en -> en.name, entries)
-  Zip(path=String(path), entries=entries, size=sum(en.size for en in entries; init=0))
+  # Build each path's sort key once. Stable ties keep the first duplicate.
+  paths = [lowercase.(split(rstrip(en.name, '/'), '/')) for en in entries]
+  sorted = entries[sortperm(paths)]
+  unique!(en -> en.name, sorted)
+  Zip(path=String(path), entries=sorted, size=sum(en.size for en in sorted; init=0))
 end
 
 "The folders and then the files of the zip file `z` that are in the folder `dir`, like `plans/`, or at the top with \"\""
