@@ -47,9 +47,9 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
        opening_line, codex_line!, SlashCommand, OWN_COMMANDS, AGENT_COMMANDS, EarlierSession, commands!,
        one_line_of, claude_commands, acp_commands, own_command, slash_commands, slash_named, goes_bare,
-       BESIDE_COMMANDS, ANTIGRAVITY_COMMANDS, GROK_COMMANDS, goes_beside, beside_command, grok_usage_command,
+       BESIDE_COMMANDS, ANTIGRAVITY_COMMANDS, CODEX_COMMANDS, GROK_COMMANDS, added_commands, goes_beside, beside_command, grok_usage_command,
        run_beside!, lists_command, listed_soon, LIST_WAIT, beside_said, antigravity_beside, antigravity_usage, antigravity_credits,
-       grok_beside, grok_session_usage, SUGGEST_WAIT, suggesting, unsuggest!,
+       remains_line, codex_beside, codex_ask, codex_usage, codex_limit_name, CODEX_WAIT, grok_beside, grok_session_usage, SUGGEST_WAIT, suggesting, unsuggest!,
        ran_note!, your_words, HISTORY_MOST, recent_part, iso_time, ago_words, in_words, CLAUDE_SESSIONS, SESSIONS_MOST,
        TITLE_READS, claude_folders, quick_field, claude_said, claude_title, claude_sessions, claude_history,
        CODEX_FOLDER, codex_folder, codex_names, codex_item, codex_text, codex_first_words, codex_sessions, codex_briefed, codex_history,
@@ -2235,7 +2235,8 @@ end
 # commands, like `/compact`, and its skills. Such a command goes to the agent
 # as you typed it, with nothing of Ladder's before it, because the agent
 # reads a command only at the start of a message. An agent that works by
-# turns has no commands of its own.
+# turns lists no commands. Ladder adds the ones that it can run for an agent
+# that doesn't list them, like /usage: see "a command beside a turn".
 
 """
 A command that you type after a slash. `about` says what it does in a few
@@ -2310,9 +2311,7 @@ slash_commands(p::AgentPane) = begin
   for c in get(AGENT_COMMANDS, (s.agent, s.dir), SlashCommand[])
     any(o -> o.name == c.name, list) || push!(list, c)
   end
-  who = agent_kind(s.agent).name
-  extra = who == "Antigravity" ? ANTIGRAVITY_COMMANDS : who == "Grok" ? GROK_COMMANDS : SlashCommand[]
-  for c in extra
+  for c in added_commands(agent_kind(s.agent).name)
     any(o -> o.name == c.name, list) || push!(list, c)
   end
   list
@@ -2361,21 +2360,26 @@ const ANTIGRAVITY_COMMANDS = [
 const GROK_COMMANDS = [
   SlashCommand("usage", "Show plan and session token and cost usage", "", false)]
 
+"Codex's command that `codex exec` doesn't list or run, so Ladder lists it and asks `codex app-server` in a program of its own. Codex's own terminal shows the same limits for /status, and Ladder gives it the name that the other agents have."
+const CODEX_COMMANDS = [
+  SlashCommand("usage", "Show what remains of your plan's limits and when they reset", "", false)]
+
+"The commands that Ladder adds to the list of the agent called `who`, as the agent's program doesn't list them. Each runs in a program of its own."
+added_commands(who::AbstractString) =
+  who == "Antigravity" ? ANTIGRAVITY_COMMANDS : who == "Codex" ? CODEX_COMMANDS : who == "Grok" ? GROK_COMMANDS : SlashCommand[]
+
 """
 True when `words` are a command that a program of its own runs beside the
 session `s`. For Claude Code, that's only when it listed the command (with an
 API key it has no /usage), or hasn't listed its commands yet: `run_beside!`
-then waits for the list. For
-Antigravity and Grok, their ACP programs don't handle /usage (or Antigravity's
-/quota and /credits), so they always run in a program of their own.
+then waits for the list. The commands that Ladder adds for the other agents
+always run in a program of their own: see `added_commands`.
 """
 goes_beside(s::AgentSession, words::AbstractString) = begin
   named = slash_named(words)
-  (named === nothing || s.turns) && return false
+  named === nothing && return false
   who = agent_kind(s.agent).name
-  who == "Antigravity" && return any(c -> c.name == named[1], ANTIGRAVITY_COMMANDS)
-  who == "Grok" && return any(c -> c.name == named[1], GROK_COMMANDS)
-  (speaks_acp(s) || who != "Claude") && return false
+  who == "Claude" || return any(c -> c.name == named[1], added_commands(who))
   named[1] in BESIDE_COMMANDS && (!haskey(AGENT_COMMANDS, (s.agent, s.dir)) || lists_command(s, named[1]))
 end
 
@@ -2405,6 +2409,8 @@ beside_command(s::AgentSession, words::AbstractString) = begin
     return ACP_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), options) : `$(ACP_COMMAND[]) $options`
   elseif who == "Grok"
     return grok_usage_command(s)
+  elseif who == "Codex"
+    return TURN_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), ["app-server"]) : `$(TURN_COMMAND[]) app-server`
   end
   options = ["-p", String(words), "--output-format", "json", "--safe-mode", "--no-session-persistence"]
   SESSION_COMMAND[] === nothing ? kind_command(agent_kind(s.agent), options) : `$(SESSION_COMMAND[]) $options`
@@ -2440,12 +2446,14 @@ run_beside!(s::AgentSession, words::AbstractString) = begin
   s.beside += 1
   s.version += 1
   who, sid, dir = agent_kind(s.agent).name, s.id, s.dir
-  command = who == "Grok" ? nothing : beside_command(s, words)
+  command = who in ("Codex", "Grok") ? nothing : beside_command(s, words)
   @async begin
     text, bad = if who == "Grok"
       plan_out, plan_err, plan_ok = run_capture(grok_usage_command(s), dir)
       sess_out, sess_err, sess_ok = isempty(sid) ? ("", "", false) : run_capture(grok_usage_command(s, sid), dir)
       grok_beside(plan_out, plan_err, plan_ok, sess_out, sess_err, sess_ok, !isempty(sid))
+    elseif who == "Codex"
+      codex_beside(codex_ask(s, dir)...)
     elseif who == "Claude" && !listed_soon(s, first(slash_named(words)))
       ("$(s.agent) doesn't list the command $(first(split(words))) here, so Ladder didn't run it.", true)
     else
@@ -2512,6 +2520,13 @@ end
 "A number from JSON as a Float64, or nothing"
 json_number(x) = x isa Real ? Float64(x) : x isa JSONNumber ? tryparse(Float64, x.text) : nothing
 
+"The line of a list that says how much of the limit called `label` remains, in percent, and when it resets, at `at` in seconds. A limit that's whole has no time."
+remains_line(label, percent::Real, at::Real, now::Real) = begin
+  left = clamp(round(Int, percent), 0, 100)
+  when = left < 100 ? in_words(at, now) : ""
+  "- $label: $left% remaining" * (isempty(when) ? "" : " (resets $when)")
+end
+
 "Antigravity's quota groups from `agy -p /usage --output-format json`, as Markdown"
 antigravity_usage(data; now::Real=time()) = begin
   groups = json_field(data, "groups")
@@ -2526,10 +2541,7 @@ antigravity_usage(data; now::Real=time()) = begin
       label = json_field(b, "name")
       frac = json_number(json_field(b, "remaining_fraction"))
       (label isa String && frac !== nothing) || continue
-      label = replace(label, r"\s+Remaining$"i => "")
-      pct = clamp(round(Int, 100 * frac), 0, 100)
-      when = pct < 100 ? in_words(iso_time(json_field(b, "reset_time")), now) : ""
-      push!(lines, "- $label: $pct% remaining" * (isempty(when) ? "" : " (resets $when)"))
+      push!(lines, remains_line(replace(label, r"\s+Remaining$"i => ""), 100 * frac, iso_time(json_field(b, "reset_time")), now))
     end
     length(lines) > 1 && push!(parts, join(lines, "\n"))
   end
@@ -2543,6 +2555,98 @@ antigravity_credits(data) = begin
   isempty(left) && return ""
   upgrade = json_field(data, "upgrade_uri")
   "Remaining credits: $left" * (upgrade isa String && !isempty(upgrade) ? "\n\n[Upgrade]($upgrade)" : "")
+end
+
+const CODEX_WAIT = 30.0   # seconds that Ladder waits for Codex's app server to answer
+
+"""
+Ask Codex's app server for the limits of your plan, in the folder `dir`. It's
+a program that reads and prints lines of JSON-RPC, and it answers this with no
+turn and no tokens. It ends when its input closes, even with an answer still
+to give, so the input stays open till the answer has come. Gives the answer,
+or nothing, and what went wrong when none came.
+"""
+codex_ask(s::AgentSession, dir) = begin
+  err = IOBuffer()
+  program = try
+    ends_with_ladder!(open(pipeline(Cmd(beside_command(s, "/usage"); dir=dir), stderr=err), "r+"))
+  catch e
+    return (nothing, e isa ErrorException ? e.msg : sprint(showerror, e))
+  end
+  late = Ref(false)
+  limit = Timer(_ -> process_running(program) && (late[] = true; kill(program)), CODEX_WAIT)
+  answer = nothing
+  try
+    for o in (Dict("id" => "ladder-1", "method" => "initialize", "params" => Dict("clientInfo" => Dict("name" => "ladder", "title" => "Ladder", "version" => "1"))),
+              Dict("method" => "initialized"),
+              Dict("id" => "ladder-2", "method" => "account/rateLimits/read"))
+      println(program, sprint(write_json, o))
+    end
+    for line in eachline(program)
+      o = agent_json(line)
+      json_field(o, "id") == "ladder-2" && (answer = o; break)
+    end
+  catch e
+    e isa Base.IOError || rethrow()   # the program ended before it read all of this, and `err` says why
+  end
+  close(program.in)
+  answer === nothing || return (answer, "")   # the program ends by itself now, or `limit` ends it
+  wait(program)
+  close(limit)
+  (nothing, late[] ? "Codex didn't answer in $(round(Int, CODEX_WAIT)) seconds." : fault_line(String(take!(err))))
+end
+
+"What Codex's app server answered when it was asked for the limits of your plan, as Markdown, and whether it says what went wrong. `why` is what went wrong when `o`, the answer, is nothing."
+codex_beside(o, why::AbstractString=""; now::Real=time()) = begin
+  o === nothing && return (isempty(why) ? "The command didn't run." : String(why), true)
+  json_field(o, "error") === nothing && return (codex_usage(json_field(o, "result"); now=now), false)
+  said = fault_words(o, "The command didn't run.")
+  occursin("authentication required", said) && return ("Codex knows only the limits of a ChatGPT plan. To sign in with yours, run codex login in a terminal.", true)
+  (said, true)
+end
+
+"""
+The limits of your plan with Codex, from `account/rateLimits/read` of its app
+server, as Markdown. Your plan's limits are first. A model that has limits of
+its own comes after them.
+"""
+codex_usage(o; now::Real=time()) = begin
+  each = json_field(o, "rateLimitsByLimitId")
+  sets = each isa JSONObject && !isempty(each.values) ? copy(each.values) : Any[json_field(o, "rateLimits")]
+  title(x) = (name = json_field(x, "limitName"); name isa String && !isempty(name) ? name : "Plan usage")
+  # Codex gives them in no order
+  sort!(sets, by=x -> (json_field(x, "limitId") != "codex", title(x)))
+  parts = String[]
+  for x in sets
+    lines = String["**$(title(x))**"]
+    limit!(label, percent, at) = percent === nothing || push!(lines, remains_line(label, percent, something(json_number(at), 0.0), now))
+    for key in ("primary", "secondary")
+      w = json_field(x, key)
+      used = json_number(json_field(w, "usedPercent"))
+      used === nothing || limit!(codex_limit_name(json_number(json_field(w, "windowDurationMins"))), 100 - used, json_field(w, "resetsAt"))
+    end
+    # What a company lets one person spend
+    own = json_field(x, "individualLimit")
+    json_field(own, "limit") == "unlimited" || limit!("Spending Limit", json_number(json_field(own, "remainingPercent")), json_field(own, "resetsAt"))
+    credits = json_field(x, "credits")
+    balance = json_field(credits, "balance")
+    balance = balance isa String ? tryparse(Float64, balance) : nothing
+    if json_field(credits, "unlimited") === true
+      push!(lines, "- Credits: unlimited")
+    elseif json_field(credits, "hasCredits") === true && balance !== nothing
+      push!(lines, "- Credits: $(grouped_int(balance)) remaining")
+    end
+    length(lines) > 1 && push!(parts, join(lines, "\n"))
+  end
+  join(parts, "\n\n")
+end
+
+"The name of a limit of Codex that lasts `minutes`, as Antigravity names its own: \"Five Hour Limit\", \"Weekly Limit\""
+codex_limit_name(minutes) = begin
+  minutes === nothing && return "Limit"
+  hours = round(Int, minutes / 60)
+  hours == 5 ? "Five Hour Limit" : hours == 24 ? "Daily Limit" : hours == 7 * 24 ? "Weekly Limit" :
+    28 * 24 <= hours <= 31 * 24 ? "Monthly Limit" : hours % 24 == 0 && hours > 0 ? "$(hours ÷ 24) Day Limit" : "$hours Hour Limit"
 end
 
 "Whole number `x` with commas between thousands, like \"5,602,270\""

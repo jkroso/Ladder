@@ -167,12 +167,28 @@ K.AGENT_MODELS["Antigravity"] = K.antigravity_list("""
 # An agent that works by turns: it's started for each thing that you say, with the agent's name, the session's name and your words.
 # It prints the lines that Codex prints, as its source says.
 const turns = joinpath(dir, "turns.txt")
+const served = joinpath(dir, "served.txt")   # what Ladder asks Codex's app server
 const turner = joinpath(dir, "turn-agent")
 write(turner, replace(raw"""
 #!/bin/sh
+say() { printf '%s\n' "$1"; }
+# Ladder asks Codex for /usage with `codex app-server`, which reads and prints lines of JSON-RPC, and ends when its input closes.
+# These are lines like those that Codex 0.180.0 printed on 31 December 2026.
+if [ "$1" = "app-server" ]; then
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >> "SERVED"
+    case "$line" in
+    *'"initialize"'*)
+      say '{"id":"ladder-1","result":{"userAgent":"ladder/0.180.0","platformOs":"macos"}}'
+      say '{"method":"remoteControl/status/changed","params":{"status":"disabled"}}' ;;
+    *'"account/rateLimits/read"'*)
+      say '{"id":"ladder-2","result":{"rateLimits":{"limitId":"codex","limitName":null,"primary":{"usedPercent":88,"windowDurationMins":300,"resetsAt":4070908800},"secondary":{"usedPercent":29,"windowDurationMins":10080,"resetsAt":4070908800},"credits":{"hasCredits":false,"unlimited":false,"balance":"0"},"individualLimit":null,"planType":"plus"},"rateLimitsByLimitId":null}}' ;;
+    esac
+  done
+  exit 0
+fi
 agent="$1"; id="$2"; words="$3"
 printf '%s|%s|%s\n' "$agent" "$id" "$(printf '%s' "$words" | tr '\n' ' ')" >> "TURNS"
-say() { printf '%s\n' "$1"; }
 case "$words" in
 *'fail please'*) echo "warning: something small" >&2; echo "Error: no key for $agent" >&2; echo "at line 3" >&2; exit 1 ;;
 *'go slow'*) exec sleep 30 ;;
@@ -184,7 +200,7 @@ esac
   say '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"cat plan.md","aggregated_output":"x","exit_code":0,"status":"completed"}}'
   say '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"It has paint."}}'
   say '{"type":"turn.completed","usage":{}}'
-""", "TURNS" => turns))
+""", "TURNS" => turns, "SERVED" => served))
 chmod(turner, 0o755)
 
 # Antigravity's program for a session, `agy acp`: it reads the lines of JSON-RPC that Ladder writes, writes each down, and
@@ -1642,6 +1658,7 @@ try
     pane.field.buf.lines = ["Later words"]
     K.send_words!(pane)
     @test s.busy && K.running(s) && [x.words for x in s.waiting] == ["Later words"] && isempty(s.queue)
+    until(() -> endswith(last(readlines(turns)), "go slow"))   # the program writes its words down a moment after it starts
     n = length(readlines(turns))
     K.stop!(s)
     ok = until(() -> !s.busy && !K.running(s))
@@ -2443,10 +2460,10 @@ try
     key(Keys.enter)
     ok = until(() -> !K.running(s))
     @test ok && pane.session === nothing && pane.field.buf.lines == [""]
-    # An agent that works by turns has Ladder's commands, and none of its own
+    # Codex, which works by turns, lists no commands. It has Ladder's, and the /usage that Ladder adds.
     K.pane_agent!(pane, "Codex")
     typed("/")
-    @test names() == ["resume", "new", "clear", "model"]
+    @test names() == ["resume", "new", "clear", "model", "usage"]
     K.field!(pane, "")
     K.pane_agent!(pane, "Claude")
     frames()
@@ -2693,6 +2710,68 @@ Last 24h · 3190 requests · 36 sessions
     K.pane_agent!(pane, "Claude")
     frames()
     until(() -> !K.running(s))
+  end
+
+  @testset "Codex's /usage asks its app server in a program of its own, whether idle or busy" begin
+    now = K.iso_time("2026-12-31T00:00:00Z")
+    window(used, minutes, seconds) = """{"usedPercent":$used,"windowDurationMins":$minutes,"resetsAt":$(round(Int, now) + seconds)}"""
+    said(result) = K.codex_beside(K.agent_json("""{"id":"ladder-2","result":$result}"""); now=now)
+    plan = """{"limitId":"codex","limitName":null,"primary":$(window(88, 300, 2580)),"secondary":$(window(29, 10080, 554400)),"credits":{"hasCredits":false,"unlimited":false,"balance":"0"},"individualLimit":null}"""
+    lines = "**Plan usage**\n- Five Hour Limit: 12% remaining (resets in 43m)\n- Weekly Limit: 71% remaining (resets in 6d 10h)"
+    @test said("""{"rateLimits":$plan,"rateLimitsByLimitId":null}""") == (lines, false)
+    # A model with limits of its own comes after the plan, and a limit that's whole has no time
+    spark = """{"limitId":"a_spark","limitName":"Codex Spark","primary":$(window(0, 1440, 600)),"secondary":null,"credits":null,"individualLimit":null}"""
+    @test said("""{"rateLimits":$plan,"rateLimitsByLimitId":{"a_spark":$spark,"codex":$plan}}""") == (lines * "\n\n**Codex Spark**\n- Daily Limit: 100% remaining", false)
+    # Credits that you bought, and what a company lets one person spend
+    paid = """{"limitId":"codex","primary":null,"secondary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":"1250.4"},"individualLimit":{"unit":"usd","limit":"50","used":"20","remainingPercent":60,"resetsAt":$(round(Int, now) + 86400)}}"""
+    @test said("""{"rateLimits":$paid}""") == ("**Plan usage**\n- Spending Limit: 60% remaining (resets in 1d)\n- Credits: 1,250 remaining", false)
+    @test [K.codex_limit_name(m) for m in (300, 180, 1440, 4320, 10080, 43200, nothing)] == ["Five Hour Limit", "3 Hour Limit", "Daily Limit", "3 Day Limit", "Weekly Limit", "Monthly Limit", "Limit"]
+    # With an API key, or signed out, Codex has no limits to show
+    text, bad = K.codex_beside(K.agent_json("""{"error":{"code":-32600,"message":"chatgpt authentication required to read rate limits"},"id":"ladder-2"}"""))
+    @test bad && occursin("ChatGPT plan", text) && occursin("codex login", text)
+    @test K.codex_beside(K.agent_json("""{"error":{"code":-32603,"message":"failed to fetch codex rate limits"},"id":"ladder-2"}""")) == ("failed to fetch codex rate limits", true)
+    @test K.codex_beside(nothing, "Error: no such command") == ("Error: no such command", true)
+
+    K.TURN_COMMAND[] = Cmd([turner])
+    K.pane_agent!(pane, "Codex")
+    frames()
+    menu = K.slash_menu(pane)
+    K.focus(pane.field)
+    typed("/")   # the first slash makes the session, and the list then has the agent's commands
+    typed("usa")
+    @test [c.name for (_, c) in menu.rows] == ["usage"]
+    # Return runs it, and Codex starts no turn
+    n = length(readlines(turns))
+    key(Keys.enter)
+    s = pane.session
+    it = s.ran
+    @test it isa K.RanBeside && it.words == "/usage" && !s.busy && pane.field.buf.lines == [""] && isempty(s.items)
+    ok = until(() -> it.reply.whole)
+    @test ok && !it.bad && startswith(it.reply.text, "**Plan usage**\n- Five Hour Limit: 12% remaining (resets in ") && occursin("- Weekly Limit: 71% remaining", it.reply.text)
+    @test [K.json_field(K.agent_json(l), "method") for l in readlines(served)] == ["initialize", "initialized", "account/rateLimits/read"]
+    frames(w, 2); shot("codex-usage")
+    # While Codex works on a turn, it runs beside the turn, and Codex goes on
+    pane.field.buf.lines = ["go slow"]
+    K.send_words!(pane)
+    @test s.busy && K.running(s) && s.ran === nothing
+    until(() -> length(readlines(turns)) == n + 1)
+    pane.field.buf.lines = ["/usage"]
+    K.send_words!(pane)
+    it = s.ran
+    @test it isa K.RanBeside && s.busy && isempty(s.waiting)
+    ok = until(() -> it.reply.whole)
+    @test ok && !it.bad && occursin("Weekly Limit: 71% remaining", it.reply.text) && s.busy && K.running(s) && length(readlines(turns)) == n + 1
+    K.stop!(s)
+    until(() -> !s.busy && !K.running(s))
+    # A program that can't start, or ends with no answer, says why
+    K.TURN_COMMAND[] = Cmd([joinpath(dir, "no-such-agent")])
+    answer, why = K.codex_ask(s, dir)
+    @test answer === nothing && occursin("no-such-agent", why)
+    K.TURN_COMMAND[] = `sh -c 'echo "error: unrecognized subcommand app-server" >&2; exit 2'`
+    @test K.codex_ask(s, dir) == (nothing, "error: unrecognized subcommand app-server")
+    K.TURN_COMMAND[] = nothing
+    K.pane_agent!(pane, "Claude")
+    frames()
   end
 
   @testset "/resume lists the earlier sessions of the folder, also those of a terminal, and goes on with the one that you choose" begin
