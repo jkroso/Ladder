@@ -365,6 +365,7 @@
     if (params.get('stripe') === 'done') flash(top, 'ok', 'Stripe sent you back.', h('p', null, 'Step 1 below shows whether Stripe can take payments for you yet.'));
     if (params.get('stripe') === 'again') flash(top, '', "Stripe's page ran out of time.", h('p', null, 'Press the Stripe button in step 1 again.'));
     if (params.get('github') === 'linked') flash(top, 'ok', 'GitHub is linked.', h('p', null, 'The repositories that the Ladder Store app can read are in step 3.'));
+    if (params.get('github') === 'saved') flash(top, 'ok', 'GitHub saved your change.', h('p', null, "Step 3 lists the repositories that the Ladder Store app can read. If one is missing, press the button in step 2."));
     if (params.get('github') === 'failed') flash(top, 'bad', "GitHub didn't link.", h('p', null, 'Try step 2 again. If it fails again, write to ', h('a', { class: 'plain', href: 'mailto:hello@ladder.software' }, 'hello@ladder.software'), '.'));
 
     account(q('#account'), {
