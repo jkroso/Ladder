@@ -272,7 +272,11 @@ reuse_block(d, T, group::Vector{Item}, prev_parts, same_ver::Bool) = begin
       end
     end
   end
-  own!(d, make_block(T, first_i, last_i, copy(group)))
+  b = make_block(T, first_i, last_i, copy(group))
+  # A block that has a number is known to be the block that it was on the frame before: see `same` in UI.jl.
+  # With none, a table under the mouse was a new part on each frame, and the window drew again without end.
+  setfield!(b, :slot, first_i)
+  own!(d, b)
 end
 
 "The items as the nodes of the document: one for each paragraph, list, table and so on"
