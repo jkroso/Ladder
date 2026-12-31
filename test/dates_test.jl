@@ -3,7 +3,7 @@
 # Run them with `julia -O0 --project=. test/dates_test.jl`.
 
 @use Test: @test, @testset
-@use Dates: Date, DateTime
+@use Dates: Dates, Date, DateTime
 @use "../dates" => D
 
 const TUE = Date(2026, 11, 24)   # a Tuesday
@@ -16,6 +16,18 @@ const TUE = Date(2026, 11, 24)   # a Tuesday
   @test D.day(match(D.ISO, "2026-02-30")) === nothing
   now = time()
   @test D.day(now) == Date(Libc.strftime("%Y-%m-%d", now))
+end
+
+@testset "a time as text, the same on every system" begin
+  t = 1767571200.0 + 3600 * 5   # a day of one figure in every time zone
+  @test D.time_text("%-d", t) == string(Dates.day(D.day(t))) && length(D.time_text("%-d", t)) == 1
+  @test D.time_text("%F", t) == string(D.day(t)) && D.time_text("%-d %b %Y, %H:%M", t) == D.time_text("%-d %b %Y", t) * ", " * D.time_text("%H:%M", t)
+  # The time zone, as the Date line of an email has it
+  z = D.time_text("%z", t)
+  @test occursin(r"^[+-]\d\d[0-5]\d$", z)
+  ahead = (parse(Int, z[2:3]) * 60 + parse(Int, z[4:5])) * (z[1] == '-' ? -1 : 1)
+  here = Libc.TmStruct(t)
+  @test Dates.unix2datetime(t) + Dates.Minute(ahead) == DateTime(here.year + 1900, here.month + 1, here.mday, here.hour, here.min, here.sec)
 end
 
 @testset "ISO dates, alone and inside text" begin

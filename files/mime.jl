@@ -39,6 +39,7 @@
 # An email that breaks the rules is read as well as it can be. Nothing here
 # throws because of what an email holds.
 
+@use "../dates" time_text
 @use Base64: base64encode
 @use Dates: Dates, DateTime
 @use "github.com/jkroso/UI.jl/Interface/Web/entities" entities latin LATIN_NAMES
@@ -533,7 +534,7 @@ end
 sent(p::Part) = moment(header(p, "date"))
 
 "A time as a page shows it, in this Mac's time zone: `14 Nov 2026, 9:32 am`"
-stamp(seconds::Real) = replace(Libc.strftime("%-d %b %Y, %-I:%M %p", seconds), "AM" => "am", "PM" => "pm")
+stamp(seconds::Real) = replace(time_text("%-d %b %Y, %-I:%M %p", seconds), "AM" => "am", "PM" => "pm")
 
 # --- HTML as Markdown -------------------------------------------------------------
 #
@@ -1702,7 +1703,7 @@ compose(; from, to, cc="", bcc="", subject, text, html="", files=String[], reply
   headers = [fold("From", mailboxes(from))]
   isempty(strip(to)) || push!(headers, fold("To", mailboxes(to)))
   isempty(strip(cc)) || push!(headers, fold("Cc", mailboxes(cc)))
-  push!(headers, fold("Subject", words(oneline(subject))), "Date: " * Libc.strftime("%a, %d %b %Y %H:%M:%S %z", at), "Message-ID: $id")
+  push!(headers, fold("Subject", words(oneline(subject))), "Date: " * time_text("%a, %d %b %Y %H:%M:%S %z", at), "Message-ID: $id")
   reply = oneline(reply)
   if !isempty(reply)
     before = oneline(references)

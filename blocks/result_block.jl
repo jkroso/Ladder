@@ -60,6 +60,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! with_theme handled cursor redraw_in! STLViewer WorldView World show!
+@use "../dates" time_text
 @use "../markdown" words
 @use "./sheet" parts shown
 @use "../html_ui" ui_html
@@ -347,7 +348,7 @@ result_content(v::ResultBlock, e) = begin
             v.node !== nothing ? v.node : note(v.text, colours.ink)
   isempty(v.named) && return Column(block_look()..., padding(6px), name="Result", content)
   ts = v.saved > 0 ? v.saved : mtime(v.file)
-  about = v.named * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", ts)
+  about = v.named * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", ts)
   Column(block_look()..., padding(6px), child_gap=8px, name="Result", content, Box(padding(4px, 0px), label(about, 12px, color=colours.dim)))
 end
 

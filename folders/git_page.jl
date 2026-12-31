@@ -26,6 +26,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon drag_window! TextInput click_starts! click_ends!
+@use "../dates" time_text
 @use "../markdown" words
 @use "../code/highlight" tokens line_opens
 @use "../blocks/sheet" parts shown
@@ -1320,7 +1321,7 @@ message_lines(message) = begin
 end
 
 "When `t` was, as a date and a time, like `22 Nov 2026, 4:21 pm`"
-commit_when(t) = replace(Libc.strftime("%-d %b %Y, %-I:%M %p", t), "AM" => "am", "PM" => "pm")
+commit_when(t) = replace(time_text("%-d %b %Y, %-I:%M %p", t), "AM" => "am", "PM" => "pm")
 
 "What the commit's page says of file `f`, after its name: that it's new, deleted or moved"
 touched_words(f) = f.kind == :new ? "New" : f.kind == :deleted ? "Deleted" : f.kind == :renamed ? "Moved from $(f.from)" : ""

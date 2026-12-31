@@ -17,6 +17,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer click_starts! click_ends! redraw_in! open_url
+@use "../dates" time_text
 @use "./pictures" natural thumbnail pdf_pages
 @use "../markdown" Kind Line words
 @use "../blocks/sheet" parts
@@ -452,7 +453,7 @@ end
 model_shown(e) = model_part(e) !== nothing
 
 "What the top bar says of a file that's only shown: how big it is and when it changed"
-file_about(path) = bytes(filesize(path)) * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(path))
+file_about(path) = bytes(filesize(path)) * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", mtime(path))
 
 "What of the file at `path` fills its own page as a picture does: a picture. Nothing for any other file."
 file_fill(path) = begin
@@ -672,7 +673,7 @@ describe(v::FileView) = begin
   # A folder with no page of its own shows its folders and files as the sidebar does
   isdir(v.path) && return Box(width(grow=grow), Alignment.Start, node!(() -> FolderPage(path=v.path), e, (:folder_page, v.path)))
   isfile(v.path) || return words((label("$(basename(v.path)) isn't there any more", 15px),))
-  about = bytes(filesize(v.path)) * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(v.path))
+  about = bytes(filesize(v.path)) * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", mtime(v.path))
   # An empty CSV file that the page changes shows a table to write in
   filesize(v.path) == 0 && !(e.buf.path == v.path && table_text(e.buf)) &&
     return words((label("$(basename(v.path)) is empty", 15px), label(about, 12px, color=colours.dim)))

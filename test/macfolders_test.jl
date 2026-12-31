@@ -7,6 +7,7 @@
 @use "../folders/macfolders" => M
 @use "../folders/macfile" => F
 @use "../folders/trash" => T
+@use "../dates" => DatesRead
 @use Dates: Dates, DateTime
 
 const dir = mktempdir()
@@ -26,7 +27,7 @@ include(joinpath(@__DIR__, "dsstore_fake.jl"))   # `store` makes the bytes of a 
   @test M.day_name(now - 400day, now) == "October 2025"
   @test M.date_name(now, now) == "Today" && M.date_name(now - day, now) == "Yesterday"
   # The day's own name is in the Mac's time zone, so the test asks for it the same way
-  @test M.date_name(now - 5day, now) == Libc.strftime("%A %-d %B %Y", now - 5day)
+  @test M.date_name(now - 5day, now) == DatesRead.time_text("%A %-d %B %Y", now - 5day)
   @test occursin(r"^\w+day \d+ November 2026$", M.date_name(now - 5day, now))
   @test occursin(':', M.when(now, now)) && occursin(r"^\d+ Nov 2026$", M.when(now - 5day, now))
 end

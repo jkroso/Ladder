@@ -34,6 +34,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups popup_at Icon stop!
+@use "../dates" time_text
 @use "../markdown" Kind classify
 @use "./waiters" => Agent
 @use "./for_agents" on_main
@@ -1932,7 +1933,7 @@ change_page(changes::AbstractVector) = begin
   lines = String["# What the agents changed", "",
                  "Each change that an agent made since Ladder started, the newest first. Reject a part of a change to take it out of its file again, or Reject all to take out all of the change.", ""]
   for a in Iterators.reverse(changes)
-    push!(lines, "## $(lowercase(Libc.strftime("%-I:%M %p", a.ended))): $(a.words)", "")
+    push!(lines, "## $(lowercase(time_text("%-I:%M %p", a.ended))): $(a.words)", "")
     isempty(a.said) || push!(lines, "The agent said: $(a.said)", "")
     push!(lines, "```$CHANGES")
     append!(lines, change_lines(a))

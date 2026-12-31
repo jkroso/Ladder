@@ -30,11 +30,11 @@ month_name(t::Real) = Libc.strftime("%B %Y", t)
 "The day of the time `t` in words, like Today, Yesterday or Friday 20 November 2026"
 date_name(t::Real, now::Real=time()) = begin
   ago = Dates.value(day(now) - day(t))
-  ago <= 0 ? "Today" : ago == 1 ? "Yesterday" : Libc.strftime("%A %-d %B %Y", t)
+  ago <= 0 ? "Today" : ago == 1 ? "Yesterday" : time_text("%A %-d %B %Y", t)
 end
 
 "The time `t` in a few characters: the time of day for today, and the date for any other day"
-when(t::Real, now::Real=time()) = day(t) == day(now) ? Libc.strftime("%H:%M", t) : Libc.strftime("%-d %b %Y", t)
+when(t::Real, now::Real=time()) = day(t) == day(now) ? Libc.strftime("%H:%M", t) : time_text("%-d %b %Y", t)
 
 # --- the folder of the screenshots --------------------------------------------------------
 

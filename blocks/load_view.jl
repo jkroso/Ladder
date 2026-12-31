@@ -31,6 +31,7 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font WrapMode describe Icon
+@use "../dates" time_text
 @use "../markdown" words
 @use "./filter" => Filters
 @use "./save" => Saves
@@ -179,7 +180,7 @@ load_rows!(v::FilterView) = begin
 end
 
 "A time, as the block says it: 10:41, or 10:41 on 20 Nov when it isn't today"
-when_words(t) = Libc.strftime(Libc.strftime("%F", t) == Libc.strftime("%F", time()) ? "%H:%M" : "%H:%M on %-d %b", t)
+when_words(t) = time_text(time_text("%F", t) == time_text("%F", time()) ? "%H:%M" : "%H:%M on %-d %b", t)
 
 "What the block says about the copy of what `url` gave, after a load that failed: when those rows came"
 kept_words(url) = (c = load_copy(url); isempty(c) ? "" : " These are the rows that came at $(when_words(mtime(c))).")

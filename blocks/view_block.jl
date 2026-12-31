@@ -52,6 +52,7 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe focus with_theme handled cursor redraw_in! MouseScroll STLViewer VideoPlayer
+@use "../dates" time_text
 @use "../html" html escape
 @use "../html_runtime" wrap_live need!
 @use "../html_ui" mesh_html_from_shapes mesh_html_from_file
@@ -370,7 +371,7 @@ view_content(v::ViewBlock, e) = begin
   about = if about_hit isa Tuple && about_hit[1] == path && now - about_hit[2] < 1.0
     about_hit[3]::String
   else
-    s = basename(path) * "  ·  Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(path))
+    s = basename(path) * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", mtime(path))
     v.parts[:about_mtime] = (path, now, s)
     s
   end

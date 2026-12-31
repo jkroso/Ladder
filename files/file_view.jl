@@ -3,6 +3,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer WrapMode redraw_in!
+@use "../dates" time_text
 @use "../folders/zip" => Zips
 @use "./pictures" picture thumbnail pdf_pages pdf_page pdf_page_async
 @use "../page/page_async" page_async LoadingBox
@@ -414,7 +415,7 @@ preview(l::Breadcrumb, path) = begin
   ext = lowercase(splitext(path)[2])
   # A player that was made for another file stops when the path leaves that file
   l.viewer !== nothing && l.viewer.path != path && (hush!(l); l.viewer = nothing)
-  about = "Changed " * Libc.strftime("%-d %b %Y, %H:%M", mtime(path))
+  about = "Changed " * time_text("%-d %b %Y, %H:%M", mtime(path))
   content = try
     peek(l, path, ext, words -> (about *= "  ·  " * words))
   catch

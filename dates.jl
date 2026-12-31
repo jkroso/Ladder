@@ -41,6 +41,23 @@ day(y::Integer, m::Integer, d::Integer) = Dates.validargs(Date, y, m, d) === not
 "The date from the first three captures of `m`, as year, month and day, or nothing"
 day(m::RegexMatch) = day(parse(Int, m[1]), parse(Int, m[2]), parse(Int, m[3]))
 
+"""
+The time `t`, in seconds since 1970, on this computer's clock, in the form
+`form` of C's strftime: `time_text("%-d %b %Y", t)` is `1 Jan 2027`. Windows's
+strftime gives nothing for a form with `%F` or `%-d` in it, and the name of
+the time zone for `%z`, so there those are written another way.
+"""
+time_text(form::AbstractString, t::Real) = begin
+  Sys.iswindows() || return Libc.strftime(form, t)
+  if occursin("%z", form)
+    here = Libc.TmStruct(t)
+    clock = DateTime(here.year + 1900, here.month + 1, here.mday, here.hour, here.min)
+    ahead = round(Int, (Dates.datetime2unix(clock) - floor(t / 60) * 60) / 60)   # minutes ahead of UTC
+    form = replace(form, "%z" => (ahead < 0 ? "-" : "+") * lpad(abs(ahead) ÷ 60, 2, '0') * lpad(abs(ahead) % 60, 2, '0'))
+  end
+  Libc.strftime(replace(form, "%F" => "%Y-%m-%d", "%-" => "%#"), t)
+end
+
 "The day of the time `t`, in seconds since 1970, on this Mac's clock"
 day(t::Real) = Date(Libc.strftime("%Y-%m-%d", t))
 

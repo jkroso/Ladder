@@ -6,6 +6,7 @@
 @use "github.com/jkroso/MiniFB.jl"...
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe cursor redraw_in! Icon
 @use "github.com/jkroso/URI.jl/FS" => FS
+@use "../dates" time_text
 @use "./zip" => Zips
 @use "../app/facts" caches_dir
 @use "../base" exports...
@@ -172,7 +173,7 @@ zip_row!(v::ZipView, en::Zips.Entry) = begin
     Box(label(Zips.short(en), 13px)),
     Box(width(grow=grow)),
     (folder ? () : (Box(label(Zips.size_words(en.size), 12px, color=colours.dim)),
-                    Box(width(96px), Alignment.End, label(en.changed > 0 ? Libc.strftime("%-d %b %Y", en.changed) : "", 12px, color=colours.faint))))...)
+                    Box(width(96px), Alignment.End, label(en.changed > 0 ? time_text("%-d %b %Y", en.changed) : "", 12px, color=colours.faint))))...)
 end
 
 describe(v::ZipView) = begin

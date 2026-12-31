@@ -2,6 +2,7 @@
 # so a crash in Ladder.app (whose stderr goes to /dev/null under Finder/Dock) leaves a
 # full timestamped error and stacktrace on disk.
 
+@use "../dates" time_text
 @use "./facts" => Facts
 
 export CRASH_LOG_MAX_BYTES, crash_log_path, crash_context, format_crash, log_crash!, run_logged, leave
@@ -34,7 +35,7 @@ format_crash(@nospecialize(e), bt;
              args::AbstractVector{<:AbstractString}=String[],
              context::AbstractString="",
              when::Real=time()) = begin
-  stamp = Libc.strftime("%Y-%m-%dT%H:%M:%S%z", Float64(when))
+  stamp = time_text("%Y-%m-%dT%H:%M:%S%z", Float64(when))
   io = IOBuffer()
   println(io, "=== ", stamp, " ===")
   isempty(version) || println(io, "Ladder: ", version)
