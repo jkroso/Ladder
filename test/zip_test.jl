@@ -76,7 +76,8 @@ end
   @test Z.keep(file, en, out) == path && mtime(path) == at   # it's kept, and not written again
 end
 
-@testset "a zip file that the Finder would make has none of the Finder's own files" begin
+# Only a Mac has the program that packs a file as the Finder does
+Sys.isapple() && @testset "a zip file that the Finder would make has none of the Finder's own files" begin
   mac = joinpath(dir, "mac.zip")
   run(pipeline(`ditto -c -k --sequesterRsrc --keepParent $src $mac`, stdout=devnull, stderr=devnull))
   z = Z.contents(mac)

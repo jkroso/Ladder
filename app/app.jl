@@ -221,7 +221,7 @@ const BUILTIN_VERSIONS = loaded_package_versions()
 const ladder_command = read(Facts.CLI_FILE, String)
 
 "The text of each file of the page skill, by its name. The built app writes them to a folder, and Ladder tells each agent to read them: see `skill_file` in agent/session.jl"
-const page_skill = Dict(name => read(joinpath(Facts.SKILL_DIR, name), String) for name in readdir(Facts.SKILL_DIR))
+const page_skill = Dict(name => LookMod.page_words(read(joinpath(Facts.SKILL_DIR, name), String)) for name in readdir(Facts.SKILL_DIR))
 
 "SHA-256 stamp of all bundled sources, welcome pages, and CLI script; if dir/.unpacked matches, unpack skips all disk reads"
 const UNPACK_STAMP = begin
@@ -2202,7 +2202,7 @@ self_test() = begin
   isempty(readdir(extensions)) || error("Bundled packages leaked into settings/extensions: ", join(readdir(extensions), ", "))
   check_cache(dir) && Core.println(Core.stdout, "The app compiled a cache of a package and loaded it.")
   warm_up()
-  Sys.iswindows() || check_terminal(shell=true)
+  check_terminal(shell=true)
   Engines.stop_all!()
   # Last, since a startup page would use the caches of the person's own Ladder from here on
   can_cache() && check_learning(joinpath(dir, "learned"))

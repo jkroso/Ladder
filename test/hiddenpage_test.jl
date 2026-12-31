@@ -4,6 +4,7 @@
 # the program, so they use neither WebKit nor the web, and they draw no window.
 
 @use Test: @test, @testset
+@use "../app/facts" caches_dir
 @use "../web/hiddenpage" => H
 @use "github.com/jkroso/JSON.jl" parse_json
 
@@ -97,8 +98,8 @@ end
 end
 
 @testset "where the program and its files are" begin
-  @test endswith(H.folder("x.com"), "/Library/Caches/Ladder/hidden/x.com")
-  @test endswith(H.folder("a b/c"), "/hidden/a_b_c")   # a store's name makes one folder, whatever it holds
+  @test H.folder("x.com") == joinpath(caches_dir(), "hidden", "x.com")
+  @test basename(H.folder("a b/c")) == "a_b_c"   # a store's name makes one folder, whatever it holds
   # From the source, the program's file has one name, so WebKit keeps its stores in one place
   c = H.command(["x.com", "/tmp/x"], dir=dir)
   @test occursin("/hiddenpage-", join(c.exec, ' ')) && occursin(H.PROGRAM, join(c.exec, ' ')) && c.exec[end-1:end] == ["x.com", "/tmp/x"]
