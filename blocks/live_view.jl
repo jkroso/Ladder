@@ -468,7 +468,7 @@ present(text::Text) = Box(width(grow=grow), Alignment.Start, text)
 present(p::FSPath) = begin
   path = abspath(string(p))
   path = ispath(path) ? realpath(path) : path
-  Breadcrumb(at=length(path) > 1 ? String(rstrip(path, '/')) : path)
+  Breadcrumb(at=unended(path))
 end
 
 """
@@ -654,9 +654,9 @@ entry(l::Breadcrumb, path) = get!(() -> own!(l, FileEntry(path=path)), l.entries
 
 "The name and the path of each step on the way to `path`. The home folder `home` is one step, named ~."
 steps(path, home=homedir()) = begin
-  inside = path == home || startswith(path, home * "/")
-  at = inside ? home : "/"
-  out = [(inside ? "~" : "/", at)]
+  inside = inside_path(path, home)
+  at = inside ? home : Sys.iswindows() ? splitdrive(path)[1] * "\\" : "/"
+  out = [(inside ? "~" : at, at)]
   for name in splitpath(relpath(path, at))
     name == "." && continue
     at = joinpath(at, name)

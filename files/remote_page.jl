@@ -29,6 +29,7 @@
 @use "../folders/folder_kinds" exports...
 @use "../window/showed_before" InTab in_tab!
 @use "../page/page_async" TITLE_LOADING_HOOKS
+@use "github.com/jkroso/UI.jl/Interface/Web/url" file_path iswhole
 
 export COPY_ADDRESSES, COPY_MARK, GOT_MARK, PAGE_WAIT, PageAsked, PageAsking, RELOAD_ASKER, SHOWN_BLOCKS,
        ask_reload!, fingerprint, forget_view_copies!, got_mark, land_page!, mark_copy!, mark_file!,
@@ -187,7 +188,7 @@ browser_path(address::AbstractString; page=false, html=false) = begin
   rel = Remote.copy_path(address; page)
   rel === nothing && return nothing
   html && !(lowercase(splitext(rel)[2]) in HTMLS) && (rel *= ".html")
-  joinpath(browser_folder(), host, rel)
+  joined(joinpath(browser_folder(), host), rel)
 end
 
 """
@@ -657,8 +658,8 @@ typed_path(e, text::AbstractString; near=true) = begin
   t = String(strip(text))
   bare = !occursin('/', t) && Remote.typed(t) !== nothing   # a name like notes.md or x.com
   path = if occursin(r"^file://"i, t)
-    Remote.unescaped(replace(t[8:end], r"^localhost(?=/)"i => ""))
-  elseif startswith(t, '/') || t == "~" || startswith(t, "~/")
+    something(file_path(t), Remote.unescaped(replace(t[8:end], r"^localhost(?=/)"i => "")))
+  elseif iswhole(t) || t == "~" || startswith(t, "~/") || Sys.iswindows() && startswith(t, "~\\")
     expanduser(t)
   elseif (bare || near && Remote.typed(t) === nothing) && !isempty(t) && !in_browser(e.buf.path)
     from = docdir(e)
@@ -669,7 +670,7 @@ typed_path(e, text::AbstractString; near=true) = begin
     return nothing
   end
   path = normpath(path)
-  length(path) > 1 && (path = String(rstrip(path, '/')))
+  path = unended(path)
   # The Mac finds /users/jake as /Users/jake. A link isn't followed: only the capitals change.
   real = ispath(path) ? realpath(path) : path
   lowercase(real) == lowercase(path) ? real : path

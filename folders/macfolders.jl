@@ -10,7 +10,8 @@
 
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 @use Dates: Dates, Date
-@use "../dates" day   # the day of a time, in the Mac's own time zone
+@use "../paths" unended
+@use "../dates" day time_text   # the day of a time, in the Mac's own time zone
 
 # --- days ------------------------------------------------------------------------------
 
@@ -47,7 +48,7 @@ screenshots() = begin
       defaults = msg(msg(msg(cls("NSUserDefaults"), "alloc"), "initWithSuiteName:", nsstring("com.apple.screencapture")), "autorelease")
       at = msg(defaults, "stringForKey:", nsstring("location"))
       at == C_NULL && return usual
-      path = String(rstrip(abspath(expanduser(jstring(at))), '/'))
+      path = unended(abspath(expanduser(jstring(at))))
       isdir(path) ? path : usual
     end
   catch

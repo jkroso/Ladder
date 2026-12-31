@@ -36,6 +36,8 @@
 # What Guard doesn't check: the code of a package that's loaded, which runs as
 # it is. That's why loading a package that isn't on this Mac needs your yes.
 
+@use "../paths" inside_path
+
 "Something that the code of a page wanted to do. `key` is what your answer is kept by, and `words` finish the words \"… wants to\"."
 struct Action
   key::String
@@ -735,7 +737,7 @@ full_path(p) = begin
 end
 
 "True when `path` is in the folder `folder`, or is it"
-inside(path::AbstractString, folder::AbstractString) = !isempty(folder) && (path == folder || startswith(path, rstrip(folder, '/') * "/"))
+inside(path::AbstractString, folder::AbstractString) = !isempty(folder) && inside_path(path, folder)
 
 
 "True when the call `open(args...)`, with the keywords `kw`, writes to its file. Flags given as a number, as Base.Filesystem.open takes them, count as writing."

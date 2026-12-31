@@ -7,6 +7,7 @@
 #     page_note(e, :downloads, "Nothing has been downloaded yet.")
 
 @use "github.com/jkroso/Prospects.jl" @def mixin!
+@use "./paths" relative
 @use "./app/facts" support_dir caches_dir
 @use "github.com/jkroso/MiniFB.jl"...
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
@@ -32,7 +33,7 @@ export own!, node!, with_children!, MARKDOWN, window_size, PICTURES, MODELS, SOL
        ignore_item, changed_in_git, workspace, url_path, opener, outside_app, app_name, PAGE_TITLES,
        first_answer, email_title, page_title, DESIGNS, PageRow, PAGE_ROW_H, page_row!, page_heading,
        page_note, chosen_shapes, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
-       on_screen, behind_of, whole_picture, MEDIA_CACHE, media_dir, tilde, title, held, not_pictures,
+       on_screen, behind_of, whole_picture, MEDIA_CACHE, media_dir, title, held, not_pictures,
        picture_key, SETTINGS_FILE, settings_file, BROWSER_FOLDER, browser_folder, path_of, HOME,
        home_folder, go_home!, KEY_KEEPER, PAGE_GETTER, TRUE_PATHS, truepath, PASSING, show_beside!
 
@@ -176,7 +177,7 @@ changed_in_git(path) = begin
   root = Git.top(path)
   isempty(root) && return false
   s = Git.state(root)
-  s.known && Git.mark(s, relpath(path, root)) == :changed
+  s.known && Git.mark(s, relative(path, root)) == :changed
 end
 
 "The items of the menu of a file or a folder that are for it alone, which the menu of several leaves out"
@@ -406,9 +407,6 @@ const MEDIA_CACHE = Ref("")   # the folder a test keeps the copies in, in place 
 
 "The folder that keeps the copies of the videos and the sounds from the web"
 media_dir() = isempty(MEDIA_CACHE[]) ? joinpath(caches_dir(), "media") : MEDIA_CACHE[]
-
-"`path` with ~ for the home folder, as the sidebar writes it"
-tilde(path::AbstractString) = (home = homedir(); path == home ? "~" : startswith(path, home * "/") ? "~" * path[length(home)+1:end] : String(path))
 
 "The name of the file at `path` without its ending"
 title(path) = splitext(basename(path))[1]

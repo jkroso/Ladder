@@ -1,0 +1,34 @@
+# Tests for the paths of files. Run them with `julia --project=. test/paths_test.jl`.
+
+@use Test: @test, @testset
+@use "../paths" inside_path past_path relative slashed from_top tilde joined unended
+
+at(names...) = joinpath(homedir(), names...)
+
+@testset "a path in a folder" begin
+  @test inside_path(at("notes", "a.md"), at("notes")) && inside_path(at("notes"), at("notes"))
+  @test !inside_path(at("notes old", "a.md"), at("notes")) && !inside_path(at("notes"), at("notes", "a.md"))
+  top = Sys.iswindows() ? "C:\\" : "/"
+  @test inside_path(joinpath(top, "a"), top) && inside_path(at("notes"), top)
+  @test inside_path(at("notes", "a.md"), at("notes") * Base.Filesystem.path_separator)
+  Sys.iswindows() && @test inside_path("C:/Users/sam/a.md", "C:\\Users\\sam")
+  @test past_path(at("Notes", "é.md"), at("notes")) == Base.Filesystem.path_separator * "é.md"
+  @test past_path(at("notes"), at("notes")) == "" && past_path(at("other"), at("notes")) === nothing
+end
+
+@testset "a path as a link and git have it, and back" begin
+  @test relative(at("notes", "old", "a.md"), at("notes")) == "old/a.md" && relative(at("a.md"), at("notes")) == "../a.md"
+  @test joined(at("notes"), "old/a.md") == at("notes", "old", "a.md")
+  @test Sys.iswindows() ? slashed("C:\\a\\b") == "C:/a/b" : slashed("/a\\b") == "/a\\b"
+end
+
+@testset "no slash at the end of a path, but for the top of a disk" begin
+  @test unended("/") == "/" && unended(at("notes") * "/") == at("notes") == unended(at("notes"))
+  Sys.iswindows() && @test unended("C:\\") == "C:\\" && unended("C:\\a\\") == "C:\\a"
+end
+
+@testset "the home folder is ~" begin
+  @test tilde(homedir()) == "~" && tilde(at("notes")) == joinpath("~", "notes") && expanduser(tilde(at("notes"))) == at("notes")
+  @test tilde(homedir() * "2") == homedir() * "2"
+  @test from_top("~/notes") && from_top(at("notes")) && !from_top("notes/a.md") && !from_top("./a")
+end

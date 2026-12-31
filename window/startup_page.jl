@@ -146,8 +146,8 @@ extension_spec(target::AbstractString, base_dir::AbstractString) = begin
   end
   full = startswith(s, "~/") ? homedir() * s[2:end] : normpath(joinpath(base_dir, s))
   repos_root = normpath(Kip.repos)
-  if startswith(full, repos_root * "/")
-    parts = splitpath(relpath(full, repos_root))
+  if inside_path(full, repos_root)
+    parts = splitpath(relative(full, repos_root))
     if length(parts) >= 2
       name = extension_name(parts[2])
       return (name=name, alias=extension_alias(name), spec="github.com/$(parts[1])/$(parts[2])")
@@ -730,11 +730,10 @@ end
 extension_link(page::AbstractString, user::AbstractString, repo::AbstractString) = begin
   repo_dir = normpath(joinpath(Kip.repos, user, repo))
   page_dir = normpath(dirname(page))
-  if startswith(repo_dir, page_dir * "/")
-    relpath(repo_dir, page_dir)
+  if inside_path(repo_dir, page_dir)
+    relative(repo_dir, page_dir)
   else
-    home = homedir()
-    startswith(repo_dir, home * "/") ? "~" * repo_dir[length(home)+1:end] : repo_dir
+    slashed(tilde(repo_dir))
   end
 end
 

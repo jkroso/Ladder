@@ -6,6 +6,7 @@
 # background workers can load it without starting a window.
 
 @use "github.com/jkroso/Prospects.jl" @def ["Enum" @Enum]
+@use "github.com/jkroso/UI.jl/Interface/Web/url" file_path
 @use "github.com/jkroso/JSON.jl" JSONObject JSONNumber json_value write_json
 
 export TRACES, MOST_TRACE, FrameKind, TraceFrame, FlameNode, TraceLane, TraceSpan, TraceData,
@@ -310,7 +311,7 @@ jstr(v, default::String="") = v isa AbstractString ? String(v) : default
 jfloat(v, default::Float64=0.0) = v isa JSONNumber ? something(tryparse(Float64, v.text), default) : v isa Real ? Float64(v) : default
 jint(v, default::Int=0) = v isa JSONNumber ? (f = tryparse(Float64, v.text); f === nothing ? default : round(Int, f)) : v isa Real ? round(Int, v) : default
 
-clean_url(url::AbstractString) = startswith(url, "file://") ? String(url[8:end]) : String(url)
+clean_url(url::AbstractString) = startswith(url, "file://") ? something(file_path(url), url[8:end]) : String(url)
 
 # --- folded stacks parser ----------------------------------------------------------------------
 

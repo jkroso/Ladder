@@ -1071,7 +1071,7 @@ already, or that holds the folder, isn't copied. It gives the paths of the copie
 copy_into!(e, paths, into) = begin
   copies, failed = String[], String[]
   for p in (String(rstrip(String(p), '/')) for p in paths)
-    (ispath(p) && dirname(p) != into && p != into && !startswith(into, p * "/")) || continue
+    (ispath(p) && dirname(p) != into && !inside_path(into, p)) || continue
     folder = isdir(p)
     to = free_path(e, into, folder ? basename(p) : splitext(basename(p))[1], folder ? "" : splitext(p)[2])
     try
@@ -1590,7 +1590,7 @@ ask_up(f, n) = begin
 end
 
 "True when the path `f` is one of the rows that are dragged, or in one of them"
-within(d::RowDrag, f) = any(p -> p == f || startswith(f, p * "/"), d.paths)
+within(d::RowDrag, f) = any(p -> inside_path(f, p), d.paths)
 
 "True when the folder at `f` can take the rows that are dragged: it isn't one of them or in one, and they aren't all in it already"
 takes(d::RowDrag, f) = !isempty(f) && isdir(f) && !within(d, f) && !all(p -> dirname(p) == f, d.paths)

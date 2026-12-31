@@ -129,7 +129,7 @@ view_target(e, lines) = begin
   in_browser(e.buf.path) && return view_copy(e, name)
   has_scheme(name) && return name
   path = abspath(docdir(e), expanduser(name))
-  length(path) > 1 ? String(rstrip(path, '/')) : path
+  unended(path)
 end
 
 "The name that the lines of a `view` block give, as it's written, or \"\" when they give none"

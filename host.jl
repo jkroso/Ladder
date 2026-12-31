@@ -41,7 +41,7 @@ export page_runs, in_background, page_tick!, run_now!, page_gave, sum_came, run_
        reset_module!, bar_parts, bar_sliding, bar_top, blank_editor, block, callable_methods,
        close_file!, close_file_or_window!, close_windows!, code_module, delete_lines!, directory, ended_rename!,
        enter_part!, file_tree, file_tree_view, fill_selection, fill_tree!, find!, finder_key!, folder_trail,
-       inside_path, issettings, ladder_runs, load_settings!, mark, mark_pointed,
+       issettings, ladder_runs, load_settings!, mark, mark_pointed,
        move_old_folders!, new_window!, node_name!, off, omni_label, open_finder!, open_on_folder!,
        open_projects!, page_window, palette_key!, palette_plan, panel_theme, paste!, peek!,
        rename_key!, ring_part, run_startup!, object_menu, node_groups, start_startup_async!, refresh_after_startup!, scrub!, settings_page, show_no_file!, startup_page!,
@@ -945,9 +945,6 @@ function finder_key! end
 
 "The folder at the top of the sidebar, as a trail of names"
 function folder_trail end
-
-"True when `p` is the path `at`, or the path of something in the folder at `at`"
-function inside_path end
 
 "True when the page at `path` is a page of the settings, or when the window of the editor `e` shows one."
 function issettings end

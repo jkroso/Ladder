@@ -105,7 +105,7 @@ compute_folder_todos(folder::String, open_bufs::Dict{String,Tuple{Int,Vector{Str
   for (path, at) in listed.pages
     lines, ks, _ = page_text(open_bufs, path, at)
     ms = sort!([Searches.matches(open_q, path, lines, ks); Searches.matches(done_q, path, lines, ks)], by=m -> m.line)
-    page = splitext(relpath(path, folder))[1]
+    page = splitext(relative(path, folder))[1]
     seen = Dict{String,Int}()
     for m in ms
       n = seen[m.text] = get(seen, m.text, 0) + 1
@@ -159,7 +159,7 @@ folder_todos(e, folder::AbstractString) = begin
     lines, ks, mark = page_text(e, path, at)
     had = get(pages, path, nothing)
     ms = had !== nothing && had[1] == mark ? had[2] : (pages[path] = (mark, both(path, lines, ks)))[2]
-    page = splitext(relpath(path, folder))[1]
+    page = splitext(relative(path, folder))[1]
     seen = Dict{String,Int}()
     for m in ms
       n = seen[m.text] = get(seen, m.text, 0) + 1
@@ -247,7 +247,7 @@ describe(card::BoardCard) = begin
 end
 
 "The name of the page of a card's item as the card shows it: where it is in the board's folder, without the end of its file's name"
-card_page(v::BoardView, place) = splitext(relpath(place.path, board_folder(v)))[1]
+card_page(v::BoardView, place) = splitext(relative(place.path, board_folder(v)))[1]
 
 cursor(card::BoardCard) = planned(card.of) || past(card.of) ? :arrow : :hand
 cursor(::Union{BoardView,BoardColumn,DragLayer}) = :arrow

@@ -732,7 +732,7 @@ sidenote(k::KindChoice) = k.from === nothing ? "as the Finder has it" : k.from i
 
 "The text of the page that gives a folder the kind `k`"
 kind_page(k::KindChoice) =
-  k.from isa AbstractString ? "Ladder shows this folder with $(k.from).\n\n```julia\nLadder.kind_from(\"$(k.from)\")\n```\n" :
+  k.from isa AbstractString ? "Ladder shows this folder with $(k.from).\n\n```julia\nLadder.kind_from($(repr(k.from)))\n```\n" :
                               "Ladder shows this folder as a kind of its own: $(k.name).\n\n```julia\nLadder.$(nameof(k.from))\n```\n"
 
 """

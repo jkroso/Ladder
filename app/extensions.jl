@@ -27,7 +27,7 @@ migrate_extensions!(source::AbstractString, extensions::AbstractString) = begin
         else
           mv(entry, dest)
         end
-        push!(moved, joinpath(user, name))
+        push!(moved, "$user/$name")
       catch err
         @warn "Ladder couldn't move extension to settings/extensions" entry dest exception=err
       end

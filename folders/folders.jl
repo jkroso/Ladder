@@ -22,6 +22,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "../app/facts" support_dir
+@use "../paths" slashed from_top
 @use "./deep_watch" BETWEEN inside is_under watch_deep also!
 
 "Order names case-insensitively, folding each name only once. Ties keep their original order."
@@ -89,12 +90,6 @@ const APPS_FOLDERS = Sys.isapple() ? ["Library"] : Sys.iswindows() ? ["AppData"]
 
 "`path` as the list keeps it: from the top of the disk, with no / at its end"
 clean(path::AbstractString) = (p = abspath(expanduser(path)); dirname(p) == p ? p : String(rstrip(p, first(BETWEEN))))
-
-"`path` with / between its names, as a pattern has it on Windows too"
-slashed(path::AbstractString) = Sys.iswindows() ? replace(path, '\\' => '/') : path
-
-"True when `path` starts at the top of a disk, or at the home folder"
-from_top(path::AbstractString) = startswith(path, Sys.iswindows() ? r"~?[/\\]|[A-Za-z]:[/\\]" : r"~?/")
 
 "The folders that you chose as favourites, in the order that you put them"
 favourites() = kept().favourites

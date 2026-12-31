@@ -1438,7 +1438,7 @@ describe(r::ContactWork) = begin
   m = work_of(r)
   m === nothing && return Box(height(0px))
   # An item of another page says which page it's in
-  page = m.path == e.buf.path ? "" : splitext(relpath(m.path, docdir(e)))[1]
+  page = m.path == e.buf.path ? "" : splitext(relative(m.path, docdir(e)))[1]
   grey = Face(SANS, "", 11.5px * z, colours.faint, false)
   tail = isempty(page) ? 0px : min(measure(grey, page), r.room * 0.4) + 8px * z
   Row(fixed(r.room), height(CONTACT_LINE * z), child_gap=7px * z, Alignment.Center, radius(4px), clip=true, name="Item",

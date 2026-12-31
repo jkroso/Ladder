@@ -1999,7 +1999,7 @@ works_here(e, ::Val{:undo_change}) = any(a -> !a.undone, AGENT_CHANGES)
 
 "The module of the file of code that Ladder loaded whose path ends with `name`, like \"Ladder/main.jl\". The startup page uses it to keep a change: see `keep_change!`."
 loaded(name::AbstractString) = begin
-  found = [m for (path, m) in Kip.modules if m isa Module && endswith(path, "/" * name)]
+  found = [m for (path, m) in Kip.modules if m isa Module && endswith(slashed(path), "/" * name)]
   length(found) == 1 || error(isempty(found) ? "Ladder loaded no file called $name." : "Ladder loaded more than one file called $name.")
   only(found)
 end
@@ -2009,7 +2009,7 @@ loaded_name(file::AbstractString) = begin
   parts = splitpath(file)
   for k in 2:length(parts)
     name = join(parts[end-k+1:end], "/")
-    count(path -> endswith(path, "/" * name), keys(Kip.modules)) == 1 && return name
+    count(path -> endswith(slashed(path), "/" * name), keys(Kip.modules)) == 1 && return name
   end
   String(file)
 end

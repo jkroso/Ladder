@@ -524,7 +524,7 @@ found!(v::SearchView) = begin
 end
 
 "The name of the page at `path` as the list shows it: where it is in the list's folder, without the end of its file's name"
-page_name(v::SearchView, path) = splitext(relpath(path, search_folder(editor(v), v.data)))[1]
+page_name(v::SearchView, path) = splitext(relative(path, search_folder(editor(v), v.data)))[1]
 
 describe(p::SearchPage) =
   Row(width(grow=grow), height(30px), padding(12px, 0px), child_gap=7px, Alignment.Center, name="Page",

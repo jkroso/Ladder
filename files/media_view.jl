@@ -27,6 +27,7 @@
 @use "./eml" => Eml
 @use "github.com/jkroso/UI.jl/Interface/Web/main" => Web
 @use "github.com/jkroso/UI.jl/Interface/Web/fetch" => Webfetch
+@use "github.com/jkroso/UI.jl/Interface/Web/url" file_url file_path
 @use "./remote" => Remote
 @use "../base" exports...
 @use "../blocks/linkcard_view" exports...
@@ -336,12 +337,12 @@ html_base(e) = begin
   path = e.buf.path
   (at = web_address(path); isempty(at)) || return at
   path = isempty(path) ? joinpath(docdir(e), "page.md") : abspath(path)
-  "file://" * replace(path, '%' => "%25", ' ' => "%20", '#' => "%23", '?' => "%3F")
+  file_url(path)
 end
 
 "The file of Ladder's own at the address `src`, or nothing. A page from a web server reads no other file."
 html_file(e, src) = begin
-  path = Remote.unescaped(replace(src, r"^file://"i => ""))
+  path = something(file_path(src), Remote.unescaped(src))
   (path in LADDER_FONT_FILES || isempty(web_address(e.buf.path))) ? path : nothing
 end
 
@@ -395,7 +396,7 @@ font_faces(family::AbstractString) = get!(LADDER_FACES, family) do
     path = joinpath(dir, name)
     push!(LADDER_FONT_FILES, path)
     push!(rules, "@font-face { font-family: \"$family\"; font-weight: $weight; font-style: $(italic ? "italic" : "normal"); " *
-                 "src: url(\"file://$(replace(path, ' ' => "%20"))\") }")
+                 "src: url(\"$(file_url(path))\") }")
   end
   join(rules, "\n")
 end

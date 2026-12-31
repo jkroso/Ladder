@@ -68,7 +68,7 @@ load_copy(url) = begin
 end
 
 "True when `path` is a copy of what a server gave, and not a file of yours"
-isload_copy(path) = !isempty(path) && startswith(path, load_dir() * "/")
+isload_copy(path) = !isempty(path) && inside_path(path, load_dir())
 
 "The web address that the load block `v` asks, or \"\" when it reads a file or a table"
 load_url(v::FilterView) = v.lang == LOAD && Saves.isurl(v.spec.from) ? String(strip(v.spec.from)) : ""

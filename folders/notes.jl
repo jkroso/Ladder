@@ -18,6 +18,7 @@
 # whose pages are the same reads only the folder's list.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use "../paths" relative unended
 @use "./folders" => Folders
 
 "The endings of the files that are pages"
@@ -126,7 +127,7 @@ target(link::AbstractString, from::AbstractString, root::AbstractString, under::
   # A link to a file is from the page's own folder, and it can go up with ..
   if ispage(link) && (occursin('/', link) || occursin("..", link))
     path = normpath(joinpath(dirname(from), link))
-    hit = get(under, key(relpath(path, root)), String[])
+    hit = get(under, key(relative(path, root)), String[])
     path in hit && return path
   end
   hit = get(under, key(link), String[])
@@ -137,7 +138,7 @@ end
 
 "The pages under the folder `root` and the links between them"
 web(root::AbstractString) = begin
-  root = String(rstrip(abspath(root), '/'))
+  root = unended(abspath(root))
   files = pages(root)
   notes = Note[]
   for path in files
@@ -154,7 +155,7 @@ web(root::AbstractString) = begin
   # `files` has the pages nearest the top first, so the first page under each key is the nearest
   under = Dict{String,Vector{String}}()
   for path in files
-    parts = split(key(relpath(path, root)), '/')
+    parts = split(key(relative(path, root)), '/')
     for i in 1:length(parts)
       push!(get!(() -> String[], under, join(parts[i:end], '/')), path)
     end
@@ -192,4 +193,4 @@ loose(w::Web) = [n for n in w.notes if !haskey(w.from, n.path)]
 latest(w::Web, n::Integer=8) = first(sort(w.notes, by=x -> -x.changed), n)
 
 "The folder of the page at `path`, from the top folder of the notes: `plans/old`, or \"\" for a page at the top"
-folder(w::Web, path::AbstractString) = (d = relpath(dirname(path), w.root); d == "." ? "" : d)
+folder(w::Web, path::AbstractString) = (d = relative(dirname(path), w.root); d == "." ? "" : d)

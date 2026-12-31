@@ -43,6 +43,7 @@
 # shell's settings is. They're never in the terminal's own file, which can be
 # in a project that other people write to.
 
+@use "../paths" inside_path
 @use "../app/facts" support_dir
 
 const CODE = "7577"
@@ -508,7 +509,7 @@ exec "\$@"
 shell_word(path) = begin
   any(control, path) && return nothing
   home = homedir()
-  start, rest = startswith(path, home * "/") ? ("~", path[ncodeunits(home)+1:end]) : ("", path)
+  start, rest = inside_path(path, home) ? ("~", path[ncodeunits(home)+1:end]) : ("", path)
   start * join(isascii(c) && !(isletter(c) || isdigit(c) || c in "/._-+,:@%") ? "\\$c" : string(c) for c in rest)
 end
 

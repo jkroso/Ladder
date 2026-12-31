@@ -235,7 +235,7 @@ blog_address(folder) = begin
   url = something(Git.ask(root, `remote get-url origin`), "")
   site = Blogs.address(strip(url))
   # GitHub Pages serves the folder docs at the top of the repository. A blog deeper in has its site under its own folders.
-  rel = relpath(realpath(folder), realpath(root))
+  rel = relative(realpath(folder), realpath(root))
   isempty(site) || rel == "." ? site : ""
 end
 
@@ -258,8 +258,8 @@ copy_assets!(folder, html, at=folder) = begin
   for rel in Blogs.assets(html)
     from = normpath(joinpath(at, rel))
     # A file outside the blog's folder isn't the blog's to put on the web
-    (startswith(from, folder * "/") && isfile(from) && !startswith(from, site * "/")) || continue
-    to = joinpath(site, relpath(from, folder))
+    (inside_path(from, folder) && isfile(from) && !inside_path(from, site)) || continue
+    to = joinpath(site, relative(from, folder))
     (isfile(to) && mtime(to) >= mtime(from) && filesize(to) == filesize(from)) && continue
     mkpath(dirname(to))
     cp(from, to, force=true)
@@ -320,7 +320,7 @@ publish_step!(job::Publishing) = begin
     mkpath(dirname(to))
     write(to, made)
     copy_assets!(folder, made, dirname(p.path))
-    push!(job.wrote, relpath(to, site))
+    push!(job.wrote, relative(to, site))
     nothing
   elseif job.step == :index
     top = Blogs.front(folder)
@@ -402,7 +402,7 @@ send_step!(job::Publishing) = begin
   if job.push === nothing
     isempty(strip(something(Git.ask(root, `remote get-url origin`), ""))) &&
       return wrote * " The repository has no remote called origin, so nothing went to the web."
-    rel = relpath(realpath(Blogs.site(folder)), realpath(root))
+    rel = relative(realpath(Blogs.site(folder)), realpath(root))
     Git.act(root, `add -- $rel`)
     # With nothing new in the site, git has nothing to commit, and the push still sends what an earlier commit left
     done, why = Git.act(root, `commit -m "Publish the blog" -- $rel`)
@@ -475,7 +475,7 @@ It's "" when the site has no address.
 site_address(folder, path) = begin
   site = blog_address(folder)
   isempty(site) && return ""
-  rel = isempty(path) ? "." : relpath(path, folder)
+  rel = isempty(path) ? "." : relative(path, folder)
   (rel == "." || startswith(rel, "..")) && return site
   parts = String.(split(rel, '/'))
   name = parts[end]
@@ -590,7 +590,7 @@ describe(v::SiteListing) = begin
   list = site_entries(v.path, v.blog, reviews=v.reviews)
   stale = Set(p.path for p in blog_posts(v.blog) if blog_standing(v.blog, p) in (:new, :changed))
   # A section's list starts with a line that goes up to the folder above it
-  up = rstrip(v.path, '/') == rstrip(v.blog, '/') ? nothing : dirname(rstrip(v.path, '/'))
+  up = unended(v.path) == unended(v.blog) ? nothing : dirname(unended(v.path))
   listing_column(v, e, list; up, stale, go=path -> show_path!(e, path))
 end
 

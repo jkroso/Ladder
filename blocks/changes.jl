@@ -43,6 +43,8 @@
 # words are different, so the page can mark those words and put the two lines
 # side by side. It draws nothing.
 
+@use "../paths" joined
+
 "The language of a code block that holds changes"
 const CHANGES = "changes"
 
@@ -368,9 +370,9 @@ located(file, dir) = begin
   end
   about in folders || push!(folders, about)
   for d in folders
-    ispath(joinpath(d, file)) && return joinpath(d, file)
+    ispath(joined(d, file)) && return joined(d, file)
   end
-  joinpath(something(top, about), file)
+  joined(something(top, about), file)
 end
 
 # --- which lines are versions of each other ---------------------------------------------------

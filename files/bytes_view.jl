@@ -211,7 +211,7 @@ changed_bytes!(e, facts::ByteFacts) = begin
   s.known || return facts.changed
   key = (facts.version, s.head)
   facts.changed_for == key && return facts.changed
-  rel = try relpath(realpath(b.path), realpath(root)) catch; return none() end
+  rel = try relative(realpath(b.path), realpath(root)) catch; return none() end
   old = committed_lines(root, rel, s.head)
   n = length(facts.data)
   new = String.(first(lines_from(String(copy(facts.data)))))

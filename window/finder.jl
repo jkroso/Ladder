@@ -74,7 +74,7 @@ end
 finder_dir(e) = begin
   f = e.folder
   (isempty(f) || f == "/" || in_browser(f) || !isdir(f)) && return ""
-  String(rstrip(f, '/'))
+  unended(f)
 end
 
 "True when ⌘O searches project directories too: in a real window, or a test that set HOME"
@@ -193,7 +193,7 @@ project_list(e) = begin
 end
 
 "Where the project at `path` is, as its row says: the folder that it's in, with ~ for the home folder"
-project_place(path) = (d = dirname(path); inside_path(d, homedir()) ? "~" * d[ncodeunits(homedir())+1:end] : d)
+project_place(path) = (d = dirname(path); tilde(d))
 
 """
 The places that the file finder lists: the places that you opened last, but
@@ -231,7 +231,7 @@ current folder that you haven't opened says nothing too.
 """
 recent_where(e, place) = begin
   isremote(place) && return ""
-  p = rstrip(place, '/')
+  p = unended(place)
   (place in state_of(e, FinderRecent).places || dirname(p) != finder_dir(e)) ? project_place(p) : ""
 end
 

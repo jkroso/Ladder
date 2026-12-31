@@ -533,7 +533,7 @@ clones(repos) = begin
     (isdir(folder) && !islink(folder)) || continue
     for name in sort!(readdir(folder))
       dir = joinpath(folder, name)
-      isdir(joinpath(dir, ".git")) && push!(found, (joinpath(user, name), islink(dir)))
+      isdir(joinpath(dir, ".git")) && push!(found, ("$user/$name", islink(dir)))
     end
   end
   found

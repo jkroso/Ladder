@@ -107,7 +107,7 @@ git_marks(e, @nospecialize(o::FSObject)) = begin
             (n == 0 ? () : (GitMark(look=Box(label(string(n), 11px, color=git_colour(:changed), weight="Semibold")),
                                     tip=(n == 1 ? "1 file has" : "$n files have") * " changes since the last commit"),))...)
   end
-  kind = Git.mark(watch_git!(e, root), relpath(path, root))
+  kind = Git.mark(watch_git!(e, root), relative(path, root))
   kind === nothing && return ()
   kind == :inside && return (GitMark(look=Box(width(12px), Box(width(6px), height(6px), radius(3px), background(git_colour(:changed)))),
                                      tip="Files in it have changes since the last commit"),)

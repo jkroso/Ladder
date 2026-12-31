@@ -5,6 +5,7 @@
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use Base64: base64encode
 @use Colors: RGBA, RGB, Colorant
+@use "./paths" inside_path relative
 @use "./html" escape
 @use "./html_runtime" wrap_live need! RawHtml
 @use "./cad/scene" => CadScene
@@ -175,7 +176,7 @@ asset_href(e, path::AbstractString) = begin
   isempty(path) && return ""
   if e !== nothing && isabspath(path)
     dir = try dirname(e.buf.path) catch; "" end
-    !isempty(dir) && startswith(path, dir * "/") && (path = relpath(path, dir))
+    !isempty(dir) && inside_path(path, dir) && (path = relative(path, dir))
   end
   replace(path, " " => "%20")
 end

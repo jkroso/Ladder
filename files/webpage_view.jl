@@ -43,6 +43,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Web/browser" => Browsers
 @use "github.com/jkroso/UI.jl/Interface/Web/files" => Webfiles
 @use "github.com/jkroso/UI.jl/Interface/Web/source" => Sources
+@use "github.com/jkroso/UI.jl/Interface/Web/url" file_url iswhole
 @use "../base" exports...
 @use "../blocks/linkcard_view" exports...
 @use "../page/page_async" TITLE_LOADING_HOOKS
@@ -82,8 +83,8 @@ web_source(e, lines) = begin
   dir = docdir(e)
   first = String(strip(lines[i]))
   # A block that starts with a tag holds the page itself. Its addresses are from the document's folder.
-  startswith(first, '<') && return (address="", html=join(lines, "\n"), base="file://" * joinpath(abspath(dir), "page.html"))
-  if !occursin(r"^[a-z][a-z0-9+.-]*:"i, first)
+  startswith(first, '<') && return (address="", html=join(lines, "\n"), base=file_url(joinpath(abspath(dir), "page.html")))
+  if iswhole(first) || !occursin(r"^[a-z][a-z0-9+.-]*:"i, first)   # C:\a.html isn't an address, for all its colon
     file = startswith(first, '~') ? expanduser(first) : joinpath(dir, first)
     isfile(file) && return (address=abspath(file), html="", base="")
   end
@@ -95,7 +96,7 @@ web_lines(e, page) = begin
   page isa Browsers.Written && return String.(split(page.html, '\n'))
   file = Webfiles.path(page)
   dir = joinpath(abspath(docdir(e)), "")
-  file !== nothing && startswith(file, dir) && isfile(file) && return [relpath(file, dir)]
+  file !== nothing && startswith(file, dir) && isfile(file) && return [relative(file, dir)]
   [String(page)]
 end
 

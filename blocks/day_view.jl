@@ -325,7 +325,7 @@ page_history(path::AbstractString) = begin
     if isempty(root)
       nothing
     else
-      rel = relpath(path, realpath(root))
+      rel = relative(path, realpath(root))
       commits = [(hash, DatesRead.day(at)) for (hash, at) in Git.history(root, rel)]
       isempty(commits) ? nothing : (root=root, rel=rel, commits=commits)
     end

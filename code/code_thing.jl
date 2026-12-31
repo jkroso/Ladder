@@ -123,8 +123,8 @@ ladder_file(path::AbstractString) = begin
   isempty(root) && return false
   dir = dirname(path)
   dir == root && return true
-  startswith(dir, root * "/") || return false
-  rel = relpath(dir, root)
+  inside_path(dir, root) || return false
+  rel = relative(dir, root)
   occursin('/', rel) && return false
   !(rel in ("test", "pages", "fonts", "docs", "syntax", "plugin", "build"))
 end
@@ -157,7 +157,7 @@ julia_code() = begin
 end
 
 "True when the file at `path` is in a folder of Julia's own code. Ladder shows it and never changes it, as it does an email."
-julia_own(path::AbstractString) = any(dir -> startswith(path, dir * "/"), julia_code().dirs)
+julia_own(path::AbstractString) = any(dir -> inside_path(path, dir), julia_code().dirs)
 
 """
 The file of Julia's own code that `path`, the file of the method `m`, is on
@@ -172,12 +172,13 @@ julia_file(m::Method, path::AbstractString) = begin
   base = Base.moduleroot(m.module) in (Base, Core)
   code = julia_code()
   get!(code.files, (String(path), base)) do
+    path = slashed(path)
     k = findlast("share/julia/", path)
     # Only Base and Core name a file by its place in Base's folder. A file that code made with no file is called "none".
     k === nothing && !base && return nothing
     rest = k === nothing ? joinpath("base", path) : path[last(k)+1:end]
     for dir in code.dirs
-      file = joinpath(dir, rest)
+      file = joined(dir, rest)
       isfile(file) && return realpath(file)
     end
     nothing
@@ -335,7 +336,7 @@ end
 code_label(m::Method) = begin
   file, line = code_place(m)
   name = basename(file)
-  name == "main.jl" && (name = joinpath(basename(dirname(file)), name))
+  name == "main.jl" && (name = "$(basename(dirname(file)))/$name")
   "$name:$line"
 end
 code_label(s::WrittenAt) = s.line > 0 ? "$(basename(s.file)):$(s.line)" : basename(s.file)

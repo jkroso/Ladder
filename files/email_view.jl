@@ -565,7 +565,7 @@ attached_file(e, i) = begin
   m = match(FILE_LINK, b.lines[i])
   m === nothing && return nothing
   path = unescaped(String(m[2]))
-  startswith(path, Eml.attachments(b.path) * "/") ? (String(m[1]), path) : nothing
+  inside_path(path, Eml.attachments(b.path)) ? (String(m[1]), path) : nothing
 end
 
 """

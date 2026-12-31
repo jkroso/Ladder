@@ -925,7 +925,7 @@ osc!(t::Terminal, ending) = begin
     t.title = first(filter(!iscntrl, rest), 200)
   elseif code == "7"
     m = match(r"^file://[^/]*(/.*)$", rest)
-    m === nothing || (t.folder = unescaped(m[1]))
+    m === nothing || (t.folder = replace(unescaped(m[1]), r"^/(?=[A-Za-z]:)" => ""))   # Windows has /C:/ there
   elseif code in ("10", "11", "12") && rest == "?"
     c = code == "11" ? t.paper : t.ink
     part(shift) = string((c >> shift) & 0xff, base=16, pad=2)^2

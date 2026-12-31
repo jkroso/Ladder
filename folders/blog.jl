@@ -46,6 +46,7 @@
 # of such a blog is a section like any other.
 
 @use Dates: Dates, Date
+@use "../paths" unended
 @use "../dates" => DatesRead
 @use "./macfile" made
 @use "../markdown" matter_keys after_matter
@@ -368,7 +369,7 @@ that the folder holds book reviews, so that each page in it is one.
 """
 listing(folder::AbstractString, blog::AbstractString=folder; itself::Bool=true, reviews::Bool=false) = begin
   patterns = ignored(folder)
-  top = rstrip(folder, '/') == rstrip(blog, '/')
+  top = unended(folder) == unended(blog)
   names = try readdir(folder) catch; String[] end
   [entry(joinpath(folder, name); review=reviews) for name in names if !hidden(name, patterns; top, itself)]
 end

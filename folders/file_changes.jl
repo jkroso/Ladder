@@ -90,7 +90,7 @@ file_changes(e, path::AbstractString) = begin
   isfile(path) || return nothing
   s = watch_git!(e, root)
   s.known || return nothing
-  rel = relpath(path, root)
+  rel = relative(path, root)
   mark = Git.mark(s, rel)
   b = get(e.buffers, path, nothing)
   b === nothing || lines_of_file(b) || (b = nothing)   # its lines aren't the file's, so the file on the disk is what counts

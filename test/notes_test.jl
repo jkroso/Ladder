@@ -8,7 +8,7 @@ const dir = mktempdir()
 const root = joinpath(dir, "Notes")
 mkpath(joinpath(root, "plans", "old"))
 mkpath(joinpath(root, ".hidden"))
-page(rel, text) = (path = joinpath(root, rel); write(path, text); path)
+page(rel, text) = (path = normpath(joinpath(root, rel)); write(path, text); path)
 
 const home = page("Home.md", "# Home\n\nSee [[Ideas]], [[ideas|the same page]] and [[Garden#Beds|the beds]].\n\nAlso [[Missing page]] and [[plan.pdf]].\n")
 const ideas = page("Ideas.md", "# Ideas\n\nBack to [[Home]]. A link to [a plan](plans/Garden.md) and to [the web](https://example.com/page.md).\n")

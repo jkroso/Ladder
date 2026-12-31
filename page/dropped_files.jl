@@ -34,7 +34,7 @@ export markdown_for, put_files!
 # in the path at the top. See "files dropped from other apps".
 
 "`path` as a link writes it. A space or a bracket would end the link early, so each is written as its code."
-escaped(path) = replace(path, ' ' => "%20", '(' => "%28", ')' => "%29")
+escaped(path) = replace(slashed(path), ' ' => "%20", '(' => "%28", ')' => "%29")
 ispicture(path) = (ext = lowercase(splitext(path)[2]); ext in PICTURES || ext in MAC_PICTURES)
 
 "The Markdown that shows the file or the folder at `path`"

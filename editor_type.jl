@@ -1349,11 +1349,13 @@ tab_target(p::Union{Nothing,FSPath,URI}) = p
 
 "The string path of a tab or its typed address, preserving a root `/` on an http(s) URI"
 tab_path(::Nothing) = ""
-tab_path(p::FSPath) = Sys.iswindows() ? replace(string(p), '/' => '\\') : string(p)
+tab_path(p::FSPath) = string(p)
 tab_path(u::URI) = begin
   s = string(u)
   string(u.path) == "/" || return s
   k = findfirst(c -> c == '?' || c == '#', s)
+  # URI.jl writes the / itself on Windows
+  (k === nothing ? endswith(s, "/") : s[prevind(s, k)] == '/') && return s
   k === nothing ? s * "/" : s[1:prevind(s, k)] * "/" * s[k:end]
 end
 tab_path(t::Tab) = begin

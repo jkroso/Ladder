@@ -815,7 +815,7 @@ aren't saved are saved first, so the commit has them.
 tick_file!(e, root, rel) = begin
   committing(e, root) && return e
   s = Git.state(root)
-  path = joinpath(root, rel)
+  path = joined(root, rel)
   done, why = if rel in s.staged
     # Before the first commit there's nothing to put back, so git only forgets the file
     s.head == "(initial)" ? Git.act(root, `rm --cached -q -- $rel`) : Git.act(root, `restore --staged -- $rel`)
@@ -860,7 +860,7 @@ describe(p::GitPanel) = begin
   s = watch_git!(e, p.path)
   changes = Git.changed(s)
   change(rel, kind) = begin
-    path = joinpath(p.path, rel)
+    path = joined(p.path, rel)
     dir = dirname(rel)
     # A file shows with what changed in it marked. A file that's gone has nothing to show.
     act = ispath(path) ? (_ -> (show_changes!(e, path); nothing)) : nothing
@@ -1329,7 +1329,7 @@ touched_words(f) = f.kind == :new ? "New" : f.kind == :deleted ? "Deleted" : f.k
 "The part of the commit's page for file `k` of the commit `s`: a row with its name, then its lines"
 commit_file(v::CommitView, e, s, k) = begin
   f = s.files[k]
-  path = joinpath(v.root, f.path)
+  path = joined(v.root, f.path)
   open = get(v.open, k, false)
   dir = dirname(f.path)
   added, removed = file_tally(v, s, k)
@@ -1446,7 +1446,7 @@ commit_change(e, path::AbstractString) = begin
   (isempty(path) || !isfile(path)) && return nothing
   root = git_top(dirname(path))
   isempty(root) && return nothing
-  kind = Git.mark(watch_git!(e, root), relpath(path, root))
+  kind = Git.mark(watch_git!(e, root), relative(path, root))
   kind in (:changed, :added, :new) && return kind
   kind === nothing && any(o -> unsaved_in(o, path), with_windows(e)) ? :changed : nothing
 end
@@ -1472,7 +1472,7 @@ commit_file!(e, file::FS.File, message::String) = begin
     unsaved_in(o, path) && save!(o.buf)
   end
   # git is asked about the file now, not what it said some seconds ago, which can be from before a commit
-  rel = relpath(path, root)
+  rel = relative(path, root)
   kind = Git.mark(Git.read_status(something(Git.ask(root, `status --porcelain=v2 -z -- $rel`), "")), rel)
   kind in (:changed, :added, :new) || error("$(basename(path)) has no change to commit")
   # A file that git doesn't keep yet is added first. When the commit fails, git forgets it again.
@@ -1641,7 +1641,7 @@ text_diff(rel, was, now) = join(change_diff(rel, was, now), "\n")
 
 "The diff of a new untracked file `f` in `root`, or a short binary-file note when it isn't UTF-8 text"
 fresh_file_diff(root, f) = begin
-  bytes = try read(joinpath(root, f)) catch; UInt8[] end
+  bytes = try read(joined(root, f)) catch; UInt8[] end
   (0x00 in bytes || !isvalid(String, bytes)) && return "diff --git a/$f b/$f\nnew file\nBinary files /dev/null and b/$f differ"
   text_diff(f, "", String(bytes))
 end
@@ -1685,7 +1685,7 @@ commit_now!(e, what::Symbol) = begin
     root = repo_of(e)
     isempty(root) && error("git doesn't keep $(basename(path))")
     save_for_commit!(e, root, path, what)
-    rel = relpath(realpath(path), realpath(root))
+    rel = relative(realpath(path), realpath(root))
     part = nothing
     fresh = String[]
     diff = if what == :all
@@ -1740,7 +1740,7 @@ repo_at(path) = isempty(path) ? "" : git_top(isdir(path) ? path : dirname(path))
 save_for_commit!(e, root, path, what) = begin
   for o in with_windows(e)
     b = o.buf
-    what == :all ? (startswith(b.path, root * "/") && dirty(b) && writes(b) && save!(b)) : (unsaved_in(o, path) && save!(b))
+    what == :all ? (inside_path(b.path, root) && dirty(b) && writes(b) && save!(b)) : (unsaved_in(o, path) && save!(b))
   end
   Git.forget!()   # git is asked again, since what it said can be from before the save
 end
@@ -1819,7 +1819,7 @@ commit_ticked!(e, message::String) = begin
   root = git_top(dirname(path))
   isempty(root) && error("git doesn't keep $(basename(path))")
   save_for_commit!(e, root, path, :part)
-  rel = relpath(realpath(path), realpath(root))
+  rel = relative(realpath(path), realpath(root))
   part, _ = ticked_text(e, rel)
   commit_text!(e, root, rel, part, String(words))
   news!(:commit, "Committed the ticked changes of $(basename(path))", first_line(words))
@@ -2323,7 +2323,7 @@ diff_now(e) = begin
   key = (b.path, b.version, s.head)
   kept = state_of(e, DiffState).now
   kept !== nothing && kept[1] == key && return kept[2]
-  rel = try relpath(realpath(b.path), realpath(root)) catch; return nothing end
+  rel = try relative(realpath(b.path), realpath(root)) catch; return nothing end
   old = committed_lines(root, rel, s.head)
   found = (changes=changes(old, b.lines), old=old)
   state_of(e, DiffState).now = (key, found)

@@ -136,7 +136,7 @@ end
 undo_changes!(e, path::AbstractString) = begin
   root = Git.top(path)
   isempty(root) && return false
-  rel = relpath(path, root)
+  rel = relative(path, root)
   # Without the last commit's copy, the changed file stays where it is
   was = Git.committed(root, rel)
   was === nothing && return false
@@ -469,10 +469,7 @@ name like github.com. It's nothing when `typed` is none of these.
 link_target(typed::AbstractString, dir) = begin
   isremote(typed) && return String(typed)
   path = normpath(joinpath(dir, expanduser(typed)))
-  if ispath(path)
-    path = rstrip(path, '/')
-    return isempty(path) ? "/" : String(path)
-  end
+  ispath(path) && return unended(path)
   occursin(r"^[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?([/?#]\S*)?$"i, typed) ? "https://" * typed : nothing
 end
 
@@ -482,9 +479,6 @@ link_name(to::AbstractString) = begin
   name = m === nothing ? basename(to) : m[1]
   isempty(name) ? "Untitled" : String(name)
 end
-
-"True when `p` is the path `at`, or the path of something in the folder at `at`"
-inside_path(p, at) = p == at || startswith(p, at * "/")
 
 "The path that `p` gets when what's at `old` gets the path `new`. What's in a folder moves with it."
 repath(p, old, new) = inside_path(p, old) ? new * p[ncodeunits(old)+1:end] : p

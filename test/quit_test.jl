@@ -42,7 +42,7 @@ end
   script, out = joinpath(dir, "quit.jl"), joinpath(dir, "out")
   write(script, """
     using Kip
-    @use "$(joinpath(dirname(@__DIR__), "app", "crash"))" leave
+    @use $(repr(joinpath(dirname(@__DIR__), "app", "crash"))) leave
     atexit(() -> write(ARGS[1], "atexit ran"))
     work() = while true
       r = Regex("^C\\\\d+" * string(rand(1:1000)))

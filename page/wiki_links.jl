@@ -58,7 +58,7 @@ find_named(root, names; budget=FIND_BUDGET, ignored=Folders.ignored()) = begin
         left_out(path, ignored) && continue
         if isdir(path)
           name == "node_modules" || push!(deeper, path)
-        elseif any(t -> endswith(lowercase(path), t), ends)
+        elseif any(t -> endswith(slashed(lowercase(path)), t), ends)
           return path
         end
       end
@@ -164,10 +164,10 @@ wiki_names(e, i, col) = begin
   notes = Dict{String,String}()
   found = Tuple{Int,Bool,Int,String,String}[]   # how well it fits, whether it's in another folder, how deep it is, its name in lower case, and its name
   for p in pages
-    folder = relpath(dirname(p), root)
+    folder = relative(dirname(p), root)
     folder == "." && (folder = "")
     # Two pages with the same name are told apart by their folders
-    shown = many[lowercase(name(p))] > 1 && !isempty(folder) ? joinpath(folder, name(p)) : name(p)
+    shown = many[lowercase(name(p))] > 1 && !isempty(folder) ? "$folder/$(name(p))" : name(p)
     low = lowercase(shown)
     fit = low == typed ? 0 : startswith(low, typed) ? 1 : any(w -> startswith(w, typed), split(low, r"[\s_/-]+", keepempty=false)) ? 2 : occursin(typed, low) ? 3 : 4
     fit < 4 || continue

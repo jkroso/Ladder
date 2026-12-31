@@ -557,6 +557,8 @@ file, so `plan.md#tables` is beside the page, `#tables` is in the page, and
 where it says. A path from ~, like `~/Mail`, is from the home folder.
 """
 linked_file(e, url::AbstractString) = begin
+  # On Windows a link can start at a drive, like C:/notes/plan.md#L12, which isn't the start of an address
+  Sys.iswindows() && occursin(r"^[a-zA-Z]:[\\/]", url) && (url = "file:///" * replace(url, '\\' => '/'))
   to = URI(url, page_uri(e))
   to isa URI{:file} || return nothing
   (string(to.path), to.fragment)

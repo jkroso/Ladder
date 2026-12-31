@@ -233,7 +233,7 @@ show_path!(e, path) = begin
   address === nothing || return get_page!(e, address, else_browser=true)
   isfile(path) && return open!(e, path)
   (isdir(path) && !ispackage(path)) || return open_url(path)
-  path = String(rstrip(path, '/'))
+  path = unended(path)
   # The folder's own page says its kind, and loads the code of the kind. It runs now if it hasn't, and
   # the rest goes on with that code.
   folder_pages!(path)

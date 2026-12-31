@@ -71,7 +71,7 @@ theme, as `(folder, theme)`. Nothing when no folder on the way has one.
 theme_from(dir::AbstractString) = begin
   isabspath(dir) || return nothing
   d = normpath(dir)
-  length(d) > 1 && (d = rstrip(d, '/'))
+  d = unended(d)
   while true
     t = own_theme(d)
     t === nothing || return (String(d), t)

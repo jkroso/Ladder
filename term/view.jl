@@ -47,6 +47,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteRect SemanticUI describe window_of focus handled draw rect clipboard clipboard! cursor redraw_in! MouseScroll with_clip skia_font
 @use Colors: RGBA
 @use Skia
+@use "../paths" tilde
 @use "./screen" => Screens
 @use "./screen" Terminal Cell Line feed! answers! saved restore! settle!
 @use "./pty" => Ptys
@@ -222,7 +223,7 @@ hint(v::TerminalView) = begin
 end
 
 "A path with ~ for the home folder"
-short(path) = (home = homedir(); path == home ? "~" : startswith(path, home * "/") ? "~" * path[length(home)+1:end] : path)
+short(path) = tilde(path)
 
 "The folder that a program of the view starts in"
 folder(v::TerminalView) = !isempty(v.dir) ? v.dir : !isempty(v.path) ? dirname(abspath(v.path)) : homedir()

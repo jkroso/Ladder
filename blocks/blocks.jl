@@ -9,6 +9,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe focus handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor Icon click_starts! click_ends! paint_key
+@use "../paths" inside_path relative
 @use "../html" html
 @use "../shared" StagedSyncDict in_latest
 @use "../markdown" Kind words
@@ -691,4 +692,4 @@ end
 named(from, name::Symbol) = Base.invokelatest(isdefined, from, name) ? Base.invokelatest(getglobal, from, name) : nothing
 
 "`path` as the text names it: from the folder of the document when it's in that folder, and whole when it isn't"
-named(e, path) = (dir = docdir(e); startswith(path, dir * "/") ? relpath(path, dir) : path)
+named(e, path) = (dir = docdir(e); inside_path(path, dir) ? relative(path, dir) : path)

@@ -14,7 +14,7 @@
 @use "./wiki_links" exports...
 
 export FileLink, caret_after, could_name, find_chars, found_beside, link_file, link_path_for,
-       address_path, links_into, named_links, past_path, relink!, spelled_like, trash, trasher, wiki_name_for,
+       address_path, links_into, named_links, relink!, spelled_like, trash, trasher, wiki_name_for,
        with_names, nodes_inside, paths_inside
 
 # --- links that follow a rename ------------------------------------------------------------
@@ -117,14 +117,6 @@ named_links(lines) = begin
   found
 end
 
-"What follows `at` in the path `p`, when `p` is `at` or is in the folder `at`: \"\" or \"/notes/a.md\". Capitals don't count, as on a Mac's disk. It's nothing for any other path."
-past_path(p, at) = begin
-  lp, la = lowercase(p), lowercase(at)
-  lp == la && return ""
-  (startswith(lp, la * "/") && isvalid(p, ncodeunits(at) + 1)) || return nothing
-  p[ncodeunits(at)+1:end]
-end
-
 "`new` with each of its parts, from the end, written as the same part of `old` is when the two differ only in capitals. A part that's `keep` stays as it is."
 spelled_like(old, new; keep=()) = begin
   a, b = split(old, '/'), String.(split(new, '/'))
@@ -147,20 +139,20 @@ capitals, unless it's in `keep`.
 wiki_name_for(dir, name, file; keep=()) = begin
   plain = lowercase(splitext(file)[2]) == ".md" && !ismarkdown(name)
   shown(p) = spelled_like(name, plain ? String(chop(p, tail=3)) : p; keep)
-  if startswith(name, '/') || startswith(name, '~') || startswith(name, "./") || startswith(name, "../")
-    out = startswith(name, '/') ? file : startswith(name, '~') && inside_path(file, homedir()) ? "~" * file[ncodeunits(homedir())+1:end] : relpath(file, dir)
+  if from_top(name) || startswith(name, '~') || startswith(name, "./") || startswith(name, "../")
+    out = startswith(name, '~') ? slashed(inside_path(file, homedir()) ? tilde(file) : relative(file, dir)) : from_top(name) ? slashed(file) : relative(file, dir)
     startswith(name, "./") && !startswith(out, "../") && (out = "./" * out)
     return shown(out)
   end
   root = project_root(dir)
-  inside_path(lowercase(file), lowercase(root)) || return shown(relpath(file, dir))
-  parts = split(relpath(file, root), '/')
+  inside_path(lowercase(file), lowercase(root)) || return shown(relative(file, dir))
+  parts = split(relative(file, root), '/')
   for k in min(count(==('/'), name) + 1, length(parts)):length(parts)
     out = shown(join(parts[end-k+1:end], '/'))
     found = wiki_file(dir, out)
     found !== nothing && lowercase(found) == lowercase(file) && return out
   end
-  shown(relpath(file, dir))
+  shown(relative(file, dir))
 end
 
 """
@@ -170,9 +162,9 @@ the home folder, as `url` is. An address between < and > (`angle`) keeps its
 spaces and brackets, and any other has them as their codes, like %20.
 """
 link_path_for(dir, url, file; keep=(), angle=false) = begin
-  out = startswith(url, '/') ? file :
-        startswith(url, '~') && inside_path(file, homedir()) ? "~" * file[ncodeunits(homedir())+1:end] :
-        relpath(file, dir)
+  out = startswith(url, '~') && inside_path(file, homedir()) ? slashed(tilde(file)) :
+        from_top(url) && !startswith(url, '~') ? slashed(file) :
+        relative(file, dir)
   startswith(url, "./") && !startswith(out, "../") && (out = "./" * out)
   path = spelled_like(unescaped(url), out; keep)
   angle ? replace(path, '<' => "%3C", '>' => "%3E") : escaped(path)

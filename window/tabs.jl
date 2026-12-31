@@ -1626,10 +1626,9 @@ tab_place(path) = begin
   length(TAB_PLACE_CACHE) >= 512 && empty!(TAB_PLACE_CACHE)
   root = git_top(dir)
   res = if !isempty(root)
-    relpath(dir, dirname(root))
+    relative(dir, dirname(root))
   else
-    home = homedir()
-    dir == home || startswith(dir, home * "/") ? "~" * dir[length(home)+1:end] : dir
+    tilde(dir)
   end
   TAB_PLACE_CACHE[dir] = res
   res

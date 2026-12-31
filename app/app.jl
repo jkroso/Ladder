@@ -708,7 +708,7 @@ warm_up() = begin
   # The app is built with the list of windows as the warm-up leaves it, so it must leave none
   close(w)
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
-  rm(dir, recursive=true)
+  try rm(dir, recursive=true, force=true) catch end   # Windows keeps a file that something still reads
 end
 
 """
@@ -742,7 +742,8 @@ check_terminal(; shell=false) = begin
   end
   close(w)
   Terms.USUAL[] = was
-  rm(dir, recursive=true)
+  # Windows keeps the folder of a shell that hasn't ended yet
+  try rm(dir, recursive=true, force=true) catch end
   wrote || error("A shell in a terminal's file wrote nothing")
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
 end

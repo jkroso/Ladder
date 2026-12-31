@@ -1,5 +1,5 @@
-# The files that almost every file of Ladder needs, as one file: the look of
-# the page (look.jl), the menus (menu.jl), a line laid out (flow.jl), the document (buffer.jl), what
+# The files that almost every file of Ladder needs, as one file: the paths of
+# files (paths.jl), the look of the page (look.jl), the menus (menu.jl), a line laid out (flow.jl), the document (buffer.jl), what
 # a window holds (editor_type.jl), the faces of the text (faces.jl), rich text
 # and tables (rich.jl), what the page asks of a block (blocks.jl), the lines
 # and the shapes that a block draws (strokes.jl), the functions that several
@@ -18,6 +18,7 @@
 # main.jl loads those files itself, before any file that loads this one.
 
 @use "./web/app_name"
+@use "./paths" => LowPaths exports...
 @use "./look" => LowLook exports...
 @use "./menu" => LowMenu exports...
 @use "./flow" => LowFlow exports...
@@ -32,6 +33,6 @@
 @use "./folder_page" => LowFolderPage exports...
 @use "./views" => LowViews exports...
 
-for low in (LowLook, LowMenu, LowFlow, LowBuffer, LowEditorType, LowFaces, LowRich, LowBlocks, LowStrokes, LowShared, LowHost, LowFolderPage, LowViews), name in names(low)
+for low in (LowPaths, LowLook, LowMenu, LowFlow, LowBuffer, LowEditorType, LowFaces, LowRich, LowBlocks, LowStrokes, LowShared, LowHost, LowFolderPage, LowViews), name in names(low)
   name === nameof(low) || Core.eval(@__MODULE__, Expr(:export, name))
 end

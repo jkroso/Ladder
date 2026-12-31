@@ -19,6 +19,7 @@
 # from here never stops a commit that another program makes at that moment.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use "../paths" unended
 @use "../ago" ago
 
 "How many seconds what git said stays good, before git is asked again"
@@ -72,7 +73,7 @@ there's none. A folder of a submodule or of a second checkout has a file
 called `.git`, and that counts too.
 """
 top(path::AbstractString) = begin
-  d = isdir(path) ? String(rstrip(abspath(path), '/')) : dirname(abspath(path))
+  d = isdir(path) ? unended(abspath(path)) : dirname(abspath(path))
   while true
     ispath(joinpath(d, ".git")) && return d
     up = dirname(d)
@@ -594,7 +595,6 @@ act(root::AbstractString, args) = begin
   (success(p), without_line_ends(String(take!(out))))
 end
 
-"The commits that changed the file at `rel`, the newest first: the hash of each, and when it was made, in seconds. It asks git and waits."
 """
 What git said without its warnings that it'll write the ends of a file's lines
 as Windows has them. git for Windows says so for each file with the ends of a
@@ -602,6 +602,7 @@ Mac, before any reason why it didn't do something.
 """
 without_line_ends(said) = replace(said, r"^warning: .*LF will be replaced by (?:CR)?LF.*(?:\r?\n|$)"m => "")
 
+"The commits that changed the file at `rel`, the newest first: the hash of each, and when it was made, in seconds. It asks git and waits."
 history(root::AbstractString, rel::AbstractString) = begin
   out = Tuple{String,Float64}[]
   for line in eachline(IOBuffer(something(ask(root, `log --format=%H%x1f%ct -- $rel`), "")))

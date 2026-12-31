@@ -26,6 +26,7 @@
 # This file reads and writes those lines, lists the files, and works out the
 # grid. It draws nothing.
 
+@use "../paths" unended
 @use "../numbers" sortkey
 
 "The language of a code block that is a gallery"
@@ -77,7 +78,7 @@ gallery(lines) = begin
     end
     key, value = lowercase(m[1]), String(strip(something(m[2], "")))
     if key == "in"
-      g.folder = value in (".", "./") ? "" : String(rstrip(value, '/'))
+      g.folder = value in (".", "./") ? "" : unended(value)
     elseif key == "sort"
       lowercase(value) in ("newest", "new", "date") && (g.sort = :newest)
       lowercase(value) in ("name", "names") && (g.sort = :name)
@@ -121,7 +122,7 @@ the names of the files that are pictures, like .png. `listed` is true when a
 line of the block names it.
 """
 Item(path::AbstractString; pictures, listed=false) = begin
-  path = String(rstrip(path, '/'))
+  path = unended(path)
   kind = isdir(path) ? :folder : ispicture(path, pictures) ? :picture : :file
   Item(path, basename(path), mtime(path), kind, listed)
 end
@@ -151,7 +152,7 @@ items(g::Gallery, dir; pictures, skip=path -> false) = begin
     path = abspath(joinpath(dir, expanduser(line)))
     if !ispath(path)
       push!(lost, line)
-    elseif !any(p -> p.path == rstrip(path, '/'), out)
+    elseif !any(p -> p.path == unended(path), out)
       push!(out, Item(path; pictures, listed=true))
     end
   end
@@ -249,7 +250,7 @@ stays where it is. If the folder has another file of that name, the copy gets
 a number after its name. It's nothing when the file can't be copied.
 """
 keep(folder, path) = begin
-  path = abspath(rstrip(path, '/'))
+  path = unended(abspath(path))
   dirname(path) == abspath(folder) && return path
   try
     mkpath(folder)
