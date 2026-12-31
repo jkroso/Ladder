@@ -17,6 +17,7 @@
 # or packed another way, is listed, and `bytes` throws for it.
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use Zlib_jll
 
 "A file or a folder of a zip file"
 @def struct Entry
@@ -27,6 +28,7 @@
   method::Int = 0          # how it's packed: 0 for not at all, 8 for deflate
   locked::Bool = false     # it needs a password
   at::Int = 0              # where its part of the zip file starts
+  runs::Bool = false       # it's a program, for a system that marks its programs
 end
 
 "What a zip file holds: its entries, in the order of their names with each folder before what's in it"
@@ -99,6 +101,8 @@ contents(path::AbstractString) = begin
       packed, size = u32(list, i + 20), u32(list, i + 24)
       n, m, k = u16(list, i + 28), u16(list, i + 30), u16(list, i + 32)
       offset = u32(list, i + 42)
+      # A zip file from a Mac or Linux has the file's rights in the high half of these four bytes
+      runs = list[i+5] in (0x03, 0x13) && u16(list, i + 40) & 0o111 != 0
       i + 45 + n + m + k <= length(list) || break
       name = name_text(@view list[i+46:i+45+n])
       # Wider numbers for a big file are in a part of the extra bytes, in this order, each only if its short form is full
@@ -117,7 +121,7 @@ contents(path::AbstractString) = begin
       name = replace(name, '\\' => '/')
       (isempty(name) || finders(name) || startswith(name, '/') || ".." in split(name, '/')) && continue
       push!(entries, Entry(name=name, size=size, packed=packed, changed=dos_time(u16(list, i - 46 - n - m - k + 14), u16(list, i - 46 - n - m - k + 12)),
-                           method=method, locked=flags & 1 == 1, at=offset))
+                           method=method, locked=flags & 1 == 1, at=offset, runs=runs))
     end
   end
   # A folder that the zip file doesn't list has an entry too, so each file has its folders above it
@@ -154,7 +158,7 @@ short(en::Entry) = String(basename(rstrip(en.name, '/')))
 
 # --- the bytes of one file --------------------------------------------------------------
 
-const libz = "/usr/lib/libz.1.dylib"
+const libz = Sys.isapple() ? "/usr/lib/libz.1.dylib" : Zlib_jll.libz
 
 # What zlib keeps of one run, as its C header lays it out
 mutable struct Stream
@@ -227,6 +231,33 @@ keep(path::AbstractString, en::Entry, dir::AbstractString) = begin
   write(to, data)
   chmod(to, 0o444)
   to
+end
+
+"The characters that Windows allows in no file's name"
+const NOT_IN_WINDOWS = r"[<>:\"|?*\x00-\x1f]"
+
+"""
+Write all that the zip file at `path` holds under the folder `into`, each file
+with the time that it last changed. A Mac has a program of its own for this. It
+throws at the first file that it can't write, like one with a password.
+"""
+unpack(path::AbstractString, into::AbstractString) = begin
+  mkpath(into)
+  for en in contents(path).entries
+    parts = split(rstrip(en.name, '/'), '/')
+    Sys.iswindows() && (parts = [replace(p, NOT_IN_WINDOWS => "_") for p in parts])
+    to = joinpath(into, parts...)
+    isfolder(en) && (mkpath(to); continue)
+    data = bytes(path, en)
+    mkpath(dirname(to))
+    open(to, "w") do io
+      write(io, data)
+      flush(io)
+      en.changed > 0 && try Base.Filesystem.futime(Base.Filesystem.File(RawFD(fd(io))), time(), en.changed) catch end
+    end
+    en.runs && !Sys.iswindows() && chmod(to, filemode(to) & 0o777 | 0o111)
+  end
+  into
 end
 
 "A size in bytes in a few characters, like `48 KB`, as the Finder writes it"

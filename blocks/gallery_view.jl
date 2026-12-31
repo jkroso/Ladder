@@ -33,7 +33,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_round_clip image_source Icon STLViewer Mesh load! VideoPlayer
-@use "../files/pictures" picture thumbnail finder_icon pdf_pages forget_picture
+@use "../files/pictures" picture thumbnail thumbnail_async finder_icon pdf_pages forget_picture
 @use "../files/solids" solid! solid_made
 @use "../html" escape
 @use "../html_runtime" wrap_live
@@ -153,10 +153,13 @@ fills_square(p) = p.kind == :picture || p.kind == :file && lowercase(splitext(p.
 """
 Make the small picture of `p`: the one that macOS makes for the Finder, like
 the first page of a Pages document. A picture that macOS has none for shows
-itself. A folder, and a file that has no picture, show the Finder's icon.
+itself. A folder, and a file that has no picture, show the Finder's icon. On
+Windows and Linux another thread makes it: a frame asks for it again until it's
+there, unless it has to be there `now`, as on paper.
 """
-small!(v::GalleryView, p) = begin
+small!(v::GalleryView, p; now::Bool=false) = begin
   mark = small_mark(v, p)
+  Sys.isapple() || now || first(thumbnail_async(p.path, mark[3])) != :loading || return nothing
   key = thumbnail(p.path, mark[3])
   key === nothing && p.kind == :picture && (key = picture_key(p.path))
   fills = key !== nothing && fills_square(p)
@@ -477,7 +480,7 @@ describe(v::GalleryView) = begin
     rows = rows_in_view(v, g)
     places = [i for r in rows for i in Galleries.row_places(r, g.columns, length(items))]
     # On paper every square shows, so each small picture is made now. In the window, the next frames make them.
-    paper && foreach(i -> ismissing(small(v, items[i])) && small!(v, items[i]), places)
+    paper && foreach(i -> ismissing(small(v, items[i])) && small!(v, items[i]; now=true), places)
     v.wanted = [items[i] for i in places if ismissing(small(v, items[i]))]
     isempty(v.wanted) || redraw_in!(v, 0)
     gap, step = px(Galleries.GAP), g.side + Galleries.GAP

@@ -236,10 +236,28 @@ read_picture(path, side, key) = begin
   made
 end
 
-"The picture that the Finder shows for the file at `path`, no more than `side` pixels wide or tall"
-thumbnail(path::AbstractString, side::Integer=1000) = keep(stamp("thumbnail", path, side)) do
-  ccall((:QLThumbnailImageCreate, QuickLook), Object, (Object, Object, NTuple{2,Float64}, Object),
-        C_NULL, fileurl(path), (Float64(side), Float64(side)), C_NULL)
+"""
+The picture that the Finder shows for the file at `path`, no more than `side`
+pixels wide or tall. Windows and Linux aren't asked: there it's a picture's own
+file made small, and no other file has one.
+"""
+thumbnail(path::AbstractString, side::Integer=1000) = begin
+  key = stamp("thumbnail", path, side)
+  Sys.isapple() || return small_picture(path, side, key)
+  keep(key) do
+    ccall((:QLThumbnailImageCreate, QuickLook), Object, (Object, Object, NTuple{2,Float64}, Object),
+          C_NULL, fileurl(path), (Float64(side), Float64(side)), C_NULL)
+  end
+end
+
+"The picture in the file at `path`, no more than `side` pixels wide or tall, kept under `key`. It's nothing for a file that Skia can't read."
+small_picture(path::AbstractString, side::Integer, key::String) = begin
+  has_image(key) && (touch_picture!(key); return key)
+  (key in none || !(lowercase(splitext(path)[2]) in RASTER_EXTS)) && return nothing
+  found = try decode_skia_bgra(path, side) catch; nothing end
+  made = found === nothing ? nothing : register_bgra!(key, found[1], found[2], found[3])
+  made === nothing && (length(none) >= 10_000 && empty!(none); push!(none, key))
+  made
 end
 
 """
@@ -610,7 +628,7 @@ end
 
 export picture, natural, thumbnail, pdf_pages, pdf_page, pdf_page_async, pdf_size, pdf_part, pdf_lines,
        image_header_size, decode_imageio_bgra, PIC_DECODER, PICTURES_EPOCH,
-       picture_async_key, picture_async, pictures_busy, pictures_tick!
+       picture_async_key, picture_async, thumbnail_async, pictures_busy, pictures_tick!
 
 # --- async off-thread image decoding --------------------------------------------------
 
@@ -728,11 +746,67 @@ image_header_size(path::AbstractString)::Union{Nothing,NTuple{2,Int}} = begin
 end
 
 """
-Thread-safe off-thread image decoder using macOS ImageIO + CoreGraphics (no AppKit / NSImage).
-Returns `(pixels, w, h, nat)` or `nothing` on failure or non-macOS platforms.
+What `decode_imageio_bgra` gives, read by Skia for Windows and Linux. Each
+call has a picture of its own, so any thread can make it. With a `side`, a
+picture that's wider or taller than that many pixels is made smaller.
+"""
+decode_skia_bgra(path::AbstractString, side::Integer=0)::PicDecodeResult = begin
+  file = read(path)
+  isempty(file) && return nothing
+  data = GC.@preserve file Skia.sk_data_new_with_copy(pointer(file), Csize_t(length(file)))
+  image = Skia.sk_image_new_from_encoded(data)
+  Skia.sk_data_unref(data)
+  image == C_NULL && return nothing
+  try
+    w, h = Int(Skia.sk_image_get_width(image)), Int(Skia.sk_image_get_height(image))
+    (w > 0 && h > 0) || return nothing
+    pixels = Vector{UInt8}(undef, 4 * w * h)
+    info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(w), Int32(h)))
+    # Skia reads the file's pixels here, straight to ours
+    ok = GC.@preserve info pixels Skia.sk_image_read_pixels(image, pointer_from_objref(info), pointer(pixels), Csize_t(4 * w), Cint(0), Cint(0),
+                                                            Skia.SK_IMAGE_CACHING_HINT_DISALLOW)
+    ok ? (side > 0 ? (shrink(pixels, w, h, side)..., nothing) : (pixels, w, h, nothing)) : nothing
+  finally
+    Skia.sk_image_unref(image)
+  end
+end
+
+"""
+The picture of `w` by `h` pixels in `pixels`, no more than `side` pixels wide or
+tall. Each new pixel is the average of the ones that it's in the place of.
+"""
+shrink(pixels::Vector{UInt8}, w::Int, h::Int, side::Integer) = begin
+  k = side / max(w, h)
+  k >= 1 && return (pixels, w, h)
+  tw, th = max(1, round(Int, w * k)), max(1, round(Int, h * k))
+  out = Vector{UInt8}(undef, 4tw * th)
+  sums, counts = zeros(UInt32, 4tw), zeros(UInt32, tw)
+  across = [min(tw, (x - 1) * tw ÷ w + 1) for x in 1:w]   # the new column of each old one
+  @inbounds for t in 1:th
+    fill!(sums, 0); fill!(counts, 0)
+    for y in (t-1) * h ÷ th : max((t-1) * h ÷ th, t * h ÷ th - 1)
+      row = 4w * y
+      for x in 1:w
+        c, p = across[x], row + 4x - 3
+        to = 4c - 3
+        sums[to] += pixels[p]; sums[to+1] += pixels[p+1]; sums[to+2] += pixels[p+2]; sums[to+3] += pixels[p+3]
+        counts[c] += 0x00000001
+      end
+    end
+    for c in 1:tw, i in 4c-3:4c
+      out[4tw * (t - 1) + i] = (sums[i] + counts[c] ÷ 0x00000002) ÷ counts[c] % UInt8
+    end
+  end
+  (out, tw, th)
+end
+
+"""
+Thread-safe off-thread image decoder using macOS ImageIO + CoreGraphics (no AppKit / NSImage),
+or Skia on Windows and Linux. Returns `(pixels, w, h, nat)` or `nothing` on failure.
 """
 decode_imageio_bgra(path::AbstractString, side::Integer=1600; is_mac::Bool=false)::PicDecodeResult = begin
-  (Sys.isapple() && isfile(path)) || return nothing
+  isfile(path) || return nothing
+  Sys.isapple() || return (try decode_skia_bgra(path, is_mac ? side : 0) catch; nothing end)
   try
     with_pool() do
       src = ccall((:CGImageSourceCreateWithURL, ImageIO), Object, (Object, Object), fileurl(path), C_NULL)
@@ -908,7 +982,7 @@ end
 Non-blocking picture lookup for thread 1. Returns:
 - `(:ready, key::String)` when already decoded in UI.jl's image cache
 - `(:loading, dims::Union{Nothing,NTuple{2,Int}})` while decoding off-thread
-- `(:sync, "")` when caller should fall back to synchronous `picture_key(path)` (e.g. `.svg` or non-macOS)
+- `(:sync, "")` when caller should fall back to synchronous `picture_key(path)`, as for `.svg`
 - `(:none, "")` when the file is missing or known undecodable
 """
 picture_async(path::AbstractString; side::Integer=1600) = begin
@@ -931,10 +1005,24 @@ picture_async(path::AbstractString; side::Integer=1600) = begin
     delete!(none, key)
   end
   key in none && return (:none, "")
-  (Sys.isapple() || PIC_DECODER[] !== nothing) || return (:sync, "")
   dims = cached_header_size(p, mt)
   enqueue_picture!(key, p, mt, Int(side), is_mac)
   (:loading, dims)
+end
+
+"""
+What `thumbnail` gives for Windows and Linux, made on another thread, so that
+the window doesn't wait for a big photo. It gives what `picture_async` gives,
+but no size while the picture is on its way.
+"""
+thumbnail_async(path::AbstractString, side::Integer) = begin
+  p = String(abspath(path))
+  (isfile(p) && lowercase(splitext(p)[2]) in RASTER_EXTS) || return (:none, "")
+  key = stamp("thumbnail", p, side)
+  has_image(key) && (touch_picture!(key); return (:ready, key))
+  key in none && return (:none, "")
+  enqueue_picture!(key, p, mtime(p), Int(side), true)
+  (:loading, nothing)
 end
 
 "True while any image decode is queued, in progress, or awaiting thread-1 registration."

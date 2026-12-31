@@ -48,6 +48,22 @@ end
   @test_throws ErrorException Z.bytes(file, z.entries[1])   # a folder has no bytes
 end
 
+@testset "the whole zip file written out, with each file's time and which are programs" begin
+  program = joinpath(src, "house", "run me.sh")
+  write(program, "#!/bin/sh\n"); chmod(program, 0o755)
+  whole = joinpath(dir, "whole.zip")
+  cd(() -> run(pipeline(`zip -r -q $whole plans`, stdout=devnull, stderr=devnull)), dir)
+  into = Z.unpack(whole, joinpath(dir, "whole"))
+  here(root) = sort([relpath(joinpath(r, f), root) for (r, _, fs) in walkdir(root) for f in fs if f != ".DS_Store"])
+  @test here(joinpath(into, "plans")) == here(src)
+  for f in here(src)
+    from, to = joinpath(src, f), joinpath(into, "plans", f)
+    @test read(to) == read(from) && abs(mtime(to) - mtime(from)) <= 2 && iswritable(to)
+    @test Sys.iswindows() || (filemode(to) & 0o111 != 0) == (f == joinpath("house", "run me.sh"))
+  end
+  rm(program)
+end
+
 @testset "one file written out, where it can't be changed" begin
   z = Z.contents(file)
   out = joinpath(dir, "out")

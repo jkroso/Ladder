@@ -7,6 +7,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe cursor redraw_in! Icon
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "./zip" => Zips
+@use "../app/facts" caches_dir
 @use "../base" exports...
 
 # --- a zip file ---------------------------------------------------------------------------------
@@ -36,7 +37,7 @@ push!(BLOCK_ICONS, "file-zip", "box-arrow-up", "folder", "chevron-down", "chevro
   open::Set{String} = Set{String}()            # the folders that are open
   rows::Dict{Any,PageRow} = Dict{Any,PageRow}()
   buttons::Dict{Any,PageButton} = Dict{Any,PageButton}()
-  job::Any = nothing                           # the program that unpacks the file, and the folder that it writes to
+  job::Any = nothing                           # the program or the task that unpacks the file, and the folder that it writes to
   said::String = ""                            # what went wrong with the last click, or ""
 end
 
@@ -50,7 +51,7 @@ end
 const ZIP_ROOM = Ref("")
 
 "The folder that the files of the zip file at `path` are unpacked into, one at a time, to show them. A zip file that changes gets a new one."
-zip_room(path) = joinpath(isempty(ZIP_ROOM[]) ? joinpath(homedir(), "Library", "Caches", "Ladder", "zips") : ZIP_ROOM[],
+zip_room(path) = joinpath(isempty(ZIP_ROOM[]) ? joinpath(caches_dir(), "zips") : ZIP_ROOM[],
                           string(hash((path, mtime(path))), base=16))
 
 "Read the list of the zip file of `v` again when the file has changed. A zip file with one folder at its top shows that folder open."
@@ -103,15 +104,18 @@ end
 
 """
 Unpack the whole zip file of `v` beside itself. A program of the Mac does it
-while the window goes on, into a folder with a name of its own, and
-`zip_unpacked!` gives what came out its name when the program is done.
+while the window goes on, or another thread where there's no such program. It
+writes into a folder with a name of its own, and `zip_unpacked!` gives what came
+out its name when that's done.
 """
 zip_unpack!(v::ZipView) = begin
   v.job === nothing || return
   v.said = ""
   into = joinpath(dirname(v.path), ".unpacking-" * string(hash((v.path, time())), base=16))
   v.job = try
-    (run(pipeline(`ditto -x -k $(v.path) $into`, stdout=devnull, stderr=devnull), wait=false), into)
+    path = v.path
+    (Sys.isapple() ? run(pipeline(`ditto -x -k $path $into`, stdout=devnull, stderr=devnull), wait=false) :
+                     (Threads.@spawn Zips.unpack(path, into)), into)
   catch err
     v.said = trouble(err)
     nothing
@@ -123,14 +127,14 @@ end
 zip_unpacked!(v::ZipView) = begin
   v.job === nothing && return
   yield()   # the program's end is noticed by a task, which gets its turn here
-  proc, into = v.job
-  process_exited(proc) || return
+  work, into = v.job
+  (work isa Task ? istaskdone(work) : process_exited(work)) || return
   v.job = nothing
   e = editor(v)
   dir = dirname(v.path)
   found = try filter(n -> n != "__MACOSX" && n != ".DS_Store", readdir(into)) catch; String[] end
-  if proc.exitcode != 0 || isempty(found)
-    v.said = "The Mac couldn't unpack this file."
+  if (work isa Task ? istaskfailed(work) : work.exitcode != 0) || isempty(found)
+    v.said = work isa Task && istaskfailed(work) ? trouble(work.exception) : "$(Sys.isapple() ? "The Mac" : "Ladder") couldn't unpack this file."
     rm(into, recursive=true, force=true)
     return
   end

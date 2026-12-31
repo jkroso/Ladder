@@ -6,7 +6,8 @@
 # and each line of the formula goes. `paint` draws that on a Skia canvas, and
 # `mathml(tex)` writes the same formula in MathML, for a page of HTML.
 #
-# The characters come from STIX Two Math, a font that every Mac has. A maths
+# The characters come from STIX Two Math, a font that every Mac has. Windows and
+# Linux don't, so there it's read from fonts/, and the app holds it. A maths
 # font holds a table called MATH, with the numbers that a formula is set by:
 # how far up a superscript goes, how thick the line of a fraction is, and the
 # bigger and taller shapes of each bracket, root sign and sum sign. This file
@@ -35,6 +36,8 @@
 
 const FONT_FILE = "/System/Library/Fonts/Supplemental/STIXTwoMath.otf"
 const FAMILY = "STIX Two Math"
+"The bytes of the font's file, for a system that hasn't got the font. A Mac has it, so there they're left out."
+const FONT_DATA = Sys.isapple() ? UInt8[] : read(joinpath(@__DIR__, "..", "fonts", "STIXTwoMath-Regular.otf"))
 
 "One of the pieces that a tall bracket is put together from"
 struct Piece
@@ -129,12 +132,20 @@ typeface(name) = begin
   same ? face : nothing
 end
 
+"The face of the font whose file has the bytes `d`, or nothing when Skia can't read it"
+face_of(d::Vector{UInt8}) = begin
+  data = GC.@preserve d Skia.sk_data_new_with_copy(pointer(d), UInt64(length(d)))
+  face = Skia.sk_fontmgr_create_from_data(fontmgr[], data, Int32(0))
+  Skia.sk_data_unref(data)
+  face == C_NULL ? nothing : face
+end
+
 "Read the maths font from its file, or nothing when the Mac doesn't have it"
 read_font(path=FONT_FILE) = begin
-  isfile(path) || return nothing
-  face = typeface(FAMILY)
+  isempty(FONT_DATA) && !isfile(path) && return nothing
+  d = isempty(FONT_DATA) ? read(path) : FONT_DATA
+  face = isempty(FONT_DATA) ? typeface(FAMILY) : face_of(d)
   face === nothing && return nothing
-  d = read(path)
   tables = Dict(String(d[12+16k+1:12+16k+4]) => Int(u32(d, 12 + 16k + 8)) for k in 0:Int(u16(d, 4))-1)
   haskey(tables, "MATH") && haskey(tables, "head") || return nothing
   em = Float64(u16(d, tables["head"] + 18))
