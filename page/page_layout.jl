@@ -33,7 +33,7 @@
 @use "../window/fill_view" fill_wide
 @use "./caret_span" caret_span
 @use "./kpi_bar" kpi_room
-@use "./page_async" PageLoadState LoadingBox page_async page_load_state page_pending LAYOUT_BUDGET FORCE_SYNC_PAGE
+@use "./page_async" PageLoadState LoadingBox page_async page_load_state page_pending LAYOUT_BUDGET UNSEEN_BUDGET FORCE_SYNC_PAGE
 
 export reusable_text, PLAIN_KINDS, keep_plain!, page_margin, page_x, reveal!, sheet_page, text_inset, right_room, right_beside,
        own_page, unlist!, text_room, table_room, widest, at_width, widen_text!
@@ -908,6 +908,27 @@ mutable struct LayoutState
 end
 LayoutState() = LayoutState(WeakRef(nothing), :markdown, -1, false, 0px, 0px)
 
+"""
+The window shows the page `b` again, after another page. When it has the layout
+that the page had when it left, the page has that one again, and `layout!`
+looks whether it still holds, as it does in each frame.
+"""
+came_back!(e, b::Buffer, pc::PageCache) = begin
+  rich = get(e.flows, (:rich_layout, b.path), nothing)
+  kept = pc.chunk_layout isa PageLayout ? pc.chunk_layout : rich isa Tuple ? rich[1] : nothing
+  kept === nothing && return nothing
+  e.layout = kept
+  unlist!(node!(Document, e, :document))   # its parts are the other page's
+  pc.wide_code === nothing ? no_wide_code!(e) : (s = state_of(e, WideCode); s.path = b.path; s.spans = copy(pc.wide_code))
+  nothing
+end
+
+"Keep the blocks of code that a full layout of the page `b` found to be wider than its text, for `came_back!`"
+keep_wide_code!(e, b::Buffer, pc::PageCache) = begin
+  s = get(e.states, WideCode, nothing)
+  pc.wide_code = s === nothing || s.path != b.path || isempty(s.spans) ? nothing : copy(s.spans)
+end
+
 remember_layout!(e, b::Buffer, width::px, room::px) = begin
   lst = state_of(e, LayoutState)
   lst.buf = WeakRef(b)
@@ -1100,8 +1121,12 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
     k += 1
   end
 
+  # What's out of sight can wait a frame, so it gets less time than what shows. A page that's laid out
+  # again at a new size gets all of the time, because one that isn't done yet would jump.
+  stop = seeded ? t0 + budget : min(t0 + budget, time() + UNSEEN_BUDGET[])
+
   # 2. Overscan margin [vis_from, vis_to] while within budget
-  if prog.est_count > 0 && time() - t0 < budget
+  if prog.est_count > 0 && time() < stop
     vlo, vhi = find_visible_range(prog.items, ctx.vis_from, ctx.vis_to)
     k = vlo
     while k <= vhi && prog.est_count > 0
@@ -1110,7 +1135,7 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
         min_dirty = min(min_dirty, k)
         vhi += shift
         k += shift
-        time() - t0 >= budget && break
+        time() >= stop && break
       end
       k += 1
     end
@@ -1118,8 +1143,8 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
 
   # 3. Off-screen background realization (skip on frame 1 of a fresh open so first paint returns immediately,
   #    but run within budget on a seeded resize so pages that fit finish in a single frame)
-  if (!fresh || seeded) && prog.est_count > 0 && time() - t0 < budget
-    while prog.est_count > 0 && time() - t0 < budget
+  if !fresh || seeded
+    while prog.est_count > 0 && time() < stop
       c = prog.scan_cursor
       c > length(prog.items) && (c = 1)
       nxt = findnext(!, prog.real, c)
@@ -1170,6 +1195,7 @@ advance_progressive!(ctx::LayoutCtx, prog::ProgressiveLayout, pc::PageCache, cac
     return e.layout = copy(prog.items)
   end
 
+  keep_wide_code!(e, b, pc)
   # Completed! Finalize identically to synchronous layout, storing `prog_style_key` sentinel so ordinary edits don't re-enter progressive mode
   pc.prog_layout = prog_style_key(e, b, ctx.room)
   clear_layout_incomplete!(e)
@@ -1236,7 +1262,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   size_changed = same_mode && (lst.width != width || lst.room != room)
   anchor_first, anchor_old_top = size_changed && b.view in (:markdown, :code, :text) ?
     scroll_anchor(e, prev_layout) : (0, 0px)
-  width == e.width || (e.width = width; empty!(e.flows))
+  width == e.width || (turn_width!(e.flows, e.width, convert(px, width)::px); e.width = width)
   columns = page_columns!(e)   # the blocks that show side by side after a `columns` block, or nothing when the page has none
   # A file that's only shown is one viewer, or lines of text that are laid out once and kept
   if b.view == :file
@@ -1277,6 +1303,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     text_key(e, b, room)
   end
   pc = page_cache(e, b)
+  key === nothing || (lst isa LayoutState && lst.buf.value === b) || came_back!(e, b, pc)
   previous = pc.text_region
   pc.text_region = nothing
   n::Int = length(b.lines)
@@ -1555,6 +1582,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     break
   end
   columns === nothing || column_turn!(columns, e, items, n + 1, top)   # the page ends in a column
+  keep_wide_code!(e, b, pc)
   if can_chunk && kept !== nothing && runs !== nothing
     nc_prev = chunk_prev === nothing ? 0 : length(chunk_prev.chunks)
     out_chunks = PageChunk[]

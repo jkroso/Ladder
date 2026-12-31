@@ -481,8 +481,7 @@ found!(v::SearchView) = begin
     key_snap = (copy(v.lines), bh, fgen, folder_str, kept_snap)
     slot = calc_slot!(e, (:find_async, objectid(v)))
     val, fresh = calc_run!(slot, key_snap, () -> scan_find_matches(folder_str, q_snap, kept_snap, open_bufs, ignored, fgen), e;
-      fallback=() -> (matches=Searches.Match[], whole=true, problem="", lines=Dict{Tuple{String,Int},String}(), kept=Searches.Match[], loading=true),
-      sync=false)
+      fallback=() -> (matches=Searches.Match[], whole=true, problem="", lines=Dict{Tuple{String,Int},String}(), kept=Searches.Match[], loading=true), same=isequal)
     if fresh
       v.kept = copy(val.kept)
       v.shown = ((key_snap[1:4]..., copy(v.kept)), val)

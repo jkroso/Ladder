@@ -294,7 +294,7 @@ show_part!(v::Transclusion, e, target::String) = begin
           nothing
         end
         (p, buf, time())
-      end, e; fallback=() -> :loading, sync=false)
+      end, e; fallback=() -> :loading, same=(was, now) -> was isa Tuple && was[2] === now[2] === nothing && was[1] == now[1])   # it's still not there
       if val === :loading
         v.loading = true
         v.note = ""

@@ -132,6 +132,7 @@ Base.@kwdef mutable struct PageCache
   opens::Any = nothing
   chunk_layout::Any = nothing
   prog_layout::Any = nothing
+  wide_code::Any = nothing    # the blocks of code that the last layout found to be wider than the text: see `came_back!`
 end
 
 "Clear all cached layout/flow entries on `c` when its editor's flow generation advances."
@@ -159,6 +160,7 @@ function reset_page_cache!(c::PageCache, owner::UInt, gen::Int)
   c.opens = nothing
   c.chunk_layout = nothing
   c.prog_layout = nothing
+  c.wide_code = nothing
   c
 end
 
@@ -218,6 +220,8 @@ Base.@kwdef mutable struct Buffer
   told::Vector{String} = [""]
   sent::Vector{String} = [""]           # the text as it was when you last sent it to an agent, or when the file was opened
   cache::PageCache = PageCache()
+  parked::Vector{PageCache} = PageCache[]   # its caches for other widths of the text: see `page_cache`
+  word_counts::Any = nothing            # how many words each of its lines has: see `words_left`
 end
 
 "True when `b` shows the structured `:text` representation of a PDF file (form fields and page text)."

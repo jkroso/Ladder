@@ -50,7 +50,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw ui hittest rect popup! close_popup! ishovered cursor MouseScroll Icon WrapMode clipboard! clipboard click_starts! click_ends! popups show_tooltip!
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe carry! detach! window_of focus onblur with_theme handled draw paint_key ui hittest rect popup! close_popup! ishovered cursor MouseScroll Icon WrapMode clipboard! clipboard click_starts! click_ends! popups show_tooltip!
 @use "./chart" => Charts
 @use "./csv" => Csvs
 @use "../files/database" => Databases
@@ -767,11 +767,16 @@ cursor(::SheetFrame) = :arrow
 own_card(::SheetFrame) = SHEET_ROUND
 own_line(::SheetFrame) = SHEET_LINE
 
+"Note that the frame `f` is at `ui` in the window, for the mouse to find the cell that it's over"
+note_frame!(f::SheetFrame, ui::ConcreteRect) = (f.rect = (ui.left, ui.top, ui.width, ui.height); framed!(f.of, f); nothing)
+
+# A scroll moves the frame and doesn't draw it again, so this notes its place too
+paint_key(f::SheetFrame, ui::ConcreteRect) = (note_frame!(f, ui); (colours.bg, colours.line))
+
 # The rows of the table have square ends, so the page's colour goes over what of them is outside the
 # round corners. The line goes round on top of that.
 draw(ctx, size, ui::ConcreteRect, f::SheetFrame) = begin
-  f.rect = (ui.left, ui.top, ui.width, ui.height)
-  framed!(f.of, f)
+  note_frame!(f, ui)
   x, y, w, h, r = num(ui.left), num(ui.top), num(ui.width), num(ui.height), num(SHEET_ROUND)
   shape = Skia.sk_path_new()
   rect = Ref(Skia.sk_rect_t(Float32(x), Float32(y), Float32(x + w), Float32(y + h)))

@@ -47,16 +47,16 @@ part of the page that's wider or narrower than the text has a store of its own
 in `flows`, with the lines of every page that had one of that width.
 """
 forget_layouts!(flows::FlowStore, path) = begin
-  for (k, v) in collect(flows.dict)
-    v isa FlowStore ? forget_layouts!(v, path) : names_path(k, path) && delete!(flows, k)
+  for d in every_width(flows), (k, v) in collect(d)
+    v isa FlowStore ? forget_layouts!(v, path) : names_path(k, path) && delete!(d, k)
   end
   flows
 end
 
 "Drop what `flows` keeps of the block views `views`, whose page has closed"
 forget_views!(flows::FlowStore, views) = begin
-  for (k, v) in collect(flows.dict)
-    v isa FlowStore ? forget_views!(v, views) : k isa Tuple && any(x -> x in views, k) && delete!(flows, k)
+  for d in every_width(flows), (k, v) in collect(d)
+    v isa FlowStore ? forget_views!(v, views) : k isa Tuple && any(x -> x in views, k) && delete!(d, k)
   end
   flows
 end

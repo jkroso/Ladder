@@ -9,6 +9,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window MouseMove Keys onmouse
 @use "github.com/jkroso/UI.jl" px frame_stats focus rect
 @use "github.com/jkroso/UI.jl/Interface/draw" frame
+@use "github.com/jkroso/UI.jl/Interface/draw" => Draw
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use GeometryBasics: Vec2
 @use "./drive" drive
@@ -32,6 +33,9 @@ with_page(f, name, text; size=(900px, 700px)) = begin
     close(w)
   end
 end
+
+"Forget what the window shows, so that its next frame paints all of it"
+redraw_all!(w) = delete!(Draw._snaps, objectid(w))
 
 "The share of the window that the last frame painted"
 painted(w) = frame_stats(w).dirty_area
@@ -224,5 +228,28 @@ end
     Results.count_run!(joinpath(dir, "another.md"))
     @test Results.code_runs(e) == n + 1
     @test Imports.imports_changed(e.buf.path) == Imports.imports_changed(e.buf.path) == 0
+  end
+end
+
+@testset "the command palette over a page with a table paints only what changes" begin
+  text = "# Parts\n\n" * join(("Line $i of the page.\n" for i in 1:30), "\n") * "\n| part | cost |\n| --- | --- |\n" * join(("| bolt $i | $i |" for i in 1:12), "\n") * "\n"
+  with_page("palette.md", text) do e, w, d
+    K.toggle_palette!(e)
+    @test e.popup == :commands
+    settle() = for _ in 1:12; frame(w); sleep(0.05); end   # it slides up and down
+    settle()
+    # The bar's own caret blinks, so a frame can paint that much
+    @test maximum((frame(w); painted(w)) for _ in 1:10) < 0.4 && minimum((frame(w); painted(w)) for _ in 1:10) == 0
+    for _ in 1:3
+      d.key(Keys.down); d.frames(3)
+      shown = copy(frame(w))
+      redraw_all!(w)
+      apart = count(shown .!= frame(w))
+      # The caret can blink between the two, and Skia smooths a corner that the edge of a painted part cuts through its own way
+      @test apart < 400
+    end
+    K.toggle_palette!(e)
+    settle()
+    @test e.popup != :commands && right(e, w)
   end
 end

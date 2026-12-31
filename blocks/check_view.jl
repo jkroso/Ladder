@@ -219,7 +219,7 @@ checked!(v::CheckView) = begin
   res, fresh = calc_run!(slot, key, () -> begin
     prev_run === nothing || try wait(prev_run) catch end
     Checked[check_line_in(m, path, code, pvals_snap, csyms_snap) for code in cs]
-  end, e; fallback=() -> v.results)
+  end, e; fallback=() -> v.results, same=isequal)
   if fresh
     v.results = res::Vector{Checked}
     v.ran = key

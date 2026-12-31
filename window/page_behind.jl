@@ -65,11 +65,12 @@ end
 """
 The kinds of thing that a window keeps under a page's path for a part that
 isn't the page: the sidebar, the file finder, git's panel and an agent's pane.
-They stay with the window when the page goes behind it.
+They stay with the window when the page goes behind it. So does the run of the
+page, as the page has a run of its own there.
 """
 const STAYS = Set([:chat, :read, :go, :pick, :trail, :media_row, :video_folder_row, :tick_change, :put_back, :file_tick,
                    :commit, :commit_line, :commit_way, :git_branch, :git_button, :git_grip, :git_panel,
-                   :pull_envelope, :pull_more, :pull_way])
+                   :pull_envelope, :pull_more, :pull_way, :page_run])
 
 "True when `k` is the key of the project that the page of the folder `path` shows: a video's or a picture's, whose file is in the folder"
 project_of(k, path) = k isa Tuple{Symbol,AbstractString} && k[1] in (:video, :image, :media_rows) && dirname(k[2]) == path
@@ -295,7 +296,7 @@ bring_back!(e, path) = begin
   b = get(e.buffers, path, nothing)
   # The page is where you left it. When lines came or went over that place, it's where the page behind kept it.
   b === nothing || b.version == state_of(h, Behind).version || state_of(h, Behind).drawn == 0 || (b.offset = h.scroll.offset)
-  filter!(kv -> !names_path(kv.first, path), e.flows)   # the text is laid out again, as it can have changed
+  foreach(d -> filter!(kv -> !names_path(kv.first, path), d), every_width(e.flows))   # the text is laid out again, as it can have changed
   close_looks!(h, :moved)   # a picture that waits is taken of the window that has the page now
   # All that the page behind made for itself closes as a window's parts do. The text of the files is the window's.
   h.buffers = Dict{String,Buffer}()

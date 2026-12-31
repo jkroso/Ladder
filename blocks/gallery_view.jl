@@ -130,7 +130,7 @@ found!(v::GalleryView) = begin
     (found=res, elapsed=time() - started, loading=false)
   end, e;
     fallback=() -> (found=(items=Galleries.Item[], lost=String[], problem="", loading=true), elapsed=0.0, loading=true),
-    sync=false)
+    same=(was, now) -> isequal(was.found, now.found))
   fresh && (v.shown = (key=key, next=time() + max(GALLERY_EVERY, 20 * val.elapsed), found=val.found, refreshing=false))
   val.found
 end

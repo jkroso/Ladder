@@ -27,7 +27,7 @@ export SANS, SERIF, MONO, CODE_FONT, CODE_STYLE, CODE_SLANT, CODE_SCALE, code_ty
        rule, tint, wrapped, ROW_H, LISTING_W, PANEL_PAD, PREVIEW_LINES, LINE_H, TEXT_PAD, PAGE_W, ZOOM_STEP,
        FILL_SIDE, CHECK_BAD, MOST_CHOICES, MARK_FILL, THEME_ORDER, NOTE_GAP, SPELL_RED, OUTCOME_ROUND,
        MEMBERS_H, EDGE_W, SIDE_GAP, OMNI_FOOT, PICK_FAILED, CHIP_MARKS, QUEUED_LINE, RING_OUT,
-       PAGE_SHADOW_BLUR, PAGE_SHADOW_Y, paint_shadow, shadow_beside, cached_overlay, make_offscreen_surface
+       PAGE_SHADOW_BLUR, PAGE_SHADOW_Y, paint_shadow, shadow_beside, cached_overlay, make_offscreen_surface, device_scale
 
 # --- look --------------------------------------------------------------------
 
@@ -356,6 +356,13 @@ cached_overlay(draw_fn::Function, ctx, tag::Symbol, x::Real, y::Real, w::Real, h
   Skia.sk_canvas_draw_image_rect(ctx, img, src, dst, OVERLAY_SAMPLING, C_NULL, Skia.SRC_RECT_CONSTRAINT_FAST)
   fresh_img != C_NULL && Skia.sk_image_unref(fresh_img)
   nothing
+end
+
+"How many of the screen's pixels a pixel of `ctx` has across: 2 on a Retina screen"
+device_scale(ctx) = begin
+  m = Ref{Skia.sk_matrix_t}()
+  Skia.sk_canvas_get_total_matrix(ctx, m)
+  m[].scaleX > 0 ? m[].scaleX : 1f0
 end
 
 """

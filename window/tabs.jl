@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw draw_enter draw_exit refresh_enter refresh_exit register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI describe describe! reuse! add_child! detach! window_of focus with_theme handled ishovered cursor redraw_in! Icon click_starts! click_ends! popup! close_popup! popups rect scene draw draw_enter draw_exit refresh_enter refresh_exit register_image forget_image! has_image image_aspect with_clip paint_key paint_key_pure paint_bounds paint_dirty
 @use Colors: RGB, RGBA
 @use Skia
 @use "../agent/session" PAINTING_PICTURE close! agent_state
@@ -385,7 +385,7 @@ evict_closed!(e, path) = begin
   end_left!(e, path)
   b = get(e.buffers, path, nothing)
   if b !== nothing
-    dirty(b) ? reset_page_cache!(b.cache, UInt(0), -1) : delete!(e.buffers, path)
+    dirty(b) ? (reset_page_cache!(b.cache, UInt(0), -1); empty!(b.parked)) : delete!(e.buffers, path)
     forget_buffer!(e, b)
     forget_page_pictures!(b)
   end
@@ -401,7 +401,7 @@ evict_closed!(e, path) = begin
   evict_blocks!(e, path)
   isempty(views) || forget_views!(e.flows, views)
   for k in ((:fileview, path), (:file_zoom, path), (:model_page, path), (:outcomes, path),
-            (:page_values, path), (:run_gave, path), (:folder_page, path), (:folder_table, path),
+            (:page_values, path), (:run_gave, path), (:page_run, path), (:folder_page, path), (:folder_table, path),
             (:video_page, path), (:sound, path), (:transcribe, path), (:read, path), (:outline, path),
             (:carried_sums, path), (:repo, path), (:git_panel, path), (:commit, path),
             (:notes, path), (:linked_from, path), (:d2_file, path), (:typst_file, path),
@@ -1089,11 +1089,26 @@ The page's colour where the cutout is, out to the sidebar's edge and past it,
 under the tabs' words. Its shadow is the page's: see `draw(ctx, size, ui, ::Sidebar)`.
 """
 paint_bounds(::TabCutout, ui::ConcreteRect) = (num(ui.left), num(ui.top), num(ui.width) + 5.0, num(ui.height))
-paint_key(c::TabCutout, ui::ConcreteRect) = begin
-  t = cutout(c.e)
-  s = state_of(c.e, TabsState)
-  s.cut_from !== nothing && return :always
-  (t, joined_colour(c.e), agent_shows(c.e) ? nothing : tab_side(c.e))
+paint_key(c::TabCutout, ui::ConcreteRect) = (cutout(c.e), cutout_slides(c.e), joined_colour(c.e), agent_shows(c.e) ? nothing : tab_side(c.e))
+paint_dirty(::TabCutout, ui::ConcreteRect, was, now) = round_cutout(ui, was, now)
+
+"How far the page's shadow and the line at the sidebar's edge change over and under the cutout: the curve, then as far as the shadow fades out"
+const CUTOUT_REACH = 24.0
+
+"True while the cutout is on its way to another tab"
+cutout_slides(e) = state_of(e, TabsState).cut_from !== nothing
+
+"""
+The parts of the sidebar `ui` to paint when only the cutout moved: where it was
+and where it is. `was` and `now` are paint keys, which start with the cutout's
+place. It's nothing, for the whole sidebar, when anything else changed too. The
+keys say whether the cutout slides, so the last frame of a slide paints the
+whole sidebar: the edge of a part that's painted can cut through an icon, and
+its dots there come out a little lighter or darker.
+"""
+round_cutout(ui::ConcreteRect, was, now) = begin
+  (was isa Tuple && now isa Tuple && Base.tail(was) == Base.tail(now) && was[1] !== nothing && now[1] !== nothing) || return nothing
+  [(num(ui.left), num(t.top) - CUTOUT_REACH, num(ui.width) + 5.0, num(t.height) + 2CUTOUT_REACH) for t in (was[1], now[1])]
 end
 
 draw(ctx, size, ui::ConcreteRect, c::TabCutout) = begin
@@ -1150,14 +1165,13 @@ pane casts no shadow.
 """
 paint_key(s::Sidebar, ui::ConcreteRect) = begin
   e = editor(s)
-  ts = state_of(e, TabsState)
-  ts.cut_from !== nothing && return :always
   col = isempty(ui.children) ? nothing : ui.children[1]
   col isa ConcreteRect || return :empty
   seen = tabs_seen(col)
   seen_r = seen === nothing ? nothing : (seen.left, seen.top, seen.width, seen.height)
-  (cutout(e), seen_r, agent_shows(e), dark_page(), colours.line, joined_colour(e))
+  (cutout(e), cutout_slides(e), seen_r, agent_shows(e), dark_page(), colours.line, joined_colour(e))
 end
+paint_dirty(::Sidebar, ui::ConcreteRect, was, now) = round_cutout(ui, was, now)
 
 draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   e = editor(s)
@@ -1172,7 +1186,7 @@ draw(ctx, size, ui::ConcreteRect, s::Sidebar) = begin
   x = right - 0.5f0
   top, bottom = f(col.top), f(col.top + col.height)
   t, seen = cutout(e), tabs_seen(col)
-  dark || page_shadow(ctx, ui, right, top, bottom, t, seen)
+  dark || page_shadow(ctx, ui, right, top, bottom, t, seen; slides=cutout_slides(e))
   if t === nothing || seen === nothing
     paint_path(p -> (Skia.sk_path_move_to(p, x, top); Skia.sk_path_line_to(p, x, bottom)), ctx, line)
     return nothing
@@ -1213,26 +1227,49 @@ Draw the page's shadow on the sidebar, whose right edge is at `right`, from
 that the list of tabs `seen` shows. It's one shape, so the shadow is as dark
 where the line turns to go round the tab as along the rest of it. It's cut off
 at the sidebar's edge, and none of it falls on the cutout.
+
+It's drawn from two pictures that Ladder keeps: the shadow of a straight edge,
+and the shadow round the cutout, which moves with it. So a frame of the slide
+makes no picture. Near either end of the edge, where the shadow fades out, it's
+one picture of the whole. `slides` says that the cutout is on its way.
 """
-page_shadow(ctx, ui, right, top, bottom, t, seen) = begin
+page_shadow(ctx, ui, right, top, bottom, t, seen; slides=false) = begin
   f(x) = Float32(num(x))
-  far = right + 2PAGE_SHADOW_BLUR
+  far, left = right + 2PAGE_SHADOW_BLUR, f(ui.left)
   high, low = t === nothing || seen === nothing ? (0f0, 0f0) : (max(f(t.top), f(seen.top)), min(f(t.top + t.height), f(seen.top + seen.height)))
   r, k = f(TAB_TURN), 6f0
-  edge(p) = begin
-    Skia.sk_path_move_to(p, far, top); Skia.sk_path_line_to(p, right, top)
+  L = t === nothing ? 0f0 : f(t.left)
+  # The page's edge from `from` to `to`, which goes round a cutout from `high` to `low`, if there's one
+  edge(from, to, high, low) = p -> begin
+    Skia.sk_path_move_to(p, far, from); Skia.sk_path_line_to(p, right, from)
     if low - high > 2k
-      L = f(t.left)
       Skia.sk_path_line_to(p, right, high - r)
       Skia.sk_path_arc_to_with_points(p, right, high, L, high, r)
       Skia.sk_path_arc_to_with_points(p, L, high, L, low, k)
       Skia.sk_path_arc_to_with_points(p, L, low, right, low, k)
       Skia.sk_path_arc_to_with_points(p, right, low, right, low + r, r)
     end
-    Skia.sk_path_line_to(p, right, bottom); Skia.sk_path_line_to(p, far, bottom); Skia.sk_path_close(p)
+    Skia.sk_path_line_to(p, right, to); Skia.sk_path_line_to(p, far, to); Skia.sk_path_close(p)
   end
-  shadow_beside(ctx, ui.left, ui.top, (right - f(ui.left)) * px, ui.height, edge;
-                tag=:sidebar, key=(right, top, bottom, high, low, low - high > 2k ? f(t.left) : 0f0))
+  straight() = (w = min(right - left, Float32(CUTOUT_REACH)); shadow_beside(ctx, (right - w) * px, ui.top, w * px, ui.height, edge(top, bottom, 0f0, 0f0); tag=:sidebar, key=(right, top, bottom)))
+  low - high > 2k || return straight()
+  reach, tall = Float32(CUTOUT_REACH), low - high
+  # The picture goes on the screen's own pixels, so it's as sharp as it was made
+  k_px = device_scale(ctx)
+  at = round(high * k_px) / k_px
+  a, z = at - reach, at + ceil(tall * k_px) / k_px + reach
+  if a < top + reach || z > bottom - reach
+    shadow_beside(ctx, ui.left, ui.top, (right - left) * px, ui.height, edge(top, bottom, high, low); tag=:sidebar_whole, key=(right, top, bottom, high, low, L))
+    return nothing
+  end
+  with_clip(straight, ctx, ui.left, ui.top, ui.width, a * px - ui.top)
+  with_clip(straight, ctx, ui.left, z * px, ui.width, ui.top + ui.height - z * px)
+  # The cutout is on its way, so where it is between two of the screen's pixels makes no picture of its own
+  off = slides ? 0f0 : high - at
+  Skia.sk_canvas_save(ctx)
+  Skia.sk_canvas_translate(ctx, 0f0, at)
+  shadow_beside(ctx, ui.left, -reach * px, (right - left) * px, (z - a) * px, edge(-3reach, z - a + 2reach, off, off + tall); tag=:cutout, key=(right, L, off, tall))
+  Skia.sk_canvas_restore(ctx)
   nothing
 end
 

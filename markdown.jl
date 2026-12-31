@@ -1019,7 +1019,21 @@ tablecells(text::AbstractString) = begin
 end
 
 "How many words are in a document"
-words(lines) = sum(text -> count(_ -> true, eachmatch(r"[\p{L}\p{N}][\p{L}\p{N}'’-]*", text)), lines, init=0)
+words(lines) = sum(words_in, lines, init=0)
+
+"How many words `text` has"
+words_in(text::AbstractString) = begin
+  n, inside = 0, false
+  for c in text
+    if isascii(c) ? ('a' <= c <= 'z' || 'A' <= c <= 'Z' || '0' <= c <= '9') : isletter(c) || isnumeric(c)
+      inside || (n += 1)
+      inside = true
+    elseif !(c == '\'' || c == '-' || c == '’')
+      inside = false
+    end
+  end
+  n
+end
 
 export Kind, Line, Span, Cell, classify, spans, escapable, link_text_end, link_end, link_address, PICTURE_ADDRESS, tablecells, isdivider, words, isdone, front_matter, matter_keys, after_matter, MATTER, TOML_MATTER, MATH, CALLOUTS, callout, opens_callout, wikilink, wikitarget, block_id, only_id
 export COMMENT, opens_comment, closes_comment, fence_lang, fence_settings, WIDE_SETTING, WIDE_MARK, wide_above, widened

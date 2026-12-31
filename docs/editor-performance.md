@@ -363,6 +363,47 @@ KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/folder_refresh.jl
 
 Keep `Vector{String}` as the baseline until the priorities above are addressed or measurements isolate array/line-copy cost on 500k+ line files or multi-megabyte single lines. Today's chunked undo, `change_since`, incremental `classify`, and `FileLayout` already keep edits on 1k–50k line files fast. When evaluated later, introduce a small line-lookup/iteration/range-replace interface, prototype a persistent chunked tree (or byte-chunk rope if long single lines dominate), preserve zero-based character columns, UTF-8 boundaries, CRLF round trips, multicaret edits and saved-version semantics, and adopt only if measured gains beat shared undo chunks without regressing ordinary typing or small-file memory.
 
+## 11. Going from tab to tab, and the command palette (implemented)
+
+A switch has three parts: the press, the first frame of the other page, and the frames while the tab slides to its new place. A screen that draws 120 frames a second gives each frame 8.3 ms.
+
+These are medians of three rounds, in milliseconds, before (`64c56111`) and after. The window is 3840 × 1620 points and draws with the graphics card. Both columns use the new UI.jl, and other programs kept the Mac busy.
+
+| Going to | First frame | Slide, median | Slide, worst |
+|---|---:|---:|---:|
+| `welcome.md` | 95.4 → 14.1 | 12.4 → 7.3 | 32.1 → 12.5 |
+| A page with diagrams and tables | 15.9 → 6.3 | 5.6 → 5.0 | 13.0 → 9.3 |
+| A page with many tables | 12.4 → 7.0 | 4.7 → 3.9 | 14.2 → 7.1 |
+| A file of Julia | 9.5 → 6.1 | 4.5 → 3.1 | 8.5 → 5.7 |
+| A CSV file | 5.0 → 4.9 | 6.1 → 3.6 | 12.1 → 9.2 |
+| A folder | 4.6 → 5.8 | 4.3 → 3.5 | 7.4 → 5.9 |
+
+`test/benchmarks/tabs.jl` draws with the CPU, so its first frames take longer. It goes to the next tab as soon as the slide ends. At 1600 × 1000, `welcome.md` went from 625 to 14 ms there.
+
+What made a switch slow, and what each fix is:
+
+1. **A page forgot what its sums gave.** The window kept one run of the sums, so a page that you came back to ran all of them again before it was laid out. Each page keeps its run now ([code/page_run.jl](../code/page_run.jl)). Its values show at once. The steps run again `BACK_WAIT` seconds later, because a file that they read can have changed, and only a value that came out different makes the page lay itself out again.
+2. **Two pages of different widths emptied each other's layouts.** Text is 780 wide and a file of code 999. `FlowStore` ([editor_type.jl](../editor_type.jl)) and `Buffer.parked` ([buffer.jl](../buffer.jl)) keep the layouts of the last few widths.
+3. **The slide painted the whole sidebar.** `TabCutout` and `Sidebar` ([window/tabs.jl](../window/tabs.jl)) paint only the room round the cutout's old place and its new one, which is 2% of the window. The shadow at the sidebar's edge comes from kept pictures. The last frame paints the whole sidebar once, because the edge of a painted part can cut through an icon and leave a few of its dots lighter.
+4. **Parts that were painted on each frame.** Mermaid diagrams and the frame of a CSV table have a `paint_key` now.
+5. **A block that worked its answer out again made the page lay itself out again**, even when the answer was the same. `calc_run!` takes `same`, which says when two answers are.
+6. **A page's module took a frame to make.** The first sum of a page needs a module with about 530 names, and each name was a piece of code of its own. `alike_names` ([code/run_code.jl](../code/run_code.jl)) makes one module with the 440 names that are the same in each page, and a page's own module uses that. It went from 9.4 to 3.9 ms.
+7. **An opening page filled in for 12 ms of each frame.** What's out of sight now gets 4 ms (`UNSEEN_BUDGET`), and the window waits 40 ms at most for the values of a page that it shows for the first time (`FIRST_WAIT`).
+
+The command palette blurs the page under its bar. Over a page with a table or a sheet nobody could say whether the page under it had changed, so each frame painted the whole window: 8 to 10 ms for as long as the palette was open. UI.jl's `reads_under(node)` now says how far a node reads the pixels that are already there. When something that near is painted again, UI.jl paints the node again too, and only then. A still frame with the palette open takes 2 ms.
+
+UI.jl also read each container's border and shadow through a type that Julia didn't know, and copied them to the heap several times a frame. `snap_rect` is compiled for each kind of container. A still frame takes 6 to 18% less time, and allocates 15 to 25% less.
+
+Three rules came out of this:
+
+- While the steps of a page run again after you come back, nothing shows that they do, so each step must keep its own last value till then. `again!` looks for that value by the step first, and by the name that it gives only after that, because two sums can give one name.
+- A key that has the place of something that slides needs a `paint_dirty` too, or each frame of the slide paints all of the node.
+- A page's `columns` still turn off the kept layout of the whole page. A still frame of `welcome.md` takes 3 ms for that reason, where other pages take 1 to 1.5 ms.
+
+```sh
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/tabs.jl 1600 1000
+```
+
 ## Additional architectural experiments
 
 - **Background analysis.** Run expensive indexing on immutable snapshots with a buffer identity, revision and configuration key. Discard stale results on the UI thread. Coalesce pending requests and cap in-flight snapshots so a slow analysis cannot retain every version.

@@ -84,8 +84,13 @@ Returns `(value, fresh::Bool)`:
 - If `sync` is true, computes synchronously and returns `(value, true)`.
 - Otherwise schedules a coalesced background job on `Threads.@spawn`, asks the window to
   redraw soon, and returns `(previous_or_fallback, false)` without blocking the UI thread.
+
+When the job is done, the page measures its blocks again. `same(was, now)` says
+that the new value shows as the last one did, so that the page doesn't need to:
+a block that reads a folder again now and then mostly finds what it found
+before. Give it only where the block looks the same while the job runs.
 """
-calc_run!(slot::CalcSlot, key, run_fn, e; fallback, sync::Bool=false) = begin
+calc_run!(slot::CalcSlot, key, run_fn, e; fallback, sync::Bool=false, same=nothing) = begin
   hit, val, prev, launch = lock(slot.lock) do
     if slot.has_done && safe_same(slot.done_key, key)
       return (true, slot.done_val, nothing, false)
@@ -135,13 +140,16 @@ calc_run!(slot::CalcSlot, key, run_fn, e; fallback, sync::Bool=false) = begin
             nothing
           end
           if res !== nothing
-            lock(slot.lock) do
+            was = lock(slot.lock) do
+              had = slot.done_val
               slot.done_key = k
               slot.done_val = something(res)
               slot.has_done = true
               slot.done_count += 1
+              had
             end
-            Threads.atomic_add!(CALC_GEN, 1)
+            alike = same !== nothing && was !== nothing && try same(was, something(res)) === true catch; false end
+            alike || Threads.atomic_add!(CALC_GEN, 1)
             wake_ui!()
           end
         end

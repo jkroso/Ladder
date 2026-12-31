@@ -424,6 +424,9 @@ either: the model is all that shows.
 """
 bare_view(content) = Column(width(grow=grow), Alignment.Start, name="View", content)
 
+"What the file system has at `path`: a :file, something :else like a folder, or :nothing"
+what_is_at(path) = isfile(path) ? :file : ispath(path) ? :else : :nothing
+
 """
 The node that the `view` block `v` shows for the file at `path`, when the
 file's kind makes one with `file_embed`, or nothing. The block keeps it while
@@ -448,20 +451,21 @@ embedded(v::ViewBlock, path=v.target) = begin
   # Fast path when neither `path` nor `v.source` has changed since the last lookup
   if had !== nothing && had[1] == path && (had[5] === v.source || had[3] == filter(!level_line, v.source))
     had[2] !== nothing && return keep_level!(v, had[2])
-    had[4] == Base.get_world_counter() && return nothing
+    had[4] == Base.get_world_counter() && (had[6] === :file || had[6] === what_is_at(path)) && return nothing
   end
   named = filter(!level_line, v.source)
-  there = isfile(path)
+  at = what_is_at(path)
+  there = at === :file
   o = there ? file_object(path) : unmade_object(path)
   node = o === nothing ? nothing : Base.invokelatest(file_embed, v, o)
   world = Base.get_world_counter()
   if node === nothing
     # A file that isn't there is asked again once it is
-    there && (v.parts[:embed] = (path, nothing, named, world, v.source))
+    v.parts[:embed] = (path, nothing, named, world, v.source, at)
     return nothing
   end
   forget_fill!(v)
-  v.parts[:embed] = (path, own!(v, node), named, world, v.source)
+  v.parts[:embed] = (path, own!(v, node), named, world, v.source, at)
   # A node that can fill the window by itself, as a block can, does so from the page's list of them: see `full!`
   e = editor(v)
   in_latest(can_fill, node) && push!(fillable_registry(e), (e.buf.path, node))

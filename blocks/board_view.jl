@@ -141,7 +141,7 @@ folder_todos(e, folder::AbstractString) = begin
     slot = calc_slot!(e, (:folder_todos_async, folder_str))
     val, fresh = calc_run!(slot, key, () -> compute_folder_todos(folder_str, open_bufs, ignored, fgen, key), e;
       fallback=() -> (key=key, items=Schedules.Todo[], found=Dict{String,Searches.Match}(), loading=true),
-      sync=false)
+      same=(was, now) -> was.items == now.items && was.found == now.found)
     fresh && (e.flows[(:folder_todos, folder_str)] = val)
     return val
   end

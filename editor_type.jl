@@ -26,7 +26,7 @@
 
 export FileLayout, FileChunk, FileStyle, FileFlows, file_row, file_top,
        PageChunk, PageLayout, page_row, page_top_of_line, page_item_at_line, page_total,
-       Item, Live, Grid, isspread, Glide, FlowStore, page_cache, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
+       Item, Live, Grid, isspread, Glide, FlowStore, turn_width!, every_width, page_cache, Editor, TopBar, Sidebar, Page, Document, Backdrop, FinderInput,
        ToolButton, TableButton, Mode, Levels, Stop, Way, JuliaCode, Title, CheckCount, ReadOnly, SendButton, WaitDot,
        Paragraph, Heading, List, Quote, CodeBlock, Table, Rule, LiveBlock, SheetBlock, Trouble, Block,
        FileRow, FileLabel, Entry, Shown, small_editor, owner_of, owner_key!, state_of, docdir, item, hosted, top_editor, window_editor, Behind, button, FileView,
@@ -309,13 +309,45 @@ mutable struct Glide
   key::Tuple{Pos,Int}       # where the caret was in the text when it left, and the version of the text
 end
 
+"The lines of the pages as they were laid out for a text of one width"
+struct Parked
+  width::px
+  gen::Int
+  dict::Dict{Any,Any}
+end
+
+"""
+The lines of the window's pages as they were laid out, for the width that their
+text has now. A page of Markdown, a file of code and a table each have a width
+of their own, so the layouts for the last few widths are parked when the width
+changes: see `turn_width!`. `gen` is the number of these layouts, which no
+others have had, and a page's `PageCache` goes with one number.
+"""
 mutable struct FlowStore <: AbstractDict{Any,Any}
   dict::Dict{Any,Any}
   gen::Int
   palette_frost::Any
   primary::Bool
+  parked::Vector{Parked}   # the layouts for other widths, the last one that showed first
+  last_gen::Int            # the highest number that `gen` has had
 end
-FlowStore(primary::Bool=true) = FlowStore(Dict{Any,Any}(), 0, nothing, primary)
+FlowStore(primary::Bool=true) = FlowStore(Dict{Any,Any}(), 0, nothing, primary, Parked[], 0)
+
+const PARKED_WIDTHS = 3
+
+"The text was `was` wide and is `now` wide: park the layouts for that width, and take the ones for this width, if the store has them"
+turn_width!(f::FlowStore, was::px, now::px) = begin
+  pushfirst!(f.parked, Parked(was, f.gen, f.dict))
+  i = findfirst(p -> p.width == now, f.parked)
+  got = i === nothing ? Parked(now, f.last_gen += 1, Dict{Any,Any}()) : popat!(f.parked, i)
+  f.gen, f.dict, f.palette_frost = got.gen, got.dict, nothing
+  length(f.parked) > PARKED_WIDTHS && pop!(f.parked)
+  f
+end
+
+"The layouts for each width that the store has"
+every_width(f::FlowStore) = Iterators.flatten(((f.dict,), (p.dict for p in f.parked)))
+
 Base.length(f::FlowStore) = length(f.dict)
 Base.isempty(f::FlowStore) = isempty(f.dict)
 Base.haskey(f::FlowStore, k) = haskey(f.dict, k)
@@ -325,10 +357,10 @@ Base.get(f::FlowStore, k, @nospecialize(default)) = get(f.dict, k, default)
 Base.get(fn::Union{Function,Type}, f::FlowStore, k) = get(fn, f.dict, k)
 Base.get!(f::FlowStore, k, @nospecialize(default)) = get!(f.dict, k, default)
 Base.get!(fn::Union{Function,Type}, f::FlowStore, k) = get!(fn, f.dict, k)
-Base.delete!(f::FlowStore, k) = (delete!(f.dict, k); f)
+Base.delete!(f::FlowStore, k) = (foreach(d -> delete!(d, k), every_width(f)); f)
 Base.pop!(f::FlowStore, k, @nospecialize(default)) = pop!(f.dict, k, default)
 Base.pop!(f::FlowStore, k) = pop!(f.dict, k)
-Base.empty!(f::FlowStore) = (empty!(f.dict); f.gen += 1; f.palette_frost = nothing; f)
+Base.empty!(f::FlowStore) = (empty!(f.dict); empty!(f.parked); f.gen = f.last_gen += 1; f.palette_frost = nothing; f)
 Base.keys(f::FlowStore) = keys(f.dict)
 Base.values(f::FlowStore) = values(f.dict)
 Base.pairs(f::FlowStore) = pairs(f.dict)
@@ -615,11 +647,22 @@ state_of(e, ::Type{T}) where T = get!(T, e.states, T)::T
 "Concrete typed per-buffer cache for `b` in editor `e`, auto-reset when `empty!(e.flows)` bumps `e.flows.gen`."
 @inline function page_cache(e::Editor, b::Buffer=e.buf)::PageCache
   c = b.cache
-  e.flows.primary || return c
-  id = objectid(e)
-  gen = e.flows.gen
-  (c.gen == gen && c.owner == id) || reset_page_cache!(c, id, gen)
-  c
+  !e.flows.primary || (c.gen == e.flows.gen && c.owner == objectid(e)) ? c : turn_page_cache!(e, b)
+end
+
+"""
+The text has another width than the cache of `b` is for, or `e.flows` was
+emptied. The cache for a width that the window can come back to waits in
+`b.parked`, as the layouts for that width do: see `turn_width!`.
+"""
+@noinline turn_page_cache!(e::Editor, b::Buffer)::PageCache = begin
+  id, gen, c = objectid(e), e.flows.gen, b.cache
+  holds(x) = x.owner == id && (x.gen == gen || any(p -> p.gen == x.gen, e.flows.parked))
+  filter!(holds, b.parked)
+  i = findfirst(x -> x.gen == gen, b.parked)
+  found = i === nothing ? nothing : popat!(b.parked, i)
+  holds(c) && push!(b.parked, c)
+  b.cache = found !== nothing ? found : reset_page_cache!(holds(c) ? PageCache() : c, id, gen)
 end
 
 # --- what a window keeps for more than one file --------------------------------------------
@@ -676,6 +719,7 @@ window_parts(e) = state_of(e, WindowParts)
 @def mutable struct WindowModules
   workspace::Union{Nothing,Module} = nothing   # the module of the `julia` code of a page with no file: see `workspace`
   sandbox::Union{Nothing,Module} = nothing     # the module with the names that the window gives the code of its pages: see `sandbox`
+  alike::Union{Nothing,Module} = nothing       # the module with the ones of them that are the same in each page: see `alike_names`
 end
 
 "The modules that the window of `e` has of its own, each nothing until it's made: see `WindowModules`"

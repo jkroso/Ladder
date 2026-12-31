@@ -41,6 +41,12 @@
 # What a step showed stays until its new value comes, and it's grey while it
 # waits for more than `RUN_WAIT` seconds.
 #
+# A page keeps its run when the window shows another page. When you come back,
+# it shows what its steps gave at once. A step can read something that changed
+# since, like a file that you edited in another tab, so the steps run again soon
+# after, while the page stays as it is. Only what came out different is drawn
+# again: see `come_back!`.
+#
 # A `julia` block still runs only with ⌘Return. When it has run, the steps
 # under it run again, and so do the steps that use a name of the page's own code
 # and the ones that went wrong, wherever they are.
@@ -57,7 +63,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" SemanticUI redraw_in!
-@use "github.com/jkroso/UI.jl/Interface/abstract" DESCRIBING
+@use "github.com/jkroso/UI.jl/Interface/abstract" DESCRIBING Root
 @use "../markdown" Kind
 @use "../blocks/sheet" SHEET Given NO_VALUE Result NONE hand_down parts ident page_use_bindings compile_names uses
 @use "../blocks/calc_async" async_calc async_code
@@ -132,6 +138,9 @@ end
   runs::Int = 0                                                  # how many times the page's `julia` code had run when the run last looked
   imports::Int = 0                                               # what `imports_changed` was for the page when the run last looked
   inside::Bool = false                                           # `run_now!` is at work, so a step that reads the page has what's there so far
+  back::Union{Nothing,Float64} = nothing                         # when the window came back to the page, till its steps run again for that
+  quiet::Bool = false                                            # the steps run again because the window came back: nothing shows it, unless one gives something else
+  news::Bool = false                                             # and one of them did
   seen::Any = nothing                                            # what the page was when `run_now!` last finished
 end
 
@@ -142,22 +151,44 @@ page_runs(e::Editor) = e.buf.view == :markdown && runs_sums(e) && ties(e).given 
 
 in_background(e::Editor) = page_runs(e) && async_calc(e)
 
-"The run of the page of `e`, made when it's first asked for"
+"The run of the page of `e`, made when it's first asked for. The window keeps the run of each page that it has a tab of."
 page_run(e::Editor) = begin
-  run = state_of(e, PageRun)
-  run.path == e.buf.path && return run
-  # Another file shows in the window: its run starts afresh, once the old one's work is done
-  foreach(cancel!, run.works)
-  # It's busy from the start, so that one who waits for the page waits for its first run too
-  fresh = PageRun(path=e.buf.path, busy=true, since=time(), imports=imports_changed(e.buf.path), runs=code_runs(e), batch=run.batch)
-  e.states[PageRun] = fresh
-  fresh
+  run, path = state_of(e, PageRun), e.buf.path
+  run.path == path && return run
+  # Another file shows in the window. What the page that left hasn't done waits till it's back.
+  foreach(w -> w.state == :done || cancel!(w), run.works)
+  kept = get(e.nodes, (:page_run, path), nothing)
+  e.states[PageRun] = e.nodes[(:page_run, path)] = kept isa PageRun && kept.path == path ? come_back!(e, kept) :
+    # It's busy from the start, so that one who waits for the page waits for its first run too
+    PageRun(path=path, busy=true, since=time(), imports=imports_changed(path), runs=code_runs(e))
+end
+
+const BACK_WAIT = 0.4   # seconds from when the window comes back to a page till its steps run again. The tab's slide is over by then.
+
+"""
+The window shows the page of `run` again. What its steps gave still shows, and
+they run again soon, in case one of them reads something that changed since.
+Where the steps run at once, as in a test, they do so now.
+"""
+come_back!(e, run::PageRun) = begin
+  run.since, run.greyed = time(), false
+  in_background(e) ? (run.back = time()) : (run.dirty = 1)
+  run
+end
+
+"True when the steps have to run again because the window came back to the page: once, `BACK_WAIT` seconds later, when nothing else runs"
+back_due!(e, run::PageRun) = begin
+  (run.back === nothing || run.busy) && return false
+  left = run.back + BACK_WAIT - time()
+  left > 0 && (redraw_in!(e, left); return false)
+  run.back = nothing
+  true
 end
 
 "The run of the page that shows in `e`, when it has one"
 run_of(e) = (run = get(e.states, PageRun, nothing); run isa PageRun && run.path == e.buf.path ? run : nothing)
 
-page_busy(e::Editor) = (run = run_of(e); run !== nothing && run.busy)
+page_busy(e::Editor) = (run = run_of(e); run !== nothing && run.busy && !run.quiet)
 
 "Take the step back to `:waits`. What still comes back from its turn is dropped."
 cancel!(w::Work) = (w.turn[] += 1; w.state = :waits; w)
@@ -497,7 +528,13 @@ turn!(e, run::PageRun) = begin
   wakes!(e, run, steps)
   gone_names!(e, run, steps)
   from = first_changed(e, run, steps)
-  from === nothing || again!(e, run, steps, from)
+  if from !== nothing
+    run.quiet && (run.quiet = false; run.since = time())
+    again!(e, run, steps, from)
+  elseif back_due!(e, run)
+    again!(e, run, steps, 1)
+    run.quiet, run.news = true, false
+  end
   run.steps === steps || same_steps!(run, steps)
   for w in run.works
     w.state == :works && follow_now!(e, w.step.lang, BLOCKS[w.step.lang], w.step.n)
@@ -660,11 +697,13 @@ again!(e, run::PageRun, steps::Vector{Step}, from::Int) = begin
   had = Dict{Any,Work}()
   for w in view(old, min(from, length(old) + 1):length(old))
     cancel!(w)
+    had[what(w.step)] = w
     get!(had, same_step(w.step), w)
   end
   run.works = Work[view(old, 1:min(from - 1, length(old)));
                    (begin
-                     w = get(had, same_step(s), nothing)
+                     # Two sums can give one name, so the step itself comes before one that gives the same name
+                     w = @something get(had, what(s), nothing) get(had, same_step(s), nothing) Some(nothing)
                      w === nothing ? Work(step=s) : Work(step=s, gave=w.gave, code=w.code)
                    end for s in view(steps, from:length(steps)))...]
   same_steps!(run, steps)
@@ -812,8 +851,9 @@ send!(e, run::PageRun, items) = begin
     take_back!(e, run)
     return
   end
-  first_run = !any(w -> w.state == :done, run.works)
   before = LAST_RUN[]
+  # Slow code of another page can still have the worker, and then there's nothing to wait for
+  first_run = all(w -> w.gave === nothing, run.works) && (before === nothing || istaskdone(before))
   task = Threads.@spawn begin
     before === nothing || try wait(before) catch end
     try
@@ -827,13 +867,17 @@ send!(e, run::PageRun, items) = begin
   # A page that shows for the first time waits a moment for its values, as code that ⌘Return runs does, so it doesn't show dots that soon go
   if first_run
     asked = time()
-    while !istaskdone(task) && time() < asked + RUN_WAIT[]
+    most = isfinite(RUN_WAIT[]) ? min(RUN_WAIT[], FIRST_WAIT) : RUN_WAIT[]
+    while !istaskdone(task) && time() < asked + most
       sleep(0.002)
     end
     take_back!(e, run)
   end
   nothing
 end
+
+"How many seconds the window waits for the values of a page that it shows for the first time. The page's tab waits with it, so this is shorter than `RUN_WAIT`."
+const FIRST_WAIT = 0.04
 
 "Every name that a step of the page gives"
 all_names(e, run::PageRun) = begin
@@ -855,6 +899,10 @@ finished!(e, run::PageRun) = begin
   run.busy = false
   run.greyed = false
   publish_page_vars!(e, Pair{Symbol,Any}[n => something(x.value) for (n, x) in names_at(given(run)) if x.value !== nothing])
+  # The page shows all this already
+  same = run.quiet && !run.news
+  run.quiet = run.news = false
+  same && return
   CODE_RUNS[] += 1
   sums_run[] += 1
   redraw_in!(e, 0)
@@ -880,7 +928,7 @@ end
 
 "The steps that wait show grey once they've waited for `RUN_WAIT` seconds"
 grey!(e, run::PageRun) = begin
-  (run.busy && !run.greyed) || return
+  (run.busy && !run.greyed && !run.quiet) || return
   if time() - run.since >= RUN_WAIT[]
     run.greyed = true
     sums_run[] += 1
@@ -900,8 +948,7 @@ take_back!(e, run::PageRun) = begin
   while isready(batch.came)
     r = Base.take!(batch.came)
     if r.work.turn[] == r.turn
-      took!(e, run, r)
-      got = true
+      took!(e, run, r) === :same || (got = run.news = true)
     elseif r.kind == :code && !r.wrong && any(w -> same_step(w.step) == same_step(r.work.step), run.works)
       # The block runs again already, as while you drag a number. It shows what it came to on the way, so it keeps up.
       in_latest(block_came!, BLOCKS[r.work.step.lang], e, r.work.step.n, true, r.value, r.gave)
@@ -918,7 +965,7 @@ take_back!(e, run::PageRun) = begin
   nothing
 end
 
-"The step of `r` is done: keep what it gave, and show it"
+"The step of `r` is done: keep what it gave, and show it. It gives :same when the page shows that already."
 took!(e, run::PageRun, r) = begin
   w, s, path = r.work, r.work.step, e.buf.path
   i = findfirst(x -> x === w, run.works)
@@ -928,6 +975,10 @@ took!(e, run::PageRun, r) = begin
     cancel!(w)
     w.late = true
     return
+  end
+  if run.quiet && gave_same(e, w, r)
+    w.wrong, w.late, w.state = r.wrong, false, :done
+    return :same
   end
   w.gave, w.code, w.wrong, w.late, w.state = r.gave, s.code, r.wrong, false, :done
   if r.kind == :sum
@@ -960,6 +1011,40 @@ took!(e, run::PageRun, r) = begin
   nothing
 end
 
+"True when what came back of the step of `w` is what it gave the last time, so all that the page made of that still holds"
+gave_same(e, w::Work, r) = begin
+  (w.gave === nothing || r.kind == :code || !same_gave(w.gave, r.gave)) && return false
+  s, path = w.step, e.buf.path
+  if r.kind == :sum
+    was = get(e.nodes, (:inline, path, s.code, s.n), nothing)
+    w.code == s.code || return false
+    r.out isa Tuple || return was isa Shown && same_value(was.of, r.value)
+    was == r.out && same_value(get(e.nodes, (:amount, path, s.code, s.n), nothing), r.amount === nothing ? nothing : something(r.amount))
+  elseif r.kind == :sheet
+    was = get(e.nodes, (:sheet_run, path, s.n), nothing)
+    was !== nothing && was[1] == r.rows && length(was[2]) == length(r.results) &&
+      all(((a, b),) -> (a.text, a.failed, a.solved) == (b.text, b.failed, b.solved) && same_value(a.value, b.value), zip(was[2], r.results))
+  else
+    true
+  end
+end
+
+"True when two runs of a step gave the same names, with the same values"
+same_gave(a::Gave, b::Gave) = a === b ||
+  (a.over == b.over && length(a.names) == length(b.names) && length(a.sheets) == length(b.sheets) &&
+   all(((x, y),) -> x.first == y.first && same_value(x.second, y.second), zip(a.names, b.names)) &&
+   all(((x, y),) -> x[1] == y[1] && (x[2] === NO_VALUE) == (y[2] === NO_VALUE), zip(a.sheets, b.sheets)))
+
+"True when `a` and `b` are the same value. Something that code can change in its place counts as changed, as nothing says whether it did."
+same_value(a, b) = a === b ? a isa String || !ismutable(a) : typeof(a) === typeof(b) && try isequal(a, b) === true catch; false end
+same_value(a::Some, b::Some) = same_value(something(a), something(b))
+# A run makes a part like `ProgressBar(value = done / all)` anew. It shows the same when it was made with the same.
+same_value(a::SemanticUI, b::SemanticUI) = a !== b && typeof(a) === typeof(b) && a.firstchild === b.firstchild === nothing &&
+  all(f -> f in NODE_FIELDS || same_value(getfield(a, f), getfield(b, f)), fieldnames(typeof(a)))
+
+"The fields that each part of a window has for UI.jl's own use"
+const NODE_FIELDS = filter(!=(:window), fieldnames(Root))
+
 # --- who reads it ------------------------------------------------------------------------------------------
 
 "The run of the page of `e`, worked out as far as it goes now: in a window, as far as the worker has come"
@@ -988,7 +1073,7 @@ run_sheet(e::Editor, n::Int, texts) = begin
   got === nothing && return nothing
   rows, results = got
   w = get(run.sheets, n, nothing)
-  length(results) == length(texts) && return (results, rows == texts && w !== nothing && w.state == :done)
+  length(results) == length(texts) && return (results, rows == texts && w !== nothing && (w.state == :done || run.quiet))
   (Result[r <= length(results) ? results[r] : NONE for r in eachindex(texts)], false)
 end
 
@@ -999,11 +1084,16 @@ step_of(e, lang, n::Int) = begin
   i === nothing ? nothing : (run, i)
 end
 
-step_state(e::Editor, lang, n::Int) = (at = step_of(e, lang, n); at === nothing ? nothing : at[1].works[at[2]].state)
+step_state(e::Editor, lang, n::Int) = begin
+  at = step_of(e, lang, n)
+  at === nothing && return nothing
+  run, i = at
+  run.quiet && run.works[i].gave !== nothing ? :done : run.works[i].state
+end
 
 waits_for(e::Editor, lang, n::Int) = begin
   at = step_of(e, lang, n)
-  (at === nothing || at[1].works[at[2]].state != :waits) && return nothing
+  (at === nothing || at[1].quiet || at[1].works[at[2]].state != :waits) && return nothing
   run, i = at
   for w in view(run.works, 1:i-1)
     w.state == :done && continue
@@ -1065,7 +1155,8 @@ settle_page!(e::Editor; timeout::Real=20) = begin
   limit = time() + timeout
   while time() < limit
     in_background(e) ? page_tick!(e) : run_now!(e; look=true)
-    page_busy(e) || return true
+    run = page_run(e)
+    run.busy || run.back !== nothing || return true
     sleep(0.005)
   end
   false

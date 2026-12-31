@@ -33,7 +33,7 @@
 @use "./pointing" exports...
 @use "../window/showed_before" note_place!
 @use "../page/caret_span" caret_span caret_left
-@use "../markdown" Kind words
+@use "../markdown" Kind words words_in
 
 export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
        pane_waiting, waiting_row, waiting_about, waiting_changed, context_mark, changed_words, WAITING_LINES, WAITING_ABOUT,
@@ -2891,8 +2891,8 @@ const OUTLINE_GLIDE = 0.45      # seconds that the page takes to glide to a head
 """
 The rows of the outline, with the line at their left. `now` is the row of the
 section that you're reading, or 0 when there's no row, and `part` is how much
-of that section you've read, from 0 to 1. `counted` is the text or the page
-whose words `words` counts, with its version: see `words_left`. `shown` is the
+of that section you've read, from 0 to 1. `counted` is the HTML page whose
+words `words` counts: see `words_left`. `shown` is the
 row that the outline last showed you: see `outline_follows!`.
 """
 @def mutable struct OutlineLine <: SemanticUI
@@ -2900,10 +2900,7 @@ row that the outline last showed you: see `outline_follows!`.
   now::Int = 0
   part::Float64 = 0.0
   counted::Any = nothing
-  words::Vector{Int} = Int[]          # how many words there are up to the end of each line, or of each run of an HTML page's words
-  words_ver::Int = -1                 # buffer version for incremental Markdown word counts
-  line_words::Vector{Int} = Int[]     # per-line word counts for Markdown buffers
-  chunk_words::Vector{Int} = Int[]    # cumulative word counts per WORD_CHUNK lines
+  words::Vector{Int} = Int[]          # how many words there are up to the end of each run of an HTML page's words
   tops::Vector{Float64} = Float64[]   # how far down an HTML page each run of its words is, in px
   shown::Int = 0                      # the row that the outline last scrolled to, to show it
   wide::px = 0px                      # cached width of the outline pane for OutlineRow layout
@@ -3132,6 +3129,13 @@ words_up_to(lw::Vector{Int}, chunks::Vector{Int}, i::Int) = begin
   acc
 end
 
+"How many words a page of Markdown has, line by line"
+@kwdef mutable struct WordCounts
+  version::Int = -1            # the version of the text that they were counted in
+  lines::Vector{Int} = Int[]   # the words of each line
+  chunks::Vector{Int} = Int[]  # the words up to the end of each `WORD_CHUNK` lines
+end
+
 """
 How many words of the page of `e` come after the place `at`, in px down the
 page, or nothing for a page that isn't words, like a file of code. The count
@@ -3148,53 +3152,57 @@ words_left(e, at) = begin
       l.tops = Float64[w.top * p.zoom for w in ws]
       l.words = cumsum(Int[words((String(w.letters),)) for w in ws])
       l.counted = p
-      l.words_ver = -1
     end
     k = searchsortedlast(l.tops, at)
     return isempty(l.words) ? 0 : l.words[end] - (k == 0 ? 0 : l.words[k])
   end
   bf = e.buf
   bf.view == :markdown || return nothing
-  if l.counted !== bf || l.words_ver != bf.version
-    ch = l.counted === bf ? change_since(bf, l.words_ver, length(l.line_words)) : nothing
-    if ch !== nothing
-      n, old_n = ch.new_length, ch.old_length
-      from, to = ch.head + 1, n - ch.tail
-      if n == old_n
-        lw = l.line_words
-        for i in from:to
-          @inbounds lw[i] = words((bf.lines[i],))
-        end
-      else
-        old_lw = l.line_words
-        lw = Vector{Int}(undef, n)
-        ch.head > 0 && copyto!(lw, 1, old_lw, 1, ch.head)
-        ch.tail > 0 && copyto!(lw, n - ch.tail + 1, old_lw, old_n - ch.tail + 1, ch.tail)
-        for i in from:to
-          @inbounds lw[i] = words((bf.lines[i],))
-        end
-        l.line_words = lw
-      end
-      rebuild_word_chunks!(l.chunk_words, l.line_words)
-    else
-      l.line_words = Int[words((s,)) for s in bf.lines]
-      rebuild_word_chunks!(l.chunk_words, l.line_words)
-    end
-    l.counted = bf
-    l.words_ver = bf.version
-  end
-  (isempty(l.line_words) || isempty(e.layout)) && return 0
-  total = @inbounds l.chunk_words[end]
+  wc = word_counts(bf)
+  (isempty(wc.lines) || isempty(e.layout)) && return 0
+  total = @inbounds wc.chunks[end]
   # The line that `at` is in counts as much of its words as is under `at`
   k = last_up_to(it -> num(PAGE_TOP + it.top), e.layout, at)
   k == 0 && return total
   it = e.layout[k]
-  n_lw = length(l.line_words)
+  n_lw = length(wc.lines)
   last = min(it.last, n_lw)
-  before = it.first > 1 ? words_up_to(l.line_words, l.chunk_words, min(it.first - 1, n_lw)) : 0
-  at_last = words_up_to(l.line_words, l.chunk_words, last)
+  before = it.first > 1 ? words_up_to(wc.lines, wc.chunks, min(it.first - 1, n_lw)) : 0
+  at_last = words_up_to(wc.lines, wc.chunks, last)
   part = it.tall <= 0px ? 1.0 : clamp((at - num(PAGE_TOP + it.top)) / num(it.tall), 0.0, 1.0)
   total - round(Int, before + part * (at_last - before))
+end
+
+"The words of each line of the text `bf`. The text keeps them while the window shows other pages, and a change counts only the lines that changed."
+word_counts(bf::Buffer) = begin
+  l = bf.word_counts isa WordCounts ? bf.word_counts::WordCounts : (bf.word_counts = WordCounts())::WordCounts
+  if l.version != bf.version
+    ch = l.version >= 0 ? change_since(bf, l.version, length(l.lines)) : nothing
+    if ch !== nothing
+      n, old_n = ch.new_length, ch.old_length
+      from, to = ch.head + 1, n - ch.tail
+      if n == old_n
+        lw = l.lines
+        for i in from:to
+          @inbounds lw[i] = words_in(bf.lines[i])
+        end
+      else
+        old_lw = l.lines
+        lw = Vector{Int}(undef, n)
+        ch.head > 0 && copyto!(lw, 1, old_lw, 1, ch.head)
+        ch.tail > 0 && copyto!(lw, n - ch.tail + 1, old_lw, old_n - ch.tail + 1, ch.tail)
+        for i in from:to
+          @inbounds lw[i] = words_in(bf.lines[i])
+        end
+        l.lines = lw
+      end
+    else
+      l.lines = Int[words_in(s) for s in bf.lines]
+    end
+    rebuild_word_chunks!(l.chunks, l.lines)
+    l.version = bf.version
+  end
+  l
 end
 
 "What the outline's head says of the time that the rest of the page of `e` takes to read, and whether you've read all of it: nothing for a page that isn't words, or isn't laid out yet"

@@ -259,10 +259,57 @@ usual_module(e, name::Symbol, key=nothing) = begin
   isdefined(m, :eval) || Core.eval(m, :(eval(x) = Core.eval($m, x)))
   isdefined(m, :include) || Core.eval(m, :(include(file) = Base.include($m, file)))
   # The window's names go in a module that has no others, not even Julia's own, so each one that Julia has too goes in
-  Core.eval(m, :(const Usual = $(Module(:Usual, false))))
+  usual, alike = Module(:Usual, false), alike_names(e)
+  Core.eval(usual, :(const $ALIKE = $alike))
+  Core.eval(usual, Expr(:using, Expr(:., :., ALIKE)))
+  Core.eval(usual, Expr(:export, exports(alike)...))
+  Core.eval(m, :(const Usual = $usual))
   Core.eval(m, :(using .Usual))
   window_names!(m, e, key)
 end
+
+"What a page's module `Usual` calls the module that `alike_names` gives"
+const ALIKE = Symbol("⭒alike")
+
+"""
+The module with the names that the window `e` gives the code of each of its
+pages alike: each name of `sandbox` that doesn't act on a window, and each
+unit of a sheet. The window makes it for the first page whose code runs. To
+give a module 500 names takes a frame's time, and a page that opens has to
+start its code while its tab slides. When a name has a new value, the pages
+that open after that have a new module.
+"""
+alike_names(e) = begin
+  own, from = window_modules(e), sandbox(e)
+  units = Base.invokelatest(getglobal, from, :SheetUnits)
+  has(m, n) = Base.invokelatest(isdefined, m, n)
+  value(m, n) = Base.invokelatest(getglobal, m, n)
+  made = own.alike
+  made === nothing || all(n -> value(made, n) === value(has(from, n) ? from : units, n), exports(made)) && return made
+  # `window_names!` gives the names that Julia has too
+  ours(m, list) = [n => value(m, n) for n in list if given_name(m, n) && !Base.isexported(Base, n)]
+  given = filter!(kv -> !acts_on_window(kv.second), ours(from, Base.invokelatest(names, from, all=true, imported=true)))
+  own.alike = give_names!(Module(:Alike, false), [given; ours(units, filter(n -> !has(from, n), exports(units)))])
+end
+
+"""
+Give the module `m` each name of `given` with its value, as constants that it
+exports. It's one piece of code for all of them, as Julia takes as long to
+read one name's code as to give 20 names.
+"""
+give_names!(m::Module, given) = begin
+  isempty(given) && return m
+  Core.eval(m, Expr(:block, (:(const $n = $(QuoteNode(v))) for (n, v) in given)...))
+  Core.eval(m, Expr(:export, first.(given)...))
+  m
+end
+
+"The names that the module `m` exports, without its own"
+exports(m::Module) = filter(!=(nameof(m)), Base.invokelatest(names, m))
+
+"True when the module `source` gives a page's code its name `n`: the name has a value, and isn't one that each module has"
+given_name(source::Module, n::Symbol) =
+  !(startswith(string(n), '#') || n in (nameof(source), :eval, :include, :Kip, :SheetUnits)) && Base.invokelatest(isdefined, source, n)
 
 """
 Give the module `m` of a page's code each name that the window `e` gives a
@@ -281,10 +328,10 @@ on the one that `acting_window` gives.
 window_names!(m::Module, e, key=nothing) = begin
   usual = Base.invokelatest(getglobal, m, :Usual)
   from = sandbox(e)
+  given = Pair{Symbol,Any}[]
   # The modules can be new, so their names are asked for as they are now
   share(source, n) = begin
-    hidden = startswith(string(n), '#') || n in (nameof(source), :eval, :include, :Kip, :SheetUnits)
-    (hidden || Base.invokelatest(isdefined, usual, n) || !Base.invokelatest(isdefined, source, n)) && return
+    given_name(source, n) && !Base.invokelatest(isdefined, usual, n) || return
     julias = Base.isexported(Base, n)
     source !== from && julias && return
     value = Base.invokelatest(getglobal, source, n)
@@ -292,13 +339,13 @@ window_names!(m::Module, e, key=nothing) = begin
     if acts_on_window(value)
       value = key !== nothing ? window_call(key, n, source) : (f -> (args...; kw...) -> on_main(() -> f(args...; kw...)))(value)
     end
-    Core.eval(usual, :(const $n = $value))
-    Core.eval(usual, Expr(:export, n))
+    push!(given, n => value)
     julias && !(try Base.which(m, n) === m catch; false end) && Core.eval(m, :(const $n = $value))
   end
   foreach(n -> share(from, n), Base.invokelatest(names, from, all=true, imported=true))
   units = Base.invokelatest(getglobal, from, :SheetUnits)
-  foreach(n -> share(units, n), Base.invokelatest(names, units))
+  foreach(n -> any(kv -> kv.first == n, given) || share(units, n), exports(units))
+  give_names!(usual, given)
   m
 end
 

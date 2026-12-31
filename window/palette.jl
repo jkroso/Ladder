@@ -4,7 +4,7 @@
 @use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/MiniFB.jl/skia" srgb current_gpu_ctx
-@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect scene show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_clip register_font weight_of weight_name TextInput Icon popups paint_key paint_bounds
+@use "github.com/jkroso/UI.jl" inputs padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe reuse! window_of focus with_theme handled draw ui rect scene show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_clip register_font weight_of weight_name TextInput Icon popups paint_key paint_bounds reads_under
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use "github.com/jkroso/UI.jl/Interface/Semantic/ListTree" => Tree
 @use "../markdown" Kind words
@@ -2036,15 +2036,9 @@ paint_bounds(f::PaletteFrost, ui::ConcreteRect) = begin
   (b.x, top, b.w, max(0.0, b.y + b.h - top))
 end
 
-paint_key(f::PaletteFrost, ui::ConcreteRect) = begin
-  e = editor(f)
-  p = palette(e)
-  plan = p.plan
-  plan === nothing && return :empty
-  b, top = plan.band, plan.bar.y - OMNI_FADE
-  sk = frost_state_key(e, p, b.x, top, b.w, b.y + b.h - top)
-  sk === nothing ? :always : sk
-end
+# How the page under the frost looks isn't in its key: when that's painted again, `reads_under` says that the frost is too
+paint_key(f::PaletteFrost, ui::ConcreteRect) = something(paint_bounds(f, ui), :empty)
+reads_under(::PaletteFrost) = 3OMNI_BLUR
 
 draw(ctx, size, ui::ConcreteRect, f::PaletteFrost) = begin
   e = editor(f)

@@ -14,7 +14,7 @@
 @use "../blocks/calc_async" calcs_run
 @use "../blocks/blocks" blocks_loading
 
-export PAGE_ASYNC, FORCE_SYNC_PAGE, with_sync_page, page_async, LAYOUT_BUDGET, OPEN_INLINE_WAIT,
+export PAGE_ASYNC, FORCE_SYNC_PAGE, with_sync_page, page_async, LAYOUT_BUDGET, UNSEEN_BUDGET, OPEN_INLINE_WAIT,
        PAGE_READER, LIST_READER,
        PageLoadState, page_load_state, page_load_gen!, page_load_current,
        page_pending, page_pending_view, page_loading, PAGE_LOADING_HOOKS, wake_page!, wait_page_load!,
@@ -33,6 +33,14 @@ const PAGE_ASYNC = Ref{Union{Nothing,Bool}}(nothing)
 
 "Frame time budget (seconds) for progressive Markdown layout."
 const LAYOUT_BUDGET = Ref(0.012)
+
+"""
+How many seconds of a frame go to the parts of an opening page that are out of
+sight. The rest of the frame takes about 4 ms, and a screen that draws 120
+frames a second has 8.3 ms for one. So a tab that slides while its page fills
+in doesn't stutter.
+"""
+const UNSEEN_BUDGET = Ref(0.004)
 
 "Inline fast-path wait (seconds) in `open!` / `list_files!` before showing a loading state."
 const OPEN_INLINE_WAIT = Ref(0.015)
