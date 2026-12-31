@@ -15,6 +15,8 @@
 @use "./drive" drive middle
 
 const H = K.Folders
+# Only a Mac has a Library, whose folders Ladder doesn't read. Here it stands for AppData on Windows too.
+Sys.isapple() || push!(H.UNREAD, "Library")
 
 @testset "the folder subtitle follows the listing and its total size" begin
   t = K.FolderTable()
@@ -110,9 +112,10 @@ bytes_in(path) = sum((lstat(joinpath(r, f)).size for (r, _, fs) in walkdir(path)
   @test isapprox(got[library], now - 100hour, atol=1)
   # A folder's size is of its files at any depth, hidden ones too. The Library isn't read, so it has none.
   @test H.sizes(root) == Dict(deep => 3, flat => 1)
-  # A change that macOS tells of moves its folder's time on, at any depth, in the Library too
+  # A change that the system tells of moves its folder's time on, at any depth, in the Library too. Linux
+  # tells only of the folders that were read, and it has no folder like the Library.
   put("Flat/x/y/z.txt"); put("Library/Caches/y")
-  @test wait_until(() -> (g = H.newest(root, folders); g[flat] > now - 60 && g[library] > now - 60))
+  @test wait_until(() -> (g = H.newest(root, folders); g[flat] > now - 60 && (Sys.islinux() || g[library] > now - 60)))
   # A folder that came is read for its size
   @test wait_until(() -> H.sizes(root)[flat] == 2)
   # A change in a hidden folder doesn't move the time on, but its size counts

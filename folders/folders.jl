@@ -22,7 +22,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "../app/facts" support_dir
-@use FileWatching
+@use "./deep_watch" BETWEEN inside is_under watch_deep also!
 
 "Order names case-insensitively, folding each name only once. Ties keep their original order."
 by_name(names) = names[sortperm(lowercase.(names))]
@@ -84,8 +84,17 @@ keep!(k::Kept) = begin
   k
 end
 
+"The folder of a home folder that holds what the apps keep, by name, which they change all the time. On Linux those are hidden folders."
+const APPS_FOLDERS = Sys.isapple() ? ["Library"] : Sys.iswindows() ? ["AppData"] : String[]
+
 "`path` as the list keeps it: from the top of the disk, with no / at its end"
-clean(path::AbstractString) = (p = abspath(expanduser(path)); length(p) > 1 ? String(rstrip(p, '/')) : p)
+clean(path::AbstractString) = (p = abspath(expanduser(path)); dirname(p) == p ? p : String(rstrip(p, first(BETWEEN))))
+
+"`path` with / between its names, as a pattern has it on Windows too"
+slashed(path::AbstractString) = Sys.iswindows() ? replace(path, '\\' => '/') : path
+
+"True when `path` starts at the top of a disk, or at the home folder"
+from_top(path::AbstractString) = startswith(path, Sys.iswindows() ? r"~?[/\\]|[A-Za-z]:[/\\]" : r"~?/")
 
 "The folders that you chose as favourites, in the order that you put them"
 favourites() = kept().favourites
@@ -161,7 +170,7 @@ const PAGE_TEXT = """
 
   Ladder leaves out the files and folders on this list, as it leaves out the files whose names start with a dot. The sidebar, the folder pages and the searches don't show them. Ladder doesn't look in a folder that you ignore, so it doesn't show what's in it either. Ladder doesn't change them, so the Finder still shows them.
 
-  To ignore a file or a folder, right-click it in the sidebar and choose Ignore. Ladder adds its path to the list. You can also type a path or a pattern on a line of the list. To show a file again, delete its line and save the page. To see the files that you ignore, press ⌘⇧. as you do for hidden files.
+  To ignore a file or a folder, right-click it in the sidebar and choose Ignore. Ladder adds its path to the list. You can also type a path or a pattern on a line of the list. To show a file again, delete its line and save the page. To see the files that you ignore, press $(Sys.isapple() ? "⌘⇧." : "Ctrl+Shift+.") as you do for hidden files.
 
   A line that starts with `~/` or `/` and has no `*` or `?` is the path of one file or folder. Any other line is a pattern. A pattern that starts with `~/` or `/` starts at that folder. Any other pattern can start in any folder.
 
@@ -192,7 +201,7 @@ does a pattern with nothing but stars and dots, which would leave out every file
 listed(line::AbstractString) = begin
   m = match(r"^\s*[-*+]\s+`?(!?)([^`!\[][^`]*?)`?\s*$", line)
   (m === nothing || !occursin(r"[^*?/.\s-]", m[2])) && return nothing
-  m[1] * (startswith(m[2], r"~?/") ? clean(m[2]) : rstrip(m[2], '/'))
+  m[1] * (from_top(m[2]) ? clean(m[2]) : rstrip(slashed(m[2]), '/'))
 end
 
 "The line of the list for `path`, or with `out` false, the line that shows it although a pattern leaves it out"
@@ -205,7 +214,7 @@ doesn't start at the top of the disk matches the end of a path, so `*.bak` is a
 name in any folder. Capitals don't matter, as they don't in the Finder.
 """
 glob(pattern::AbstractString) =
-  Regex((startswith(pattern, '/') ? "^" : "/") *
+  Regex((from_top(pattern) ? "^" : "/") *
         replace(pattern, "**/" => "(?:.*/)?", "**" => ".*", "*" => "[^/]*", "?" => "[^/]", r"[^\w\s/]" => c -> "\\" * c) * "\\z", "is")
 
 """
@@ -219,12 +228,12 @@ struct Ignored
 end
 Ignored(page=String[]) = begin
   lines = String[l for l in map(listed, page) if l !== nothing]
-  rule(l) = (what = lstrip(l, '!'); startswith(what, '/') && !occursin(r"[*?]", what) ? String(what) : glob(what))
+  rule(l) = (what = slashed(lstrip(l, '!')); from_top(what) && !occursin(r"[*?]", what) ? String(what) : glob(what))
   Ignored(lines, [(rule(l), !startswith(l, '!')) for l in lines])
 end
 matches(rule::String, path) = rule == path
 matches(rule::Regex, path) = occursin(rule, path)
-Base.in(path::AbstractString, i::Ignored) = (n = findlast(r -> matches(r[1], path), i.rules); n !== nothing && i.rules[n][2])
+Base.in(path::AbstractString, i::Ignored) = (p = slashed(path); n = findlast(r -> matches(r[1], p), i.rules); n !== nothing && i.rules[n][2])
 Base.isempty(i::Ignored) = isempty(i.lines)
 
 "When the file at `path` last changed, or 0 when there's no file"
@@ -333,7 +342,7 @@ end
 # repositories would take too long.
 
 "The folders that the search for projects doesn't go into, by name. Hidden folders and apps are left out too."
-const NOT_SEARCHED = Set(["Library", "node_modules"])
+const NOT_SEARCHED = Set([APPS_FOLDERS; "node_modules"])
 
 "The git repositories in the folder `root`, as far down as `depth` folders, apart from those in the folders that `skip` has. `root` itself isn't one."
 repositories(root::AbstractString; depth::Integer=6, skip=ignored()) = begin
@@ -443,7 +452,7 @@ end
 # ~/Library, or of /Library itself.
 
 "The folders that `newest` doesn't read, by name, and doesn't read the folders in: their time is their own, and each change that macOS tells of"
-const UNREAD = Set(["Library"])
+const UNREAD = Set(APPS_FOLDERS)
 
 "True when `newest` doesn't read the folder at `path`: it's one of `UNREAD`, or it's inside one"
 unread(path::AbstractString) = any(in(UNREAD), splitpath(path))
@@ -482,10 +491,6 @@ const TIMES = Dict{String,Times}()
 const TIMES_LOCK = ReentrantLock()
 "Maximum number of directory roots tracked simultaneously in `TIMES`"
 const MAX_TIMES = 8
-
-"True when `child` is strictly inside the directory `parent`"
-is_under(child::AbstractString, parent::AbstractString) =
-  parent == "/" ? (child != "/" && startswith(child, "/")) : startswith(child, parent * "/")
 
 "Stop a `Times` entry's FSEvents monitor and drop its cached maps"
 stop_times!(t::Times) = begin
@@ -527,6 +532,8 @@ attach_monitor!(t::Times) = begin
   m = listen!(t)
   t.monitor = m
   if m !== nothing
+    # Linux has to be asked about each folder that was read before this one watched
+    foreach(d -> also!(m, d), lock(() -> collect(keys(t.bytes)), t.lock))
     # Subsume any descendant monitors so nested folders never hold duplicate recursive FSEvents streams
     for (r, child) in TIMES
       if child !== t && !child.closed && is_under(r, t.root)
@@ -534,12 +541,25 @@ attach_monitor!(t::Times) = begin
           om = child.monitor
           child.monitor = nothing
           child.watched_by = t.root
+          foreach(d -> also!(m, d), keys(child.bytes))
           om
         end
         old_m === nothing || try close(old_m) catch end
       end
     end
   end
+  nothing
+end
+
+"Have the folder `dir`, which `t` is about to read, watched too on Linux. Elsewhere it's watched already."
+watch_read!(t::Times, dir::AbstractString) = begin
+  Sys.islinux() || return nothing
+  m = t.monitor
+  if m === nothing
+    over = lock(() -> get(TIMES, t.watched_by, nothing), TIMES_LOCK)
+    over === nothing || (m = over.monitor)
+  end
+  m === nothing || also!(m, dir)
   nothing
 end
 
@@ -664,6 +684,7 @@ on the list. A folder that was read already, after a change, isn't read again.
 read_one!(t::Times, r::Reading) = begin
   dir, hid = pop!(r.stack)
   claim!(t, dir) || return
+  watch_read!(t, dir)
   bytes, kids, newest = files_in(dir)
   for (path, st) in kids
     seen = hid || startswith(basename(path), '.')
@@ -716,7 +737,7 @@ listen!(t::Times) = begin
         out = Tuple{Times,String}[]
         for (r, child) in TIMES
           if child !== t && !child.closed && child.watched_by == t.root && is_under(abs_path, r)
-            rel = r == "/" ? abs_path[2:end] : abs_path[ncodeunits(r)+2:end]
+            rel = abs_path[ncodeunits(inside(r))+1:end]
             push!(out, (child, rel))
           end
         end
@@ -732,32 +753,9 @@ listen!(t::Times) = begin
   m
 end
 
-"""
-A watcher of the folder at `root` that hears of changes at any depth. Julia's
-`FolderMonitor` only hears of the things in the folder itself, so its watch
-starts again with libuv's flag for every depth. On a Mac, libuv asks
-FSEvents, and a change's name is its path from `root`.
-"""
-watch_deep(root::AbstractString) = begin
-  m = FileWatching.FolderMonitor(root)
-  cb = @cfunction(FileWatching.uv_fseventscb_folder, Cvoid, (Ptr{Cvoid}, Ptr{Int8}, Int32, Int32))
-  Base.iolock_begin()
-  err = try
-    ccall(:uv_fs_event_stop, Cint, (Ptr{Cvoid},), m.handle)
-    ccall(:uv_fs_event_start, Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Cstring, Cint), m.handle, cb, root, UV_FS_EVENT_RECURSIVE)
-  finally
-    Base.iolock_end()
-  end
-  err == 0 || (close(m); error("libuv couldn't watch $root at every depth: error $err"))
-  m
-end
-
-"libuv's flag that asks to hear of changes at every depth of a folder"
-const UV_FS_EVENT_RECURSIVE = Cint(4)
-
 "Take in the change that macOS told of at `name`, the path of a folder or a file from the folder of `t`"
 changed!(t::Times, name::AbstractString) = begin
-  parts = split(name, '/', keepempty=false)
+  parts = split(name, BETWEEN, keepempty=false)
   isempty(parts) && return
   path = joinpath(t.root, name)
   # Each change counts for the sizes, hidden ones too
@@ -800,9 +798,9 @@ top_of(t::Times, path::AbstractString) = begin
   root = t.root
   if startswith(path, root)
     n = ncodeunits(root)
-    if ncodeunits(path) > n && (root == "/" || codeunit(path, n + 1) == UInt8('/'))
-      start = root == "/" ? 2 : n + 2
-      slash = findnext('/', path, start)
+    top = endswith(root, BETWEEN)
+    if ncodeunits(path) > n && (top || codeunit(path, n + 1) == codeunit(BETWEEN, 1))
+      slash = findnext(first(BETWEEN), path, top ? n + 1 : n + 2)
       return slash === nothing ? String(path) : String(SubString(path, 1, prevind(path, slash)))
     end
   end
@@ -827,7 +825,7 @@ end
 
 "Take away from `t` each folder in `gone`, and each folder in those, at any depth. The caller holds `t`'s lock."
 forget_under!(t::Times, gone) = begin
-  prefixes = Tuple{String,String}[(g, g == "/" ? "/" : g * "/") for g in gone]
+  prefixes = Tuple{String,String}[(g, inside(g)) for g in gone]
   dead = String[]
   for dir in keys(t.bytes)
     for (g, pre) in prefixes
@@ -908,6 +906,7 @@ walk!(t::Times, path::AbstractString) = begin
   while !isempty(stack) && !t.closed
     dir = pop!(stack)
     claim!(t, dir) || continue
+    watch_read!(t, dir)
     bytes, kids, _ = files_in(dir)
     foreach(k -> push!(stack, k[1]), kids)
     lock(() -> set_bytes!(t, dir, bytes), t.lock)
