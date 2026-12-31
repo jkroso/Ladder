@@ -4,11 +4,14 @@
 # A tab in the sidebar shows the counts after its file's name.
 #
 # It counts the file's text as the window has it, with the changes that aren't
-# saved, as the diff button shows them. A file that git says is the same as
-# the last commit, and that has no changes that aren't saved, has nothing to
-# count, and so has a file that isn't text, like a picture. Otherwise the last
-# commit's text is read by a task, so git never holds up a frame. While you type, the count waits until the text has stayed the
-# same for `QUIET` seconds, so a big file isn't compared at each key.
+# saved, as the diff button shows them. A page that shows something else, like
+# the drawing of a DXF file, the tree of a JSON file or a file's bytes, doesn't
+# have the file's text as its lines, so the text on the disk is counted there.
+# A file that git says is the same as the last commit, and that has no changes
+# that aren't saved, has nothing to count, and so has a file that isn't text,
+# like a picture. Otherwise the last commit's text is read by a task, so git
+# never holds up a frame. While you type, the count waits until the text has
+# stayed the same for `QUIET` seconds, so a big file isn't compared at each key.
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl" redraw_in!
@@ -36,7 +39,7 @@ const MOST_COUNTED = 5_000_000
 
 "What a window last found of one file's changes, and what it was found for"
 @def mutable struct Counted
-  key::Any = nothing                         # the text's version, git's last commit and git's mark, when it was found
+  key::Any = nothing                         # the text's version or when the file was saved, git's last commit and git's mark, when it was found
   found::Union{Nothing,FileChanges} = nothing
   running::Bool = false                      # a task counts them now
   seen::Any = nothing                        # the key that the last frame asked about
@@ -90,6 +93,7 @@ file_changes(e, path::AbstractString) = begin
   rel = relpath(path, root)
   mark = Git.mark(s, rel)
   b = get(e.buffers, path, nothing)
+  b === nothing || lines_of_file(b) || (b = nothing)   # its lines aren't the file's, so the file on the disk is what counts
   # git looks at the disk, so a change that isn't saved counts too
   (mark === nothing && !(b !== nothing && dirty(b))) && return nothing
   mark in (:deleted, :inside) && return nothing

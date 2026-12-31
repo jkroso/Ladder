@@ -1044,6 +1044,42 @@ end
   close(w)
 end
 
+@testset "a tab counts the lines of its file, and not what covers its page or the lines of its bytes" begin
+  repo = mktempdir(dir)
+  git(args...) = run(pipeline(setenv(`git -C $repo -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false $args`,
+                                     merge(ENV, Dict("GIT_CONFIG_GLOBAL" => "/dev/null"))), stdout=devnull, stderr=devnull))
+  git("init", "-b", "main")
+  tree, page = joinpath(repo, "tree.json"), joinpath(repo, "page.md")
+  json(ns) = "{\n" * join(("  \"n$n\": $n" for n in ns), ",\n") * "\n}\n"
+  write(tree, json(1:20))
+  write(page, "# Page\n\nOne.\n")
+  git("add", "-A")
+  git("commit", "-m", "First")
+  write(tree, json(0:20))
+  write(page, "# Page\n\nOne.\n\nTwo.\n")
+  e = K.build_editor(tree)
+  w = K.window!(e, size=(900px, 700px))
+  sidebar!(e, w)
+  counts(name) = filter(t -> startswith(t, "+") || startswith(t, "−"), texts(tab(e, name).firstchild))
+  until(done; seconds=10) = (t = time(); while !done() && time() - t < seconds; sleep(0.05); frame(w); end; frame(w); done())
+  # The tree of its values covers the page of a JSON file, so the page has no lines of its own
+  @test e.buf.view == :file && e.buf.lines == [""]
+  until(() -> !isempty(counts("tree.json")))
+  @test counts("tree.json") == ["+1"]
+  # A change that something else saves in the file is counted again, though the page's lines are the same
+  write(tree, json(-2:20))
+  @test until(() -> counts("tree.json") == ["+3"])
+  # The lines of a file's bytes aren't lines of the file
+  K.open!(e, page); frames(w)
+  @test until(() -> counts("page.md") == ["+2"])
+  K.md_level!(e, :hex); frames(w)
+  @test e.buf.view == :hex
+  sleep(2Changes.QUIET); frames(w)
+  sleep(0.5); frames(w)
+  @test counts("page.md") == ["+2"]
+  close(w)
+end
+
 @testset "the tab of a repository's folder has its branch under its name, so a long branch doesn't push the name out" begin
   repo = joinpath(mktempdir(dir), "Smart Home System")
   mkpath(repo)
