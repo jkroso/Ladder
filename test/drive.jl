@@ -31,6 +31,11 @@
 #     const (; frames, click, key) = drive()
 #     key(w, Keys.w, Keys.cmd)
 #
+# ⌘ is Ctrl on Windows and Linux, and ⌃⌘ is Ctrl+Alt there, as Ladder has them.
+# The keys that move the caret are the system's own too: ⌘→ is End, and ⌥→ is
+# Ctrl+→. So a test names a Mac's keys, and presses what a person presses on
+# each system.
+#
 # UI.jl's own helpers (Interface/testing.jl) draw one frame, and refuse a click
 # on a node that's covered. Ladder's tests were written for these.
 
@@ -55,6 +60,33 @@ middle(r::Tuple) = (num(r[1] + r[3] / 2), num(r[2] + r[4] / 2))
 spot(p::Union{Tuple{Any,Any},AbstractVector}) = map(v -> v isa px ? v : px(v), (p[1], p[2]))
 spot(p) = spot(middle(p))
 
+"The keys `held`, which a test names as a Mac has them, as this system has them: see the top of this file"
+ours(held) = begin
+  keys = reduce(|, held; init=Keys(0))
+  (Sys.isapple() || !(Keys.cmd in keys)) && return keys
+  keys ⊻= Keys.cmd
+  keys | (Keys.ctrl in keys ? Keys.opt : Keys.ctrl)
+end
+
+"The key `k` with the keys `held`, as this system has it: what a person presses there for what `k` does on a Mac"
+ours(k, held) = begin
+  keys = reduce(|, held; init=Keys(0))
+  Sys.isapple() && return k, keys
+  rest = Keys.shft in keys ? keys ⊻ Keys.shft : keys
+  shift = keys ⊻ rest
+  if rest == Keys.cmd
+    k == Keys.left && return Keys.home, shift
+    k == Keys.right && return Keys._end, shift
+    k == Keys.up && return Keys.home, shift | Keys.ctrl
+    k == Keys.down && return Keys._end, shift | Keys.ctrl
+  elseif rest == Keys.opt && k in (Keys.left, Keys.right, Keys.backspace)
+    return k, shift | Keys.ctrl
+  elseif rest == Keys.cmd | Keys.opt && k in (Keys.left, Keys.right)
+    return k, shift | Keys.opt
+  end
+  k, ours(held)
+end
+
 "End the slide of the command palette in the window `w`, so that the next frame draws it where it stops"
 rest!(w) = for (kind, kept) in w.ui.states
   # The window keeps its palette in a struct called PaletteState, under that type. This file doesn't load Ladder, so it knows the struct by its name.
@@ -70,14 +102,15 @@ drive(w; frames=2, moved=1, pressed=0, latest=false, slide=true) = begin
     x, y = spot(place)
     w.mouse = typeof(w.mouse)(x, y); onmouse(w, MouseMove(Vec2{px}(x, y), w)); draw_frames(moved)
   end
-  press(place, held...) = (at(place); foreach(h -> w.keys |= h, held); w.keys |= Keys.mouse_left; onkey(w, KeyPress{Keys.mouse_left}(0, w)); draw_frames(pressed))
-  release(held...) = (w.keys ⊻= Keys.mouse_left; onkey(w, KeyRelease{Keys.mouse_left}(0, w)); foreach(h -> w.keys ⊻= h, held); draw_frames())
+  press(place, held...) = (at(place); w.keys |= ours(held); w.keys |= Keys.mouse_left; onkey(w, KeyPress{Keys.mouse_left}(0, w)); draw_frames(pressed))
+  release(held...) = (w.keys ⊻= Keys.mouse_left; onkey(w, KeyRelease{Keys.mouse_left}(0, w)); w.keys ⊻= ours(held); draw_frames())
   click(place, held...) = (press(place, held...); release(held...))
   typed(s) = (foreach(c -> ontype(w, Typed(c, w)), s); draw_frames())
   key(k, held...) = begin
-    foreach(h -> w.keys |= h, held)
+    k, held = ours(k, held)
+    w.keys |= held
     onkey(w, KeyPress{k}(0, w))
-    foreach(h -> w.keys ⊻= h, held)
+    w.keys ⊻= held
     draw_frames()
   end
   shot(name) = haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], endswith(name, ".png") ? name : name * ".png"), w)
