@@ -281,7 +281,10 @@ function _append_media_visual_stages!(stages::Vector{String}, clip::Cuts.Clip, c
   c = isfinite(c_raw) ? clamp(Float64(c_raw), -2.0, 10.0) : 1.0
   sat = isfinite(s_raw) ? clamp(Float64(s_raw), 0.0, 3.0) : 1.0
   if abs(b) > 1e-6 || abs(c - 1.0) > 1e-6 || abs(sat - 1.0) > 1e-6
-    push!(stages, "eq=brightness=$(_ffnum(b)):contrast=$(_ffnum(c)):saturation=$(_ffnum(sat))")
+    # FFmpeg's filter `eq` does the same sums, and it's not in an FFmpeg with no GPL parts, as the one that comes with Ladder
+    push!(stages, "format=yuv420p|yuv422p|yuv444p|yuva420p|yuva422p|yuva444p")
+    push!(stages, "lutyuv=y='clip((val-127.5)*$(_ffnum(c))+127.5+255*$(_ffnum(b)),0,255)':" *
+                  "u='clip((val-128)*$(_ffnum(sat))+128,0,255)':v='clip((val-128)*$(_ffnum(sat))+128,0,255)'")
     in_rgba = false
   end
 
@@ -289,12 +292,11 @@ function _append_media_visual_stages!(stages::Vector{String}, clip::Cuts.Clip, c
     push!(stages, "format=rgba")
   end
 
-  # Blur (runs in RGBA with dynamic luma/chroma/alpha radius bounds)
+  # The same blur as in the editor's own picture: a Gaussian one, where the number is its sigma
   blur_raw = get(clip.fx, "blur", 0.0)
   blur_val = isfinite(blur_raw) ? Float64(blur_raw) : 0.0
   if blur_val > 1e-4
-    r_str = _ffnum(blur_val)
-    push!(stages, "boxblur=lr='max(0,min($(r_str),floor((min(w,h)-1)/2)))':lp=1:cr='max(0,min($(r_str),floor((min(cw,ch)-1)/2)))':cp=1:ar='max(0,min($(r_str),floor((min(w,h)-1)/2)))':ap=1")
+    push!(stages, "gblur=sigma=$(_ffnum(min(blur_val, 1024.0)))")
   end
 
   op = isfinite(clip.opacity) ? clamp(Float64(clip.opacity), 0.0, 1.0) : 1.0

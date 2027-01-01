@@ -1098,10 +1098,10 @@ end
 end
 
 @testset "Media: cache keys, path resolution, media_kind, fps parsing & TranscriptStore" begin
-  @test Media.cache_dir("/tmp/project/film.cut") == "/tmp/project/.cut-cache"
+  @test Media.cache_dir("/tmp/project/film.cut") == normpath("/tmp/project/.cut-cache")
   @test Media.resolve_path("/abs/clip.mp4", "/base/dir") == "/abs/clip.mp4"
-  @test Media.resolve_path("clips/a.mp4", "/base/dir") == "/base/dir/clips/a.mp4"
-  @test Media.resolve_path("../shared/b.mov", "/base/dir") == "/base/shared/b.mov"
+  @test Media.resolve_path("clips/a.mp4", "/base/dir") == normpath("/base/dir/clips/a.mp4")
+  @test Media.resolve_path("../shared/b.mov", "/base/dir") == normpath("/base/shared/b.mov")
 
   @test Media.media_kind("talk.mp4") == :video
   @test Media.media_kind("CLIP.MOV") == :video
@@ -1434,8 +1434,10 @@ end
     @test occursin("fps=30", fc)
     @test occursin("force_original_aspect_ratio=decrease", fc)
     @test occursin("crop=", fc)
-    @test occursin("eq=brightness=0.1:contrast=1.2:saturation=1.1", fc)
-    @test occursin("boxblur=", fc)
+    @test occursin("lutyuv=y='clip((val-127.5)*1.2+127.5+255*0.1,0,255)':u='clip((val-128)*1.1+128,0,255)':v='clip((val-128)*1.1+128,0,255)'", fc)
+    @test occursin("gblur=sigma=3", fc)
+    # The FFmpeg that comes with Ladder on Windows and Linux has no filter of the GPL
+    @test !occursin(r"[,\]](eq|boxblur|hqdn3d|delogo|perspective|smartblur)=", fc)
     @test occursin("colorchannelmixer=aa=0.85", fc)
     @test occursin("fade=t=in:st=0:d=0.5:alpha=1", fc)
     @test occursin("fade=t=out:st=3.6:d=0.4:alpha=1", fc)
@@ -1518,7 +1520,7 @@ end
     @test occursin("anullsrc=r=48000:cl=stereo,atrim=0:3[aout]", au_fc)
   end
 
-  @testset "build_ffmpeg_args: review regressions (boxblur bounds, extreme crop, audio norm, work_only fades, gain clamp, dash paths)" begin
+  @testset "build_ffmpeg_args: review regressions (a wide blur, extreme crop, audio norm, work_only fades, gain clamp, dash paths)" begin
     # 1. Large blur, near-extreme crop, fully-cropped clip skipped, extreme gain clamped, audio normalized
     cut = Cuts.Cut(width=320, height=180, fps=30.0, bg="#000000", clips=[
       Cuts.Clip(
@@ -1544,8 +1546,8 @@ end
     @test !any(a -> occursin("gone.png", a), args)
     # Near-extreme crop runs in rgba with clamped bounds
     @test occursin("format=rgba,crop=w='max(1,iw*0.01)':h='max(1,ih*1)':x='min(iw-max(1,iw*0.01),iw*0.99)':y='min(ih-max(1,ih*1),ih*0)'", fc)
-    # boxblur runs after format=rgba with dynamic luma/chroma/alpha expressions
-    @test occursin("format=rgba,boxblur=lr='max(0,min(80,floor((min(w,h)-1)/2)))':lp=1:cr='max(0,min(80,floor((min(cw,ch)-1)/2)))':cp=1:ar='max(0,min(80,floor((min(w,h)-1)/2)))':ap=1", fc)
+    # The blur runs after format=rgba, so what's clear is blurred too
+    @test occursin("format=rgba,gblur=sigma=80", fc)
     # Audio branches normalize to 48kHz stereo fltp before adelay/amix
     @test occursin("aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,adelay=", fc)
     # Extreme gain_db clamped cleanly to [-120, 60] (never Inf)
