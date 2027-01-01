@@ -722,7 +722,8 @@ self_test(contents, executable) = begin
       addenv(`$executable --self-test --libraries`,
              "JULIA_DEPOT_PATH" => depot,
              "KIP_DIR" => nothing, "KIP_FROZEN" => nothing,
-             "LADDER_JSC_DLL" => nothing, "LADDER_JSC_DIR" => nothing)
+             "LADDER_JSC_DLL" => nothing, "LADDER_JSC_DIR" => nothing,
+             "LADDER_PDFIUM" => nothing, "UI_FFMPEG" => nothing, "APP_FFMPEG" => nothing)   # the app finds its own
     end
     if success(pipeline(ignorestatus(cmd), stdout=output, stderr=errors))
       lines = split(replace(String(take!(output)), '\r' => ""), '\n', keepempty=false)
