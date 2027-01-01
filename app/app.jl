@@ -459,6 +459,13 @@ h1 { font-size: 22px; margin: 0 0 12px } .muted { color: #777; font-size: 12px; 
 </table></td></tr></table></body></html>
 """
 
+# And one that gives no background, so it gets colours for a dark theme: black words, a link, a list, words on white
+# and a see-through picture with dark parts
+const WARM_BARE = """
+<p>Hi Jake, the <a href="https://example.com/quote">quote</a> is <span style="background: white">here</span>.</p><ul><li>One</li></ul>
+<p style="color: #777; border-bottom: 1px solid #ddd">Sam</p><img width="40" height="30" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR42mNgYGD4zwAFYAYAEv8B/7US0csAAAAASUVORK5CYII=">
+"""
+
 "The markup that makes a line of the warm-up's page draw another way: inline code that runs, inline code, a formula, links, a picture, bold, struck words, HTML, a table's cells and a to-do box"
 const LINE_MARKS = ("!`", "`", "\$", "[[", "](", "![", "**", "~~", "<", "|", "[ ]", "[x]")
 
@@ -665,6 +672,16 @@ warm_up() = begin
     press(Keys.equal, Keys.cmd); press(Keys.var"0", Keys.cmd)
     level!(e); frame(w); level!(e); frame(w)
   end
+  # An email that gives no background, on the page of the dark theme
+  bare = joinpath(dir, "bare.eml")
+  write(bare, "From: Sam Lee <sam@example.com>\r\nTo: you@example.com\r\nSubject: Warm up\r\nDate: Sat, 14 Nov 2026 09:32:00 +1100\r\n" *
+              "MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" * WARM_BARE)
+  theme!(e, :night)
+  open!(e, bare)
+  e.plain && level!(e)
+  frame(w); frame(w)
+  (e.nodes[:sent_email].shown !== nothing && e.nodes[:sent_email].shown.paper === nothing) || error("An email with no background wasn't on the theme's page")
+  theme!(e, was); frame(w)
   # A page from the web, of a site that you don't trust: its sums, its sheet and its live block run in the sandbox,
   # which stops the live block's harmful call. The page is a file of a browser folder of the warm-up's own.
   BROWSER_FOLDER[] = joinpath(dir, "Browser")

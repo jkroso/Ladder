@@ -14,6 +14,10 @@
 # laid out, and any email while the find bar is open. Under the email are the
 # levels of any file: the email's raw text, as a server sent it, and its bytes.
 #
+# An email that says what colour is behind it has that colour. One that says
+# nothing shows on the page of the theme, and email_ink.jl gives its words
+# colours that read well there.
+#
 # Ladder asks the web for nothing to draw an email, so its sender can't tell
 # when you open it. A picture that the email has from a web site is an empty
 # box then, and a button over the email fetches those pictures. An email that
@@ -36,6 +40,7 @@
 @use "../blocks/sheet" parts shown
 @use "./eml" => Eml
 @use "./webpage" => Webpages
+@use "./email_ink" => EmailInk
 @use "github.com/jkroso/UI.jl/Interface/Web/main" => Web
 @use "github.com/jkroso/UI.jl/Interface/Web/select" => WebSelect
 @use Colors: RGB
@@ -80,7 +85,7 @@ const SENT_PAGE = Ref{Any}(Web.page)
   waiting::Set{String} = Set{String}()       # the addresses of the pictures that are on their way from the web
   landed::Int = 0                            # how many of them have come, or couldn't be fetched
   arrived::Int = 0                           # and how many had when the page was last asked for
-  asked::Any = nothing                       # the width, the zoom and the pictures that the page needs now, and since when
+  asked::Any = nothing                       # the width, the zoom, the pictures and the theme's colours that the page needs now, and since when
   shown::Any = nothing                       # the page that shows, what it was laid out for, when, and how long that took
   since::Float64 = 0.0                       # when the email first showed: its pictures that move, like a GIF, started then
   failed::Any = nothing                      # what the page couldn't be laid out for
@@ -182,7 +187,8 @@ end
 
 """
 Lay the email out for what the page needs now: as wide as the page's text, at
-the page's zoom, with the pictures that have come from the web. Most email
+the page's zoom, with the pictures that have come from the web, and in
+colours that suit the theme when the email gives no page of its own. Most email
 takes a few thousandths of a second, and is laid out again in each frame
 while the window changes size. An email that takes longer waits until the
 width has stayed for a moment. Until then the page that was laid out for the
@@ -191,10 +197,10 @@ width before shows, as wide as the page is now.
 sent_page!(e, v::SentEmail) = begin
   sent_arrivals!(e, v)
   # The page is laid out for the room inside the line round the email
-  want = (round(Int, num(e.width - 2SENT_LINE)), round(Float64(e.zoom), digits=2), v.pictures, v.arrived)
+  want = (round(Int, num(e.width - 2SENT_LINE)), round(Float64(e.zoom), digits=2), v.pictures, v.arrived, (EmailInk.packed(colours.bg), EmailInk.packed(colours.ink)))
   (v.shown !== nothing && v.shown.want == want) && return v
   v.failed == want && return v
-  if v.shown !== nothing && v.shown.took > SENT_QUICK && v.shown.want[2:4] == want[2:4]
+  if v.shown !== nothing && v.shown.took > SENT_QUICK && v.shown.want[2:5] == want[2:5]
     (v.asked === nothing || v.asked[1] != want) && (v.asked = (want, time()))
     rest = MAP_PAUSE - (time() - v.asked[2])
     rest > 0 && return (redraw_in!(e, max(rest, 0.05)); v)
@@ -205,15 +211,19 @@ sent_page!(e, v::SentEmail) = begin
   if page === nothing
     v.failed, v.shown = want, nothing
   else
-    v.failed, v.shown = nothing, (page=page, want=want, at=time(), took=time() - t, paper=sent_paper(page))
+    paper = sent_paper(page)
+    paper === nothing && EmailInk.on_page!(page.list, want[5]...)
+    v.failed, v.shown = nothing, (page=page, want=want, at=time(), took=time() - t, paper=paper)
   end
   v
 end
 
 """
-The colour behind an email, which shows in the room round it when its page has
-no colour of its own. Many emails put all they have in one box with a colour,
-and then it's the colour of that box. For any other email it's white.
+The colour behind an email, which shows in the room round it, or nothing for
+an email that says nothing of it: the page of the theme shows behind it then.
+Many emails put all they have in one box with a colour, and then it's the
+colour of that box. It's white for an email that puts most of its words on
+white boxes, and under a colour that's see-through.
 """
 sent_paper(page) = begin
   list = page.list
@@ -223,7 +233,7 @@ sent_paper(page) = begin
   covers(it) = hasproperty(it, :color) && hasproperty(it, :h) && it.color >> 24 == 0xff && it.x <= edge && it.y <= edge &&
                it.w >= list.wide - 2edge && it.h >= 0.9list.tall - 2edge
   i = findfirst(covers, list.items)
-  i === nothing && return white
+  i === nothing && return EmailInk.on_white(list) ? white : nothing
   c = list.items[i].color
   RGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255)
 end
@@ -322,12 +332,12 @@ describe(a::SentPage) = begin
   at = time() - v.since
   next = Web.changes(v.shown.page, at)
   isfinite(next) && redraw_in!(a, max(SENT_FRAME, next - at))
-  Column(fixed(wide), Alignment.Start, radius(6px), border(SENT_LINE, :solid, colours.line), background(v.shown.paper),
+  Column(fixed(wide), Alignment.Start, radius(6px), border(SENT_LINE, :solid, colours.line), background(something(v.shown.paper, clear)),
     Box(fixed(inside), height(px(round(Int, page.tall) * num(inside) / round(Int, page.wide)))))
 end
 
 # The email is drawn inside the line round it: its page, and over that the words that are selected, while the email
-# has the keyboard. An email is written for a white page, so it's drawn on one.
+# has the keyboard. What's behind it is the colour that `sent_paper` says, or the page of the theme.
 draw(ctx, size, ui::ConcreteRect, a::SentPage) = begin
   shown = a.of.shown
   shown === nothing && return

@@ -47,6 +47,8 @@ const plain_email = email("Plain words", "Hi Jake,\r\n\r\nNo HTML here.", type="
 const tall_email = email("A long one", """<body style="margin:0"><div style="height:1500px;background:#cc0000"></div><div style="height:300px;background:#0000cc"></div></body>""")
 
 const e = K.build_editor(quote_email)
+"The red, the green and the blue of the theme's page, which an email with no colour of its own is on"
+const PAGE = (c = K.THEMES[e.theme].bg; round.(Int, 255 .* (c.r, c.g, c.b)))
 e.right = false   # the outline at the right of the page is not part of these tests: see test/outline_test.jl
 const w = Window(e, size=(1000px, 900px))
 const (; frames, at, press, release, click, key, shot) = drive(w)
@@ -90,7 +92,7 @@ texts() = [e.buf.lines[it.first] for it in e.layout if it.content isa K.Flow]
 files() = (i = findfirst(it -> it.content isa K.Live && it.content.node isa K.AttachedFiles, e.layout); i === nothing ? nothing : e.layout[i])
 
 @testset "an email with HTML shows as it was sent" begin
-  @test shows() && sent().shown.want == (wide(), round(Float64(e.zoom), digits=2), false, 0)
+  @test shows() && sent().shown.want[1:4] == (wide(), round(Float64(e.zoom), digits=2), false, 0)
   it = item()
   # The email as it was sent stands for the email's words, and for nothing else of the page
   t = K.front_matter(e.buf.lines)
@@ -120,9 +122,35 @@ end
   @test first_word()[1] == ROOM && laid().wide == wide()
   @test colour(spot(ROOM / 2, laid().tall / 2)) == colour(spot(wide() - ROOM / 2, ROOM / 2)) == (0xe9, 0xee, 0xf5)
   shot("sent-1-in-a-box.png")
-  # Any other email with no colour is on white
+  # Any other email with no colour is on the page of the theme
   show(logo_email)
-  @test sent().shown.paper == K.sent_paper(laid()) && colour(spot(ROOM / 2, ROOM / 2)) == (255, 255, 255)
+  @test sent().shown.paper === nothing && colour(spot(ROOM / 2, ROOM / 2)) == PAGE
+  # One that says it's on white is on white, and so is one with most of its words on a white box
+  show(email("On white", """<body bgcolor="#ffffff"><p>Hi Jake</p></body>"""))
+  @test colour(spot(ROOM / 2, ROOM / 2)) == (255, 255, 255)
+  show(email("On a white box", """<p>Hi</p><div style="background:#fff"><p>Most of the words are here, on a white box.</p></div>"""))
+  @test sent().shown.paper == K.RGB(1, 1, 1) && colour(spot(ROOM / 2, ROOM / 2)) == (255, 255, 255)
+  show(quote_email)
+end
+
+@testset "an email with no colour of its own reads well in a dark theme" begin
+  letters() = [i.color for i in laid().list.items if hasproperty(i, :ids)]
+  was = e.theme
+  words = email("No colour", """<p>Hi Jake, the <a href="https://example.com/quote">quote</a> is here.</p><p style="background:#eef4ff">On a card</p>""")
+  show(words)
+  @test letters()[1] == letters()[end] == 0xff000000
+  # Another theme lays the email out again, in colours for that theme
+  K.theme!(e, :night); frames()
+  night = K.THEMES.night
+  @test colour(spot(ROOM / 2, ROOM / 2)) == (30, 30, 32) == round.(Int, 255 .* (night.bg.r, night.bg.g, night.bg.b))
+  @test letters()[1] >> 16 & 0xff > 200 && letters()[end] == 0xff000000
+  shot("sent-1-night.png")
+  # One with a colour of its own stays as its sender made it
+  show(quote_email)
+  @test colour(spot(wide() - 20, 10)) == PAPER && letters()[1] == 0xff000000
+  show(words)
+  K.theme!(e, was); frames()
+  @test letters()[1] == 0xff000000 && colour(spot(ROOM / 2, ROOM / 2)) == PAGE
   show(quote_email)
 end
 
@@ -154,8 +182,6 @@ letter(i, k) = (s = laid().words[i]; spot(s.edges[k+1] + 1, s.top + s.tall / 2))
 command(key) = (w.keys |= Keys.cmd; onkey(w, KeyPress{key}(0, w)); w.keys ⊻= Keys.cmd; frames(1))
 "Drag from one place to another"
 drag(from, to) = (press(from); at(to); release())
-"The red, the green and the blue of an email's page where nothing is drawn on it"
-const PAGE = (255, 255, 255)
 
 @testset "the words of an email can be selected and copied" begin
   show(email("Some words", """<p>Hi Jake, the <a href="https://example.com/quote">quote</a> is here.</p><p>Write to me.</p>"""))
