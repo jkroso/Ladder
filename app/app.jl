@@ -18,6 +18,7 @@ include("extensions.jl")
 @use "./crash" crash_log_path crash_context log_crash!
 @use ".." => LadderMod
 @use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN work_ended Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD LEARNED_LOAD LEARN
+@use NetworkOptions
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
@@ -2290,8 +2291,21 @@ say_crash(e, record) = begin
   nothing
 end
 
+"""
+On a Linux computer with no curl, have Ladder use the one in the app. That one
+doesn't know where the computer keeps its list of who to trust on the web.
+"""
+use_own_curl!(tools=normpath(Sys.BINDIR, "..", "lib", "tools")) = begin
+  (Sys.islinux() && Sys.which("curl") === nothing && isfile(joinpath(tools, "curl"))) || return nothing
+  ENV["PATH"] = get(ENV, "PATH", "/usr/bin:/bin") * ":" * tools
+  list = NetworkOptions.ca_roots_path()
+  haskey(ENV, "CURL_CA_BUNDLE") || !isfile(list) || (ENV["CURL_CA_BUNDLE"] = list)
+  nothing
+end
+
 function (@main)(args::Vector{String})
   is_app() || return 0
+  use_own_curl!()
   run_app(open_ladder, args, self_test;
           on_crash=(e, bt, a) -> begin
             record = crash_log_path(support())
