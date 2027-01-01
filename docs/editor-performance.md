@@ -398,10 +398,144 @@ Three rules came out of this:
 
 - While the steps of a page run again after you come back, nothing shows that they do, so each step must keep its own last value till then. `again!` looks for that value by the step first, and by the name that it gives only after that, because two sums can give one name.
 - A key that has the place of something that slides needs a `paint_dirty` too, or each frame of the slide paints all of the node.
-- A page's `columns` still turn off the kept layout of the whole page. A still frame of `welcome.md` takes 3 ms for that reason, where other pages take 1 to 1.5 ms.
+- At the time of this measurement, `columns` turned off reuse of the whole layout. A still frame of `welcome.md` took 3 ms, where other pages took 1 to 1.5 ms. Section 18 covers the later change for text and tables.
 
 ```sh
 KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/tabs.jl 1600 1000
+```
+
+## 12. Finding text and matching file names
+
+Find compares up to 32 ASCII characters directly against the bytes of an ASCII line. When the first letter appears only once in the previous query, its matches cannot overlap. Find can check just the new letters at those positions and skip any result that overlaps the previous one. For a query such as `aa`, it scans matching lines again because extending to `aab` can reveal a new start in `aaab`. Unicode lines keep their character-based search.
+
+The finder and folder table score the earliest sequence of matching letters directly. If a letter repeats before the next match or the last letter repeats later, the full scorer compares the possible sequences. This keeps the same ranking and highlights.
+
+Warm medians in milliseconds against `ed934ac9` on Julia 1.15.0-DEV. The code sample has 70,730 lines and the folder has 4,000 files. Only the last two rows include drawing a frame in a hidden 1200 × 800 window.
+
+| Action | Before | After |
+|---|---:|---:|
+| Find `f` | 3.212 | 2.717 |
+| Extend `f` to `fu` | 1.954 | 0.328 |
+| Extend `fun` to `func` | 0.501 | 0.029 |
+| Paste `function` | 11.954 | 2.231 |
+| Backspace from `func` to `fun` | 12.216 | 2.471 |
+| Extend `p` to `pr` in the finder | 1.841 | 1.030 |
+| Same in the folder table sorted by name | 2.261 | 1.548 |
+| Finder keystroke and frame | 3.294 | 2.735 |
+| Folder table keystroke and frame | 5.187 | 4.945 |
+
+Pasting `function` allocated 563,440 bytes, down from 27,800,560. Its 95th percentile fell from 14.95 to 2.31 ms. The full folder table frame changed little. Use the updated search script on both revisions for the paste and backspace cases.
+
+```sh
+KIP_FROZEN=1 julia --project=. test/benchmarks/search.jl
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/navigation.jl
+```
+
+## 13. Selecting files in an expanded folder
+
+Dragging a selection box used to lay out every file so the table could check which row rectangles the box touched. All rows are the same height. The table now measures the first row in the current layout and calculates the range the box touches, including rows that have scrolled out of view. A click only checks the rows in the layout.
+
+Ordinary rows reuse their layout until their labels, colours, highlights or interaction state change. Rows with a rename field or extension marks still update each frame. Scrolling through a long list periodically drops old rows from the cache.
+
+The [folder benchmark](../test/benchmarks/folder_table.jl) expands a folder of 1,000 files in a hidden 1200 × 800 window. Each sample includes a full frame. It scrolls 51 rows in total, returns to the top and moves a selection box back and forth by one row. The table kept 83 rows at the end, down from 1,000.
+
+| Frame | Median before → after (ms) | Allocated bytes before → after |
+|---|---:|---:|
+| Idle | 0.795 → 0.383 | 787,856 → 249,456 |
+| Hover | 0.976 → 0.621 | 842,768 → 347,120 |
+| Scroll 84 px | 2.831 → 2.577 | 1,417,536 → 966,736 |
+| Drag selection | 18.234 → 1.185 | 16,039,376 → 412,992 |
+
+Across 15 samples the 95th percentile for dragging dropped from 29.77 to 1.40 ms. Scroll times changed little at the high end, with a 95th percentile of 3.19 ms before and 3.33 ms after.
+
+```sh
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/folder_table.jl
+KIP_FROZEN=1 julia -O0 --project=. test/folder_rows_test.jl
+```
+
+## 14. Scrolling through an expanded folder
+
+Two empty spacers and the document's paint key made the renderer compare a folder as one block. Whenever a row entered or left the layout, the whole window could be repainted. The document now leaves the table to paint its own rows when it has no selection or other overlay to draw. The renderer can move the pixels of matching rows and repaint the exposed strip and any rows whose appearance changed.
+
+Clipping SVG paths at the edge of the strip changed the antialiasing on a few pixels. The table now renders a whole icon into Ladder's existing overlay cache and clips the resulting image. The [row tests](../test/folder_rows_test.jl) compare each scroll with a full redraw, pixel for pixel, in both directions.
+
+The [folder benchmark](../test/benchmarks/folder_table.jl) also measures 31 consecutive frames per step size, starting 600 px down the list with the pointer over the rows. The repaint area is a fraction of the full window. For this comparison a temporary harness switched between the old document layout with direct SVG drawing and the new path in the same Julia process. Times are the median of five runs' median frame times for each path. The reuse counts were identical across runs for each path.
+
+| Scroll step | Median before → after (ms) | Median area repainted | Frames reusing pixels |
+|---|---:|---:|---:|
+| 8 px | 2.209 → 1.257 | 100% → 2.7% | 13 → 31 |
+| 84 px | 2.342 → 1.517 | 100% → 24.9% | 0 → 31 |
+
+In the same comparison, the 84 px scroll starting from the top took 1.400 ms, down from 2.381 ms. Hover and drag timings stayed close to their previous values.
+
+## 15. Mixed file types and scrolling during a rename
+
+Scrolling far from a rename field used to keep every row between the field and the viewport in the layout. The table now keeps the field at its original position and uses spacers for the gaps on either side. In a 1,000-file folder, scrolling from the first file to near the bottom kept 48 nearby rows and the field, down from 987 rows. The [row tests](../test/folder_rows_test.jl) check the draft, keyboard focus and position in both directions.
+
+Each file extension has its own Julia type. A folder with more than two types could evict the answers to the previous rows' extension lookups before the next frame. The two inline entries now have a bounded table behind them that clears when Julia loads new methods. For ordinary files the icon lookup uses the last component of the path, saving a full path conversion.
+
+The mixed [folder benchmark](../test/benchmarks/folder_table.jl) cycles through eight file types. These are warm medians from separate runs on the same machine. The metadata sample updates the rows near the top without drawing them. The rename sample includes a full frame per 8 px step.
+
+| Work | Before (ms) | After (ms) | Allocated bytes before → after |
+|---|---:|---:|---:|
+| Row metadata | 0.330 | 0.089 | 120,576 → 25,344 |
+| Scroll during rename | 22.186 | 1.871 | 6,612,192 → 603,472 |
+
+```sh
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/folder_table.jl 1000 mixed
+KIP_FROZEN=1 julia --project=. test/hook_cache_test.jl
+```
+
+## 16. Sidebar labels and narrowing a file search
+
+Plain sidebar files reuse their labels across frames. An edit, a change in the active file, a waiting agent or a change in the label's colours updates the affected label. A rename field or an extension that supplies marks or its own icon still gets a fresh description. For 2,000 files, the [sidebar benchmark](../test/benchmarks/sidebar.jl) measured 0.849 → 0.638 ms and 624,736 → 353,568 bytes for Down. The median scroll frame changed little at 2.943 → 2.863 ms.
+
+The folder table collects display names on the first search of each filtered listing. Extending a query checks only the previous matches. Each ranking includes the original index in column order, so a new tie has the same order as a fresh search. The finder reuses scratch space for character positions and scores local filenames directly from the end of their paths. Both sort compact tuples of integers.
+
+Warm medians for the [navigation benchmark](../test/benchmarks/navigation.jl) with 4,000 files. The last two rows include a frame. The others measure the search alone.
+
+| Action | Before (ms) | After (ms) | Allocated bytes before → after |
+|---|---:|---:|---:|
+| Finder, `p` to `pr` | 1.041 | 0.392 | 2,233,312 → 35,808 |
+| Folder sorted by name, `p` to `pr` | 1.459 | 0.412 | 2,801,616 → 582,800 |
+| Same folder, `12` to `123` | 0.750 | 0.027 | 274,224 → 6,192 |
+| Finder keystroke and frame | 2.339 | 1.646 | 2,690,848 → 493,328 |
+| Folder keystroke and frame | 3.881 | 2.076 | 3,943,264 → 1,724,496 |
+
+## 17. Backspace, editing with Find open and the Markdown popup
+
+Find keeps up to eight previous prefixes with a combined budget of 2 MiB for query bytes and match positions. A backspace to a saved prefix restores its matches. Deleting a letter after a paste still requires a fresh search (2.52 ms). After an edit, Find discards the prefixes and uses the buffer's change journal to rescan affected lines and shift the matches below them. If the journal no longer covers the edit, Find scans the whole page.
+
+The Markdown popup keeps the first 200 results and counts the rest. Short literal queries use the same case-insensitive ASCII comparison as page Find. Unicode text and long words still use Julia's lowercase and substring search.
+
+Warm medians for [search work alone](../test/benchmarks/search.jl) on 70,730 lines of code or 1,500 Markdown sections. The edit row includes the edit itself and compares clearing the journal with keeping it in the same run.
+
+| Action | Before (ms) | After (ms) | Allocated bytes before → after |
+|---|---:|---:|---:|
+| Backspace from `func` to `fun` | 2.732 | 0.00017 | 563,424 → 240 |
+| Seven backspaces after typing `function` | 18.478 | 0.00117 | 5,625,392 → 1,824 |
+| Insert `function ` on line 10,000 | 2.214 | 0.00258 | 563,696 → 49,728 |
+| Markdown popup, first letter | 1.158 | 0.249 | 3,000,832 → 116,192 |
+| Markdown popup, next letter | 0.886 | 0.153 | 2,570,592 → 69,952 |
+
+An edit can also leave every match in place. Comparing only the changed lines before copying any matches reduced the cost of appending `!` to a line with Find set to `e` from 0.293 ms and 3,834,336 bytes to 0.00038 ms and 448 bytes. This includes the edit and the search. Earlier match lists remain unchanged.
+
+## 18. Unchanged Markdown columns
+
+The page keeps the positions and heights of its column groups with the layout that calculated them. When the page contains only text flows and grids, scrolling can use that layout again. The check includes the buffer, caret, selection, width, zoom, styles and calculation versions. A fresh layout is still needed for interactive widgets. A group can span multiple chunks, so the page only reuses a complete layout.
+
+Warm medians in a hidden 1200 × 800 window for [60 pairs of columns](../test/benchmarks/columns.jl), each with a formatted paragraph beside a list.
+
+| Action | Before (ms) | After (ms) | Allocated bytes before → after |
+|---|---:|---:|---:|
+| Unchanged layout | 0.597 | 0.010 | 459,968 → 3,488 |
+| Idle frame | 1.697 | 0.795 | 820,256 → 330,112 |
+| Scroll frame | 3.748 | 2.969 | 1,183,968 → 709,936 |
+
+The 95th percentile for scrolling stayed high at 39.4 → 37.8 ms. The [column tests](../test/columns_view_test.jl) compare group positions and item heights with a fresh layout, and compare the pixels after scrolling with a full redraw.
+
+```sh
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/columns.jl 60
 ```
 
 ## Additional architectural experiments
