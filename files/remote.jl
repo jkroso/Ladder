@@ -120,6 +120,21 @@ typed(text::AbstractString) = begin
 end
 
 """
+What a person names when they start Ladder: the whole path of the file or the
+folder at `path`, which can be a new one, or its whole address when it's a page
+on the web. A name like `my.notes/new.md` is a file when the folder `my.notes`
+is there.
+"""
+named_place(path) = begin
+  file = abspath(expanduser(path))
+  on_web = ispath(file) || isdir(dirname(file)) ? nothing : typed(path)
+  on_web === nothing ? file : on_web
+end
+
+"Is `place`, which `named_place` gave, an address on the web?"
+on_web(place) = occursin(r"^https?://"i, place)
+
+"""
 The whole address that the link `link` means in the page at `page`: `../c.md`
 is from the page's folder, and `/c.md` from the top of its site. A link that
 has its own start, like `mailto:` or `https:`, is itself. A space in the link

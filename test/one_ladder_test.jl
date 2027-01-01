@@ -1,6 +1,7 @@
 # A Ladder that starts gives its files to the one that's open.
 @use Test: @test, @testset
 @use "../app/one_ladder" => One
+@use "../files/remote" => Remote
 
 dir = mktempdir()
 at = One.place(dir)
@@ -15,10 +16,15 @@ end
 @testset "the Ladder that's open gets the files" begin
   @test !One.hand_over(["a.md"]; at)          # none is open
   takes = Ref(true)
-  One.listen!(files -> push!(got, files); at, takes=() -> takes[])
+  @test One.first!(["mine.md"]; at)
+  # One that starts while this one still opens its window: its files wait
+  @test One.hand_over(["early.md"]; at) && isempty(got)
+  One.take!(files -> push!(got, files), takes=() -> takes[])
+  @test got == [["early.md"]] && isempty(One.early)
+  empty!(got)
   Sys.iswindows() || @test filemode(at) & 0o077 == 0
   @test One.hand_over(["a.md", "Ein Brief – 手紙.md"]; at)
-  @test got == [[abspath("a.md"), abspath("Ein Brief – 手紙.md")]]
+  @test got == [["a.md", "Ein Brief – 手紙.md"]]
   # No file: it only comes to the front
   @test One.hand_over(String[]; at) && last(got) == String[]
   # An option is for a window of its own
@@ -34,15 +40,16 @@ end
   One.PATIENCE[] = 0.5
   s = One.Sockets.connect(at)
   write(s, "nonsense\n")
-  @test One.hand_over(["c.md"]; at) && last(got) == [abspath("c.md")]
+  @test One.hand_over(["c.md"]; at) && last(got) == ["c.md"]
   left = @async read(s)
   @test until(() -> istaskdone(left))
   One.PATIENCE[] = 3.0
   One.stop!()
   @test !One.hand_over(["d.md"]; at)
   # And the next one listens there again
-  One.listen!(files -> push!(got, files); at)
-  @test One.hand_over(["e.md"]; at) && last(got) == [abspath("e.md")]
+  @test One.first!(String[]; at)
+  One.take!(files -> push!(got, files))
+  @test One.hand_over(["e.md"]; at) && last(got) == ["e.md"]
   One.stop!()
 end
 
@@ -50,9 +57,61 @@ Sys.iswindows() || @testset "a Ladder that stopped by a fault leaves its socket 
   code = """using Sockets; listen($(repr(at))); ccall(:_exit, Cvoid, (Cint,), 1)"""
   run(ignorestatus(`$(Base.julia_cmd()) --startup-file=no -e $code`))
   @test ispath(at) && !One.hand_over(["a.md"]; at)
-  One.listen!(files -> push!(got, files); at)
-  @test One.hand_over(["f.md"]; at) && last(got) == [abspath("f.md")]
+  @test One.first!(String[]; at)
+  One.take!(files -> push!(got, files))
+  @test One.hand_over(["f.md"]; at) && last(got) == ["f.md"]
   One.stop!()
+end
+
+# Each of these is a Ladder of its own, as far as the place can tell
+const LADDER = """
+using Kip
+@eval Main @use $(repr(normpath(@__DIR__, "..", "app", "one_ladder"))) => One
+at, name = ARGS
+println("ready"); flush(stdout)
+readline()
+mine = One.first!([name]; at)
+mine && One.take!(files -> foreach(f -> (println(f); flush(stdout)), files))
+println(mine ? "opens" : "gave"); flush(stdout)
+mine && readline()
+One.stop!()
+"""
+start(name) = (p = open(`$(Base.julia_cmd()) --startup-file=no -t 2 -e $LADDER $at $name`, "r+"); p)
+
+@testset "of Ladders that start at once, one opens and gets the files of the others" begin
+  all = [start("$i.md") for i in 1:4]
+  foreach(p -> @assert(readline(p) == "ready"), all)
+  foreach(p -> (println(p); flush(p)), all)
+  said = [Threads.@spawn(readline(p)) for p in all] .|> fetch
+  # The one that opens can hear of the others before it says that it opens
+  ones = findall(s -> s != "gave", said)
+  @test length(ones) == 1
+  one = all[only(ones)]
+  rest = [said[only(ones)]; [readline(one) for _ in 1:3]]
+  @test Set(rest) == Set([["$i.md" for i in 1:4 if i != only(ones)]; "opens"])
+  # A Ladder with an option opens beside it, and takes nothing from it
+  @test One.first!(["--night"]; at) && One.ear[] === nothing
+  @test Sys.iswindows() || ispath(at)
+  @test One.hand_over(["more.md"]; at) && readline(one) == "more.md"
+  # Once the first has closed, the second has the place
+  println(one); flush(one)
+  @test until(() -> One.ear[] !== nothing, 10)
+  One.take!(files -> push!(got, files))
+  @test One.hand_over(["last.md"]; at) && last(got) == ["last.md"]
+  One.stop!()
+  @test !One.hand_over(["none.md"]; at)
+  foreach(close, all)
+end
+
+@testset "what a person names when they start Ladder" begin
+  here = cd(() -> Remote.named_place("new page.md"), dir)
+  @test basename(here) == "new page.md" && isabspath(here) && !Remote.on_web(here)
+  @test Remote.named_place("~/a.md") == joinpath(homedir(), "a.md")
+  # A folder can have a name like that of a site
+  mkpath(joinpath(dir, "my.notes"))
+  @test cd(() -> basename(dirname(Remote.named_place("my.notes/new.md"))), dir) == "my.notes"
+  @test Remote.named_place("example.com/notes.md") == Remote.named_place("https://example.com/notes.md") == "https://example.com/notes.md"
+  @test Remote.on_web("https://example.com/notes.md")
 end
 
 @testset "one that doesn't answer doesn't hold up the next" begin

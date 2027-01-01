@@ -65,6 +65,9 @@ const NOT_OURS = ("NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "COLO
                   "OSC7577_TOKEN")
 const NOT_OURS_STARTS = ("GHOSTTY_", "ITERM_", "KITTY_", "WEZTERM_", "ALACRITTY_", "VTE_", "TMUX")
 
+"The setting that keeps Windows from running a program that's in the folder that Ladder works in: see `work_at_home!` in app/app.jl"
+const NO_CURRENT = "NoDefaultCurrentDirectoryInExePath"
+
 """
 What a program in the terminal finds in its environment: what Ladder has,
 without what describes the place that Ladder itself was started from, and
@@ -73,6 +76,7 @@ Finder started has no language set, so text is said to be UTF-8.
 """
 surroundings(extra=()) = begin
   env = Dict{String,String}(k => v for (k, v) in ENV if !(k in NOT_OURS) && !any(p -> startswith(k, p), NOT_OURS_STARTS))
+  get(env, NO_CURRENT, "") == "Ladder" && delete!(env, NO_CURRENT)   # the person's own shell runs programs as it always does
   env["TERM"] = "xterm-256color"
   env["COLORTERM"] = "truecolor"
   env["TERM_PROGRAM"] = "Ladder"

@@ -8,6 +8,8 @@
 @use "../base" exports...
 @use "../blocks/live_view" DefaultAsked
 @use "../files/webpage_view" html_page
+@use "../files/remote" => Remote
+@use "../files/remote_page" navigate!
 
 export MARKDOWN_TYPE, app_path, await_default!, inbox, markdown_type, open_outside, open_outside!,
        outside_button, receive!
@@ -115,14 +117,16 @@ const inbox = Ref(String[])
 
 """
 Show the last file or folder that macOS asked for. A window shows one file, so
-that's the one to show. It's true when macOS asked for something.
+that's the one to show. It's true when macOS asked for something. Another
+Ladder can also give a new file, as `ladder notes.md` does, or an address.
 """
 receive!(e) = begin
   files = inbox[]
   isempty(files) && return false
   path = pop!(files)
   empty!(files)
-  isdir(path) ? open_on_folder!(e, path) : isfile(path) && open!(e, path)
+  Remote.on_web(path) ? navigate!(e, path) : isdir(path) ? open_on_folder!(e, path) :
+    (isfile(path) || !isempty(path) && !Sys.isapple()) && open!(e, path)
   touch!(e)
   true
 end

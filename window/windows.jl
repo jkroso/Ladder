@@ -113,11 +113,9 @@ listed(d::Document, node) = getfield(node, :prevsibling) !== nothing || getfield
 
 "Open the editor on a file, or on the first Markdown file in a folder"
 build_editor(path) = begin
+  path = Remote.named_place(path)
   # An address on the web is asked for once the window is on the screen: see "a page from a web server".
-  # A name like `my.notes/new.md` is a file when the folder `my.notes` is there.
-  Remote.typed(path) === nothing || ispath(expanduser(path)) || isdir(dirname(abspath(expanduser(path)))) ||
-    return navigate!(blank_editor(), path)
-  path = abspath(expanduser(path))
+  Remote.on_web(path) && return navigate!(blank_editor(), path)
   e = blank_editor()
   isdir(path) ? open_on_folder!(e, path) : open!(e, path)
   e

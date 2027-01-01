@@ -78,6 +78,7 @@ include("extensions.jl")
 @use "../blocks/filter_view" => FilterViewMod
 @use "../blocks/linkcard" => LinkCardMod
 @use "../blocks/file_blocks" => FileBlocksMod
+@use "../files/remote" => Remote
 @use "../files/remote_page" => RemotePageMod
 @use "../files/long_file" => LongFileMod
 @use "../folder_page" => FolderPageMod
@@ -2331,7 +2332,7 @@ open_ladder(args) = begin
   # Windows and Linux start another Ladder for each file. That one gives its files to this one, while this one has a window.
   began = Ref(false)
   has_window() = any(isopen, copy(MiniFB.windows)) ? (began[] = true) : !began[]
-  OneLadder.listen!(takes=has_window) do files
+  OneLadder.take!(takes=has_window) do files
     # It answers at once. The window can be busy, as while it opens.
     Threads.@spawn on_main() do
       append!(Opened.files, isempty(files) ? [""] : files)
@@ -2378,9 +2379,24 @@ use_own_curl!(tools=normpath(Sys.BINDIR, "..", "lib", "tools")) = begin
   nothing
 end
 
+"""
+On Windows, have Ladder work in the home folder, and run only programs that are
+installed. The File Explorer starts Ladder in the folder of the file that you
+open. Windows looks for a program like curl there first, so a curl.exe that
+came in your Downloads folder would run.
+"""
+work_at_home!() = begin
+  Sys.iswindows() || return nothing
+  get!(ENV, "NoDefaultCurrentDirectoryInExePath", "Ladder")
+  try cd(homedir()) catch end
+  nothing
+end
+
 function (@main)(args::Vector{String})
   is_app() || return 0
-  Sys.isapple() || !OneLadder.hand_over(args) || return 0   # another Ladder is open, and has the files now
+  args = [startswith(a, '-') ? a : Remote.named_place(a) for a in args]
+  Sys.isapple() || "--self-test" in args || OneLadder.first!(args) || return 0   # another Ladder is open, and has the files now
+  work_at_home!()
   use_own_curl!()
   run_app(open_ladder, args, self_test;
           on_crash=(e, bt, a) -> begin
