@@ -163,13 +163,13 @@ kept(address) = begin
   end
 end
 
-"Keep `token` as the token of `address`. An empty one takes it away. True when the Keychain took it."
-keep!(address, token) = begin
+"Keep `token` as the token of `address`. An empty one takes it away. True when the Keychain took it. Linux can ask the person to open their keyring, and this waits up to `patience` seconds for that."
+keep!(address, token; patience=60) = begin
   if vault[] !== nothing
     isempty(token) ? delete!(vault[], address) : (vault[][address] = token)
     return true
   end
-  Sys.isapple() || return elsewhere(() -> isempty(token) ? (forget_password!(SERVICE, address); true) : keep_password!(SERVICE, token, address), 60, false)
+  Sys.isapple() || return elsewhere(() -> isempty(token) ? (forget_password!(SERVICE, address); true) : keep_password!(SERVICE, token, address), patience, false)
   isempty(address) && return false
   asking(query -> ccall((:SecItemDelete, SECURITY), Int32, (Ptr{Cvoid},), query), address)
   isempty(token) && return true
@@ -255,7 +255,7 @@ end
 Sign in with the `code` that the store emailed to the address that's pending.
 Ladder keeps the store's token in the Keychain, and the address in a file.
 """
-verify(code) = begin
+verify(code; patience=60) = begin
   address = pending[]
   isempty(address) && throw(StoreError(400, "Run Sign In To Store first, so that the store emails you a code."))
   digits = filter(isdigit, String(code))
@@ -266,7 +266,7 @@ verify(code) = begin
   t = get(said, "token", nothing)
   (t isa AbstractString && !isempty(t)) || throw(StoreError(status, "The store didn't give Ladder a token."))
   given = String(get(said, "email", address))
-  keep!(given, String(t)) || throw(StoreError(0, "$(Sys.isapple() ? "The Keychain" : uppercasefirst(PLACE)) didn't take the store's token."))
+  keep!(given, String(t); patience) || throw(StoreError(0, "$(Sys.isapple() ? "The Keychain" : uppercasefirst(PLACE)) didn't take the store's token."))
   mkpath(home())
   write(account_file(), given * "\n")
   pending[] = ""

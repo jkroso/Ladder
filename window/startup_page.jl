@@ -13,13 +13,14 @@
 @use "./commands" exports...
 @use "./update" => Update
 @use "./store" => Store
+@use "../agent/for_agents" on_main
 @use "../app/env" => AppEnv
 
 export STARTUP, STARTUP_FOLDER, STARTUP_TASK, STARTUP_BUILDING, STARTUP_PENDING, page_commands, startup_text,
        startup_tick!, startup_stanzas, match_startup_stanza, startup_extensions,
        startup_cache_code, add_startup_extension!, ExtensionChoice, KNOWN_EXTENSIONS,
        install_extension!, install_tick!, finish_installed!, INSTALL_TASK, INSTALL_CLONE, extension_news!,
-       extension_choices, sign_in_to_store!, store_code!, sign_out_of_store!, AFTER_SIGN_IN, BUYING, BUY_POLL, BUY_WAIT,
+       extension_choices, sign_in_to_store!, store_code!, sign_out_of_store!, AFTER_SIGN_IN, BUYING, BUY_POLL, BUY_WAIT, KEYRING_ASKS,
        INSTALL_QUEUE
 
 # --- the startup page ------------------------------------------------------------------
@@ -1061,7 +1062,25 @@ add_command!(sign_in_to_store!, title="Sign in to the extension store, to buy ex
 
 "Type the 6-digit code that the store emailed you, to finish signing in"
 store_code!(e, code::String) = begin
-  address = Store.verify(code)
+  KEYRING_ASKS[] || return store_opened!(e, Store.verify(code))
+  news!(:store_sign_in, "", "Signing in to the store…", lasts=KEYRING_WAIT)
+  Threads.@spawn begin
+    said = try Store.verify(code; patience=KEYRING_WAIT) catch err; err end
+    on_main() do
+      said isa Exception ? toast!(:store_sign_in, "Couldn't sign in to the store", trouble(said)) : store_opened!(e, said)
+      redraw_in!(e, 0)
+    end
+  end
+  nothing
+end
+
+"Linux can ask for the password of your keyring before it keeps something, and the window goes on meanwhile. A test can say that it doesn't."
+const KEYRING_ASKS = Ref(!Sys.isapple())
+"Seconds that a sign-in waits for the keyring. Ladder stops asking the keyring a little sooner."
+const KEYRING_WAIT = 310
+
+"Go on with what you signed in for, as `address`"
+store_opened!(e, address) = begin
   news!(:store_sign_in, "", "Signed in to the store as $address.")
   Store.refresh!(now=true)
   next = AFTER_SIGN_IN[]

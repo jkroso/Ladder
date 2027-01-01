@@ -185,6 +185,8 @@ install_setup(dir) = begin
   (e, w, ext_dir)
 end
 
+K.KEYRING_ASKS[] = false   # each sign-in of these tests is done when its call returns, but for the one that says it isn't
+
 @testset "signing in keeps the store's token in the Keychain" begin
   dir = mktempdir()
   w = nothing
@@ -224,7 +226,19 @@ end
     K.sign_out_of_store!(e)
     @test !Store.signed_in() && !haskey(Store.vault[], "sam@example.com") && !isfile(Store.account_file())
     @test s.asked[end][2] == "/api/store/signout" && s.asked[end][4] == "tok-sam@example.com"
+
+    # Where the system can ask the person first, the window goes on while it does, and then says how it went
+    K.KEYRING_ASKS[] = true
+    said() = (t = findfirst(t -> t.key == :store_sign_in, K.TOASTS); t === nothing ? "" : K.TOASTS[t].title * K.TOASTS[t].words)
+    K.sign_in_to_store!(e, "sam@example.com")
+    K.close_palette!(e)
+    @test K.store_code!(e, "999999") === nothing
+    @test frames_until(() -> occursin("isn't the code", said()), w) && !Store.signed_in()
+    K.store_code!(e, "123456")
+    @test frames_until(() -> said() == "Signed in to the store as sam@example.com.", w)
+    @test Store.email() == "sam@example.com"
   finally
+    K.KEYRING_ASKS[] = false
     w === nothing || close(w)
     restore!()
     rm(dir, recursive=true, force=true)
