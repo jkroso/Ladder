@@ -7,6 +7,9 @@
 # rule that a new version must pass is that its signature has the name
 # "test.ladder.update". The app of a real release must have the signature of
 # Ladder's developer.
+#
+# They need a Mac's programs. test/update_elsewhere_test.jl tests the updates of
+# Windows and Linux.
 
 @use Test: @test, @testset
 @use "../window/update" => Update
@@ -53,7 +56,7 @@ release(version; id=NAME, macos="12.0", spoil=app -> nothing) = begin
   zip = joinpath(dir, "Fixture-$version.zip")
   run(`ditto -c -k --keepParent $app $zip`)
   rm(app, recursive=true)
-  "file://" * Update.announce(dir, version, zip; macos)
+  "file://" * first(Update.announce(dir, version, zip; macos))
 end
 
 "An app of `version` that's installed, and its updater, which reads the release at `feed`"

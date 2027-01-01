@@ -34,6 +34,8 @@
 # in `update`. It takes the app's place after Ladder has quit, because a
 # program that's running reads its own files as it goes.
 #
+# Windows and Linux do the same in their own ways: see update_elsewhere.jl.
+#
 # LADDER_UPDATE_FEED gives the app another address for latest.txt, to try an
 # update without a release. The new version must still pass the rule above.
 #
@@ -42,8 +44,11 @@
 
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 @use LibGit2: LibGit2
+@use SHA: sha256
 @use "../app/facts" => Facts
 @use "./store" => Store
+@use "./update_elsewhere" => Elsewhere
+@use "./developer" => Developer
 
 "The GitHub repo whose releases the app looks at. release.jl publishes to it."
 const REPO = Facts.REPO
@@ -68,11 +73,11 @@ mutable struct Updater
   register::String                        # the program that tells macOS about the new app
   auto::Bool                              # look for a newer version, and get it, without being asked
   stage::Symbol                           # :idle, :checking while it asks which version is the newest, or :fetching while it gets one
-  process::Any                            # the program that's checking or fetching
+  process::Any                            # the program that's checking or fetching. On Windows and Linux it's a task.
   newest::Union{Nothing,VersionNumber}    # the newest version there is, once it has asked
   file::String                            # the name of that version's zip file
   sum::String                             # the SHA-256 sum of the zip file
-  needs::VersionNumber                    # the oldest macOS that the newest version runs on
+  needs::VersionNumber                    # the oldest macOS, Windows or glibc that the newest version runs on
   staged::Union{Nothing,VersionNumber}    # the version that waits in `dir` to take the app's place
   looked::Bool                            # `dir` has been read for a version that waited there from the last run
   problem::String                         # why the last check or download failed, or ""
@@ -104,7 +109,7 @@ end
 
 "Where the Ladder app that's running is, and its version. The place is an empty string when Ladder runs from its source."
 running() = begin
-  Sys.isapple() || return ("", v"0")
+  Sys.isapple() || return Elsewhere.running()
   with_pool() do
     bundle = msg(cls("NSBundle"), "mainBundle")
     jstring(msg(bundle, "bundleIdentifier")) == ID || return ("", v"0")
@@ -119,9 +124,13 @@ of the app that's running. It's an empty string for an app that app/build.jl
 built on this Mac, so that a release doesn't take the place of the newer code
 in it. It's an empty string for an app that's signed for one Mac too. The rule
 of such an app names that one build, so no other build passes it.
+
+On Windows and Linux it's the number of the developer who must sign a release,
+and an empty string for an app that isn't from a release.
 """
 rule(u::Updater) = begin
   u.rule === nothing || return u.rule
+  Sys.isapple() || return u.rule = Elsewhere.release_version(u.app) === nothing ? "" : Developer.TEAM
   u.rule = try
     m = match(r"^designated => (.+)$"m, read(pipeline(`/usr/bin/codesign -d -r- $(u.app)`, stderr=devnull), String))
     (m === nothing || startswith(m[1], "cdhash") || built_here(u.app)) ? "" : String(m[1])
@@ -134,54 +143,65 @@ end
 built_here(app) = success(pipeline(`plutil -extract $(Facts.BUILT_HERE_KEY) raw $(joinpath(app, "Contents", "Info.plist"))`, stdout=devnull, stderr=devnull))
 
 "True when Ladder can change the file or folder at `path`"
-writable(path) = Sys.iswindows() ? ccall(:_access, Cint, (Cstring, Cint), path, 2) == 0 : ccall(:access, Cint, (Cstring, Cint), path, 2) == 0
+writable(path) = Sys.iswindows() ? Elsewhere.writes_in(path) : ccall(:access, Cint, (Cstring, Cint), path, 2) == 0
 
 "Why the app can't update itself, or an empty string when it can"
 blocked(u::Updater) = begin
   isempty(u.app) && return "Ladder runs from its source here. Only the Ladder app updates itself."
-  isempty(rule(u)) && return "This copy of Ladder was built on this Mac. Only a copy from Ladder's releases updates itself."
+  isempty(rule(u)) && return "This copy of Ladder was built on this $(Sys.isapple() ? "Mac" : "computer"). Only a copy from Ladder's releases updates itself."
   # macOS runs an app that's still in the folder it was downloaded to from a place that nothing can change
   (writable(u.app) && writable(dirname(u.app))) ||
-    return "Ladder can't change its own files where it is. Move it to your Applications folder, then open it again."
+    return "Ladder can't change its own files where it is. " *
+           (Sys.isapple() ? "Move it to your Applications folder, then open it again." :
+            Sys.iswindows() ? "Move its folder to one of your own, such as your user folder, then open it again." :
+            "Run its install.sh, then open Ladder from your list of apps.")
   ""
 end
 
-"The version of macOS on this Mac, or nothing when Ladder can't tell"
-macos() = try
+"The version of macOS on this Mac, or nothing when Ladder can't tell. For Windows and Linux, see `system_version`."
+macos() = !Sys.isapple() ? Elsewhere.system_version() : try
   m = match(r"<key>ProductVersion</key>\s*<string>([\d.]+)</string>", read("/System/Library/CoreServices/SystemVersion.plist", String))
   m === nothing ? nothing : tryparse(VersionNumber, m[1])
 catch
   nothing
 end
 
-"True when this Mac has the macOS that the newest version needs"
+"True when this computer has the macOS, Windows or glibc that the newest version needs"
 fits(u::Updater) = (has = macos(); has === nothing || has >= u.needs)
 
 """
 What the text of latest.txt names: the version, its zip file, the file's
 SHA-256 sum and the oldest macOS the version runs on. It's nothing when the
 text doesn't name the first three. The file is a name beside latest.txt, never
-a path or an address.
+a path or an address. `system` is a system other than the Mac. When a release
+has nothing for it, the version is 0, so there's nothing newer.
 """
-parse_feed(text) = begin
+parse_feed(text, system=Sys.isapple() ? "" : Elsewhere.SYSTEM) = begin
   named = Dict{String,String}()
   for line in split(text, '\n')
     parts = split(strip(line), '=', limit=2)
     length(parts) == 2 && (named[parts[1]] = parts[2])
   end
   version = tryparse(VersionNumber, get(named, "version", ""))
-  file, sum = get(named, "file", ""), lowercase(get(named, "sha256", ""))
+  file, sum, needs = get(named, "file", ""), get(named, "sha256", ""), get(named, "macos", "")
+  if !isempty(system)
+    own = split(get(named, system, ""))
+    isempty(own) && version !== nothing && return (v"0", "", "", v"0")
+    length(own) >= 2 || return nothing
+    file, sum, needs = own[1], own[2], get(own, 3, "")
+  end
+  sum = lowercase(sum)
   # The version is written the way Julia writes it, since the new app's own version is compared with these words
   (version === nothing || string(version) != named["version"]) && return nothing
   (occursin(r"^[\w\-][\w.\-]*$", file) && occursin(r"^[0-9a-f]{64}$", sum)) || return nothing
-  (version, String(file), String(sum), something(tryparse(VersionNumber, get(named, "macos", "")), v"0"))
+  (version, String(file), String(sum), something(tryparse(VersionNumber, needs), v"0"))
 end
 
 changed!(u::Updater) = (u.changed += 1; u)
 feed_file(u::Updater) = joinpath(u.dir, LATEST)
 problem_file(u::Updater) = joinpath(u.dir, "problem")
 "Where the new version waits"
-staged_app(u::Updater) = joinpath(u.dir, "staged.app")
+staged_app(u::Updater) = joinpath(u.dir, Sys.isapple() ? "staged.app" : "staged")
 ready_file(u::Updater) = joinpath(u.dir, "ready")
 
 """
@@ -190,7 +210,7 @@ left of an update that stopped half way, or of one that's now the app, goes.
 """
 look!(u::Updater) = begin
   u.looked = true
-  version = isfile(ready_file(u)) ? tryparse(VersionNumber, strip(read(ready_file(u), String))) : nothing
+  version = isfile(ready_file(u)) ? tryparse(VersionNumber, strip(readline(ready_file(u)))) : nothing
   if version !== nothing && version > u.version && isdir(staged_app(u))
     u.staged = version
     return changed!(u)
@@ -207,7 +227,8 @@ check!(u::Updater) = begin
   try
     mkpath(u.dir)
     rm(feed_file(u), force=true)
-    u.process = run(pipeline(`/usr/bin/curl -fsSL --max-time 30 -o $(feed_file(u)) $(u.feed)`, stdout=devnull, stderr=devnull), wait=false)
+    u.process = Sys.isapple() ? run(pipeline(`/usr/bin/curl -fsSL --max-time 30 -o $(feed_file(u)) $(u.feed)`, stdout=devnull, stderr=devnull), wait=false) :
+      (let (feed, file, rule) = (u.feed, feed_file(u), rule(u)); in_background(() -> Elsewhere.get_feed(feed, file, rule)) end)
     u.stage = :checking
   catch
     failed!(u, "Ladder couldn't look for a newer version.")
@@ -215,14 +236,20 @@ check!(u::Updater) = begin
   changed!(u)
 end
 
+# A check or a download is a program on a Mac, and a task elsewhere. What went wrong in a task is the words that it threw.
+in_background(f) = Threads.@spawn try f() catch e; e isa ErrorException ? e.msg : "" end
+ended(job) = job isa Task ? istaskdone(job) : process_exited(job)
+went_well(job) = job isa Task ? !(fetch(job) isa String || fetch(job) === false) : success(job)
+wrong(job) = job isa Task && fetch(job) isa String ? fetch(job) : ""
+
 "Note that a check or a download failed, and why. Ladder tries again in an hour."
 failed!(u::Updater, why) = (u.stage = :idle; u.problem = why; u.next = time() + RETRY; changed!(u))
 
 "Take the answer to `check!`. With `auto`, start to get the version it names if that one is newer."
 checked!(u::Updater) = begin
-  named = success(u.process) && isfile(feed_file(u)) ? parse_feed(read(feed_file(u), String)) : nothing
+  named = went_well(u.process) && isfile(feed_file(u)) ? parse_feed(read(feed_file(u), String)) : nothing
   rm(feed_file(u), force=true)
-  named === nothing && return failed!(u, "Ladder couldn't look for a newer version.")
+  named === nothing && return failed!(u, isempty(wrong(u.process)) ? "Ladder couldn't look for a newer version." : wrong(u.process))
   u.stage = :idle
   u.newest, u.file, u.sum, u.needs = named
   u.next = time() + EVERY
@@ -232,17 +259,27 @@ end
 
 """
 Write latest.txt into `dir` for the release of `version`, whose zip file is
-`zip`. `macos` is the oldest macOS that the version runs on. It returns the
-path of latest.txt. release.jl calls this.
+`zip`. `macos` is the oldest macOS that the version runs on. `others` has the
+file for each other system, like `"windows" => "build/Ladder-Windows-1.2.0.zip"`.
+Those systems also need latest.sig, which `sign` makes: a function of the path
+of latest.txt. It returns the paths of the files that it wrote. release.jl
+calls this.
 """
-announce(dir, version, zip; macos=Facts.MIN_MACOS) = begin
-  sum = first(split(readchomp(`/usr/bin/shasum -a 256 $zip`)))
-  text = "version=$version\nfile=$(basename(zip))\nsha256=$sum\nmacos=$macos\n"
-  parse_feed(text) === nothing && error("Ladder can't read a latest.txt for version $version and the file $(basename(zip)). ",
-                                        "Write the version like 1.2.0, and give the file a name of letters, digits, dots and dashes.")
+announce(dir, version, zip; macos=Facts.MIN_MACOS, others=Pair{String,String}[], sign=nothing) = begin
+  sum(path) = bytes2hex(open(sha256, path))
+  text = "version=$version\nfile=$(basename(zip))\nsha256=$(sum(zip))\nmacos=$macos\n"
+  for (system, path) in others
+    text *= "$system=$(basename(path)) $(sum(path)) $(startswith(system, "windows") ? Facts.MIN_WINDOWS : Facts.MIN_GLIBC)\n"
+  end
+  any(system -> parse_feed(text, system) === nothing, ["", first.(others)...]) &&
+    error("Ladder can't read a latest.txt for version $version and the files $(join(basename.([zip, last.(others)...]), ", ", " and ")). ",
+          "Write the version like 1.2.0, and give each file a name of letters, digits, dots and dashes.")
   file = joinpath(dir, LATEST)
   write(file, text)
-  file
+  sign === nothing && return [file]
+  signature = joinpath(dir, Elsewhere.SIGNATURE)
+  write(signature, sign(file))
+  [file, signature]
 end
 
 "True when the newest version is newer than the app, runs on this Mac and doesn't wait in `dir` already"
@@ -277,9 +314,13 @@ fetch!(u::Updater) = begin
   u.staged = nothing   # the download takes the place of a version that waits
   try
     mkpath(u.dir)
-    url = u.feed[1:findlast('/', u.feed)] * u.file
-    cmd = `/bin/sh -c $FETCH sh $url $(u.sum) $(u.dir) $(string(u.newest)) $(rule(u))`
-    u.process = run(pipeline(cmd, stdout=devnull, stderr=problem_file(u)), wait=false)
+    url = Elsewhere.beside(u.feed, u.file)
+    if Sys.isapple()
+      cmd = `/bin/sh -c $FETCH sh $url $(u.sum) $(u.dir) $(string(u.newest)) $(rule(u))`
+      u.process = run(pipeline(cmd, stdout=devnull, stderr=problem_file(u)), wait=false)
+    else
+      u.process = let (sum, dir, version) = (u.sum, u.dir, u.newest); in_background(() -> Elsewhere.get_release(url, sum, dir, version)) end
+    end
     u.stage = :fetching
   catch
     failed!(u, "Ladder couldn't get version $(u.newest).")
@@ -291,7 +332,8 @@ end
 fetched!(u::Updater) = begin
   said = isfile(problem_file(u)) ? split(strip(read(problem_file(u), String)), '\n', keepempty=false) : SubString{String}[]
   rm(problem_file(u), force=true)
-  success(u.process) || return failed!(u, isempty(said) ? "Ladder couldn't get version $(u.newest)." : String(last(said)))
+  isempty(said) && !isempty(wrong(u.process)) && (said = [wrong(u.process)])
+  went_well(u.process) || return failed!(u, isempty(said) ? "Ladder couldn't get version $(u.newest)." : String(last(said)))
   u.stage = :idle
   u.staged = u.newest
   changed!(u)
@@ -307,9 +349,9 @@ tick!(u::Updater) = begin
   isempty(blocked(u)) || return Inf
   u.looked || look!(u)
   if u.stage == :checking
-    process_exited(u.process) && checked!(u)
+    ended(u.process) && checked!(u)
   elseif u.stage == :fetching
-    process_exited(u.process) && fetched!(u)
+    ended(u.process) && fetched!(u)
   elseif u.auto && time() >= u.next
     check!(u)
   end
@@ -320,7 +362,7 @@ end
 Take the end of a download that no frame has seen yet. A quit can come in the
 second after the download ends, and the new version is ready then.
 """
-settle!(u::Updater) = (u.stage == :fetching && process_exited(u.process) && fetched!(u); u)
+settle!(u::Updater) = (u.stage == :fetching && ended(u.process) && fetched!(u); u)
 
 "Wait until the check or the download that's running has ended, and take its answer. For a script or a test."
 finish!(u::Updater) = begin
@@ -342,7 +384,7 @@ says(u::Updater) = begin
   isempty(u.problem) || return u.problem * (u.auto ? " Ladder tries again in an hour." : "")
   u.newest === nothing && return "This is Ladder $(u.version)."
   u.newest <= u.version && return "This is Ladder $(u.version), the newest version."
-  fits(u) || return "Ladder $(u.newest) needs macOS $(u.needs.major).$(u.needs.minor) or later. This is Ladder $(u.version)."
+  fits(u) || return "Ladder $(u.newest) needs $(Sys.isapple() ? "macOS $(u.needs.major).$(u.needs.minor) or later" : Elsewhere.needs_words(u.needs)). This is Ladder $(u.version)."
   "Ladder $(u.newest) is out. This is Ladder $(u.version)."
 end
 
@@ -419,6 +461,11 @@ quit!(u::Updater) = begin
   settle!(u)
   (u.staged !== nothing && (u.auto || u.again) && isempty(blocked(u))) || return false
   try
+    if !Sys.isapple()
+      Elsewhere.whole(u.dir) || (rm(u.dir, recursive=true, force=true); return false)   # the next run gets it again
+      Elsewhere.start_swap!(u.app, u.dir, getpid(), u.again)
+      return true
+    end
     run(pipeline(detach(install(u, getpid())), stdin=devnull, stdout=devnull, stderr=devnull), wait=false)
     true
   catch
@@ -828,6 +875,7 @@ program that does that. It's true when it started the program.
 reopen!(x::Extensions) = begin
   (x.again && isempty(blocked(x))) || return false
   try
+    Sys.isapple() || return Elsewhere.start_again!(x.app, getpid())
     run(pipeline(detach(`/bin/sh -c $REOPEN sh $(getpid()) $(x.app)`), stdin=devnull, stdout=devnull, stderr=devnull), wait=false)
     true
   catch

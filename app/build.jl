@@ -39,6 +39,13 @@ using Kip
 
 include("bundle.jl")
 
+"The file that says that an app for Windows or Linux is a release, and of which version: see window/update_elsewhere.jl"
+release_mark(version) = begin
+  file = joinpath(mktempdir(), "release")
+  write(file, "$version\n")
+  joinpath("Resources", "release") => file
+end
+
 "The oldest Julia that builds the app: see the top of this file"
 const LEAST_JULIA = v"1.15.0-"
 
@@ -89,8 +96,8 @@ function build_ladder(; install::Bool=false,
     threads="4,1",
     icon=Facts.ICON_FILE,
     helpers=helpers,
-    # A Mac has a PDF engine of its own
-    parts=Sys.isapple() ? Pair{String,String}[] : PdfiumFiles.app_files(),
+    # A Mac has a PDF engine of its own. The mark of a release says to update.jl that this copy updates itself: on a Mac, Info.plist does.
+    parts=Sys.isapple() ? Pair{String,String}[] : [PdfiumFiles.app_files(); releasing ? [release_mark(version)] : Pair{String,String}[]],
     releasing=releasing,
     signer=signer,
     packages=packages,

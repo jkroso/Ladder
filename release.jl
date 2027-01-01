@@ -11,10 +11,12 @@
 #
 # The version comes from the VERSION file. Change it before each release.
 #
-# A release has two files: the zip file, and latest.txt, which names the version
-# and the zip file. Each copy of the app reads latest.txt to see if it's the
-# newest version, and updates itself from the zip file if not. update.jl says
-# how. The release goes to the GitHub repo that update.jl names as `REPO`, which
+# A release has the zip file, and latest.txt, which names the version and the
+# files of each system. Each copy of the app reads latest.txt to see if it's the
+# newest version, and updates itself from the file for its system if not.
+# update.jl says how. With an app for Windows or Linux, the release has
+# latest.sig too: the signature of latest.txt, which codesign makes with your
+# Developer ID certificate. Those systems can't read the signature of an app. The release goes to the GitHub repo that update.jl names as `REPO`, which
 # must be public, since the app reads it without an account.
 #
 # It builds the app, signs it with your Developer ID certificate, and sends it
@@ -41,6 +43,7 @@
 using Kip
 @use "./app/facts" => Facts
 @use "./window/update" => Update
+@use "./window/developer" => Developer
 include("app/build.jl")   # defines `Build` (with `Build.Bundle` and `Build.build_ladder`)
 
 "Run `cmd` in Ladder's folder and give back what it prints"
@@ -56,7 +59,7 @@ install_notes(zip, windows, linux) = begin
     push!(lines, "- **Linux, $(occursin("ARM", basename(f)) ? "with an ARM processor" : "with an Intel or AMD processor")**: run `tar xzf $(basename(f))`, then `Ladder/install.sh`. " *
                  "It needs Ubuntu 22.04, Debian 12, Fedora 36 or a later one.")
   end
-  isempty(windows) && isempty(linux) || push!(lines, "\nOn Windows and Linux, get the new file from this page when there's a newer version.")
+  isempty(windows) && isempty(linux) || push!(lines, "\nLadder updates itself on each system. Versions 0.13.0 and older don't on Windows and Linux, so install this one over them.")
   "## Install\n\n" * join(lines, "\n") * "\n"
 end
 
@@ -113,8 +116,15 @@ function release(; publish::Bool=false,
   pack()
   run(`spctl --assess --type execute --verbose $app`)
   # latest.txt names this version and the zip file, for the copies of the app that look for a newer version
-  latest = Update.announce(Facts.BUILD_DIR, version, zip,
-                           macos=readchomp(`plutil -extract LSMinimumSystemVersion raw $(joinpath(app, "Contents", "Info.plist"))`))
+  others = Pair{String,String}[]
+  isempty(windows) || push!(others, "windows" => windows)
+  foreach(f -> push!(others, (occursin("ARM", basename(f)) ? "linux-arm" : "linux") => f), linux)
+  latest = Update.announce(Facts.BUILD_DIR, version, zip; others,
+                           macos=readchomp(`plutil -extract LSMinimumSystemVersion raw $(joinpath(app, "Contents", "Info.plist"))`),
+                           sign=isempty(others) ? nothing : path -> Developer.sign(path, signer))
+  # A copy of the app on Windows or Linux leaves a release alone when it can't read the signature
+  isempty(others) || Developer.signed(read(latest[1]), read(latest[2], String)) ||
+    error("Ladder can't read the signature of latest.txt. Is $signer the certificate of the team $(Developer.TEAM)?")
   println("\n", zip, " is ready.")
 
   if publish
@@ -125,7 +135,7 @@ function release(; publish::Bool=false,
     title = "$(Facts.APP_NAME) $version"
     notes = ours ? `--generate-notes --notes $(install_notes(zip, windows, linux))` : `--notes $(install_notes(zip, windows, linux))`
     # GitHub shows the release only once all files are there, so latest.txt never names a file that isn't
-    assets = filter(!isempty, [zip, latest, windows, linux...])
+    assets = filter(!isempty, [zip, latest..., windows, linux...])
     run(`gh release create $tag $assets --repo $repo --title $title $notes`)
     println("Published ", tag, " on github.com/", repo, ". Each copy of the app gets it within a day.")
   else
