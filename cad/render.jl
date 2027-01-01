@@ -315,7 +315,7 @@ start(path::AbstractString; bodies=String[], changes=Dict{String,String}(), view
   had = kept ? cached(path, j.bodies, j.changes, j.view, j.size, j.samples; lights=ls, studio=st, zoom=j.zoom) : nothing
   had === nothing || (j.out = had; return finish!(j))
   Engines.available() ||
-    return fail!(j, "SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design.")
+    return fail!(j, Engines.none_here("Ladder uses the program inside SolidCraft.app to open a design."))
   mkpath(folder())
   # SolidCraft wrote these bodies for an earlier picture, from another place
   isfile(j.model) && return (j.stage = :waiting; tick!(j))

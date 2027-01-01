@@ -3385,6 +3385,8 @@ function _clip_menu(v::VideoView, c::Cuts.Clip)::Vector{Pair{String,Any}}
     Pair{String,Any}["Transcribing…" => nothing]
   elseif haskey(v.transcripts.cache, p) || haskey(v.transcripts.cache, c.src)
     Pair{String,Any}["Show Transcript" => show_words!]
+  elseif !Sys.isapple()
+    Pair{String,Any}[]
   else
     Pair{String,Any}["Transcribe" => () -> transcribe_media!(v, c.src)]
   end
@@ -4540,8 +4542,9 @@ function describe_transcript_panel(v::VideoView)
   # How far a transcription has got, and what came of it, is in its toast (see `toast_transcript!`)
   if isempty(phrases)
     return Column(width(grow=grow), child_gap=8px, Alignment.Start,
-      Text("No transcript yet. To write out what is said in a video or a sound, right-click its clip in the timeline and choose Transcribe. " *
-           "Then a click on × beside a phrase cuts it out.",
+      Text(Sys.isapple() ? "No transcript yet. To write out what is said in a video or a sound, right-click its clip in the timeline and choose Transcribe. " *
+                           "Then a click on × beside a phrase cuts it out." :
+                           "No transcript. macOS is what writes out what's said in a video or a sound, so Ladder does that only on a Mac.",
            size=11.5px, color=t.dim, wrap=WrapMode.words))
   end
 

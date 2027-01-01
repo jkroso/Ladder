@@ -618,6 +618,50 @@ end
 const OWN_KEYS = ("⌃⇧-" => "Alt+→", "⌃-" => "Alt+←", "⌘⌥←" => "Alt+←", "⌘⌥→" => "Alt+→", "⌘←" => "Home", "⌘→" => "End",
                   "⌥←" => "Ctrl+←", "⌥→" => "Ctrl+→", "⌥⌫" => "Ctrl+Backspace", "⌥Tab" => "Ctrl+Tab", "your Mac" => "your computer")
 
+# What Ladder's own pages say of the Mac's dictionary, notifications, sounds and Keychain, and what's so on this system
+const OWN_SENTENCES = (
+  "the Mac's dictionary" => "your dictionary",
+  "Ladder shows a notification at the top right of the screen" => Sys.iswindows() ? "Ladder shows a notification at the bottom right of the screen" : "Ladder shows a notification",
+  "- Mac default is the sound that your Mac plays for most apps' notifications." =>
+    Sys.iswindows() ? "- Windows default is the sound that Windows plays for most apps' notifications." : "- System default is the sound that your desktop's sound theme has for a new message.",
+  "put its file in the Sounds folder of your Library: `~/Library/Sounds`. An AIFF, CAF or WAV file can be a choice." =>
+    Sys.iswindows() ? "put its WAV file in the folder `%LOCALAPPDATA%\\Ladder\\Sounds`." : "put its file in the folder `~/.local/share/sounds`. An OGG or WAV file can be a choice.",
+  "The Mac can turn off Ladder's notifications, or their sounds, for all kinds. In System Settings, click Notifications, then Ladder. Focus and Do Not Disturb also silence them." =>
+    Sys.iswindows() ? "Windows can turn off Ladder's notifications, or their sounds, for all kinds. In Settings, click System, then Notifications, then Ladder. Do Not Disturb also silences them." :
+                      "Your desktop can turn off Ladder's notifications for all kinds, in the Notifications part of its settings. Its Do Not Disturb also silences them.",
+  "The alert sound is the one that you chose in the Sound settings of your Mac." =>
+    Sys.iswindows() ? "The alert sound is the one that Windows has for Default Beep, in the Sound settings." : "The alert sound is the bell of your desktop's sound theme.",
+  "Put the Ladder app in your Applications folder, then come back to this page." =>
+    Sys.iswindows() ? "Run Install.cmd in Ladder's folder, then come back to this page." : "Run install.sh in Ladder's folder, then come back to this page.",
+  "The default app is the one that opens a Markdown file when you double-click it in the Finder. macOS asks you to confirm the change." =>
+    "The default app is the one that opens a Markdown file when you double-click it." *
+    (Sys.iswindows() ? " The button opens the settings of Windows, where you choose Ladder for .md files." : ""),
+  "**Open in Maps** opens the Maps app at the place. The address under the map is the one that Apple has for the place." =>
+    "Ladder gets its maps from macOS, so the map itself shows only on a Mac. **Open in Maps** shows the place in your browser.",
+  "Install it with `brew install typst`." => Sys.iswindows() ? "Install it with `winget install --id Typst.Typst`." :
+    "Install it with your system's packages, or get it from [Typst's releases](https://github.com/typst/typst/releases).",
+  "It needs ffmpeg: `brew install ffmpeg`." => Sys.iswindows() ? "It uses your own ffmpeg, or the one that comes with Ladder." :
+    "It uses your own ffmpeg, or the one that comes with Ladder. That one writes an .mp4 file as VP9, which web browsers and VLC play. Yours writes H.264, which plays everywhere.",
+  "macOS plays the files, so the players take what QuickTime takes: MP3, M4A, WAV, AIFF and FLAC sound, and MP4 and MOV video." =>
+    "They take most kinds of sound and video, like MP3, M4A, WAV, OGG and FLAC, and MP4, MOV, WebM and MKV.",
+  " The first time, macOS asks whether Ladder may use the microphone." => "",
+  "The first time a recorder starts, macOS asks whether the app may use the microphone. The" => "The",
+  "To read what was said in the video, move the mouse over it, and click the button under the one that makes it fill the window. The first time, macOS writes down what's said in the file. A line that plays part of a file shows what was said in that part. A button in the drop-down copies the words." =>
+    "On a Mac, Ladder can also write down what's said in the video.",
+  "Right-click a clip and choose Transcribe, and macOS writes down what's said in it. Show Transcript, in the same menu, lists the phrases with their times." =>
+    "On a Mac, Ladder can write down what's said in a clip. In a video that has such a transcript, right-click the clip and choose Show Transcript to list the phrases with their times.",
+  "Move the mouse over the player and click the button beside its top right corner, and macOS writes down what's said in the file. While macOS works, a note under the player says how far it has got. The words go into a paragraph under the player, and you can change them as you would any text. macOS does this on your Mac, so the sound stays there. It needs macOS 26 or later." =>
+    "On a Mac, Ladder can also write down what's said in the file.",
+  "the version of your macOS" => Sys.iswindows() ? "the version of your Windows" : "the name of your system",
+  "Ladder's layout is its own: macOS doesn't let another app move the icons of the Mac's desktop, so those stay where they are." =>
+    "Ladder's layout is its own, so the icons of your computer's own desktop stay where they are.",
+  "With the Mac's appearance on Auto, that's at night. " => "",
+  "Ladder renders it on the Mac's graphics card, with" => "Ladder renders it on the graphics card of a Mac, so on this computer the block only says so. A render has",
+  "or in the Mac's app for it" => "or in your usual app for it",
+  "The Mac's print panel shows the page as it's drawn for paper." => "The page opens as a PDF file in the app that you read those with, and that app prints it.",
+  "on this Mac" => "on this computer",
+  "your Keychain" => Sys.iswindows() ? "Credential Manager" : "your keyring", "the Keychain" => Sys.iswindows() ? "Credential Manager" : "the keyring")
+
 """
 The text of one of Ladder's own pages, with the keys, the Finder and the Trash
 as Windows and Linux know them when it isn't a Mac. A sign with the full stop
@@ -625,6 +669,7 @@ or the comma of a sentence after it is a key by itself: "hold ⌘, and click".
 """
 page_words(text::AbstractString) = begin
   Sys.isapple() && return text
+  text = replace(text, OWN_SENTENCES...)
   text = replace(text, OWN_KEYS...)
   text = replace(text, r"(?<=[Hh]old )[⌘⌥⇧⌃](?=[,.])|(?<![⌘⌥⇧⌃])[⌘⌥⇧⌃](?=\.(\s|$))"m => m -> m == "⌥" ? "Alt" : m == "⇧" ? "Shift" : "Ctrl")
   key_tip(text)

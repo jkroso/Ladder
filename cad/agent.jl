@@ -140,7 +140,7 @@ looks() = (f = Offer.LOOKS[]; mkpath(f === nothing ? joinpath(tempdir(), "Ladder
 engine!(d::Held) = begin
   e = d.engine
   (e === nothing || !isempty(e.stopped)) || return e
-  Engines.available() || error("SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design.")
+  Engines.available() || error(Engines.none_here("Ladder uses the program inside SolidCraft.app to open a design."))
   isdir(dirname(d.path)) || error("There's no folder $(dirname(d.path)) for the design.")
   d.read = mtime(d.path)
   d.engine = Engines.start(d.path, rooms=[looks()])

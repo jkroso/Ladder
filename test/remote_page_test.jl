@@ -477,7 +477,8 @@ end
   @test e.popup == :none && address() == "https://example.com/prices.md"
   # ... and the line is selected with ⌘⇧L now
   keys = K.keys_now(e).of
-  @test K.caps(first(keys[:navigate])) == "⌘L" && K.caps(first(keys[:select_line])) == "⌘⇧L"
+  @test K.caps(first(keys[:navigate])) == (Sys.isapple() ? "⌘L" : "Ctrl+L")
+  @test K.caps(first(keys[:select_line])) == (Sys.isapple() ? "⌘⇧L" : "Ctrl+Shift+L")
   # Letters that are no address list the commands as they always do
   key(Keys.p, CMD, Keys.shft)
   typed("theme")

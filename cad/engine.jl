@@ -51,6 +51,8 @@ program() = begin
 end
 
 available() = program() !== nothing
+"What a page says when there's no SolidCraft. `uses` says what Ladder uses it for."
+none_here(uses="") = Sys.isapple() ? rstrip("SolidCraft isn't installed on this Mac. $uses") : "Ladder needs SolidCraft for this, and SolidCraft runs only on a Mac."
 
 # --- warm headless HTTP server pool ---------------------------------------------------------
 
@@ -461,7 +463,7 @@ to `dirname(path)` and `rooms` when HTTP mode isn't available).
 """
 start(path::AbstractString; rooms=String[], sandbox::Union{Nothing,AbstractString}=nothing) = begin
   cli = program()
-  cli === nothing && error("SolidCraft isn't installed on this Mac.")
+  cli === nothing && error(none_here())
   full = abspath(path)
   scope = sandbox === nothing ? "" : abspath(sandbox)
   srv = acquire_server(cli, scope)

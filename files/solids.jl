@@ -81,7 +81,7 @@ solid_state(path) = begin
   # The file changed while it was being converted, so that conversion is no use
   j !== nothing && j.out != out && (stop!(j); j = nothing)
   if j === nothing
-    program() === nothing && return SolidModel("", 0, "Ladder shows a STEP or IGES file with SolidCraft, which isn't on this Mac.", false)
+    program() === nothing && return SolidModel("", 0, Sys.isapple() ? "Ladder shows a STEP or IGES file with SolidCraft, which isn't on this Mac." : "Ladder shows a STEP or IGES file with SolidCraft, which runs only on a Mac.", false)
     j = JOBS[path] = Job(path, out, nothing, 0.0, "")
   end
   pump!()

@@ -581,7 +581,7 @@ drawing. `changes` gives the design's parameters other values first, as
 start(path::AbstractString; drawing::AbstractString="", sheet::AbstractString="", changes=Dict{String,String}()) = begin
   j = Job(String(path), isfile(path) ? mtime(path) : 0.0, nothing, nothing, "", "", "", "", String[], View[], true, false)
   Engines.available() ||
-    return fail!(j, "SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to draw a design.")
+    return fail!(j, Engines.none_here("Ladder uses the program inside SolidCraft.app to draw a design."))
   isfile(path) || return fail!(j, "$(basename(path)) isn't there.")
   e = try
     j.engine = Engines.start(path)

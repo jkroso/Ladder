@@ -206,7 +206,7 @@ open_design(path::AbstractString; changes=Dict{String,String}(), sandbox::Union{
   m.origin_hidden = origin_hidden(path)
   cli = Engines.program()
   if cli === nothing
-    m.problem = "SolidCraft isn't installed on this Mac. Ladder uses the program inside SolidCraft.app to open a design."
+    m.problem = Engines.none_here("Ladder uses the program inside SolidCraft.app to open a design.")
     return m
   end
   m.room = sandbox === nothing ? mktempdir() : mktempdir(sandbox)

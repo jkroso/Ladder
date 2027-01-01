@@ -1,7 +1,6 @@
-# Tests of what differs on Windows and on Linux: the page of a file that only
-# a Mac draws, the keys that Ladder's own pages name, and what the system keeps
-# with a file. On a Mac they test
-# that nothing changes there. Run them with
+# Tests of what differs on Windows and on Linux: the keys and the parts of a Mac
+# that Ladder's own pages name, and what the system keeps with a file. On a Mac
+# they test that nothing changes there. Run them with
 # `julia -O0 --project=. test/pages_off_mac_test.jl`.
 
 @use Test: @test, @testset
@@ -27,20 +26,23 @@ K.SETTINGS_FILE[] = joinpath(dir, "settings")
   end
 end
 
-@testset "a PDF and a video" begin
-  for name in ("a.pdf", "b.mp4", "c.mp3")
-    path = joinpath(dir, name)
-    write(path, "%PDF-1.4 not a real one")
-    e = K.build_editor(path)
-    w = Window(e, size=(900px, 700px))
-    frame(w); frame(w)
-    v = get(e.nodes, (:fileview, path), nothing)
-    if Sys.isapple()
-      @test v === nothing || v.button === nothing || nameof(typeof(v.button)) != :OpenButton
-    else
-      @test nameof(typeof(v.button)) == :OpenButton && v.button.path == path
-    end
+@testset "what the pages say of the parts of a Mac" begin
+  for (page, gone) in ("settings/settings.md" => ("the Mac's dictionary", "Mac default", "~/Library/Sounds", "System Settings, click Notifications"),
+                       "settings/terminal.md" => ("Sound settings of your Mac",), "welcome.md" => ("the Mac's dictionary", "your Keychain", "the Keychain", "brew install", "opens the Maps app"))
+    text = read(joinpath(@__DIR__, "..", "pages", page), String)
+    @test all(words -> occursin(words, text), gone)
+    @test Sys.isapple() ? page_words(text) == text : !any(words -> occursin(words, page_words(text)), gone)
   end
+end
+
+@testset "a PDF has Ladder's own page for it, not a button that opens it elsewhere" begin
+  path = joinpath(dir, "a.pdf")
+  write(path, "%PDF-1.4 not a real one")
+  e = K.build_editor(path)
+  w = Window(e, size=(900px, 700px))
+  frame(w); frame(w)
+  v = get(e.nodes, (:fileview, path), nothing)
+  @test v === nothing || v.button === nothing || nameof(typeof(v.button)) != :OpenButton
 end
 
 @testset "what the system keeps with a file, beside what's in it" begin

@@ -146,7 +146,7 @@ run_program!(v::ScriptBlock, e) = begin
   isempty(strip(v.code)) && return v
   v.next === nothing || return v
   if !Engines.available()
-    v.fault, v.line = "SolidCraft isn't installed on this Mac. A solidcraft block runs its program in the program inside SolidCraft.app.", 0
+    v.fault, v.line = Engines.none_here("A solidcraft block runs its program in the program inside SolidCraft.app."), 0
     return v
   end
   values = page_numbers(v, e)
