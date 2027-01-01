@@ -124,20 +124,35 @@ static void quiet_streams(void) {
   }
 }
 
-int main(int argc, char *argv[]) {
+// Words from Windows, as Julia reads them. What `main` gets has lost each letter that the system's old code page lacks.
+static char *utf8(const wchar_t *words) {
+  int size = WideCharToMultiByte(CP_UTF8, 0, words, -1, NULL, 0, NULL, NULL);
+  char *text = calloc(size + 1, 1);
+  WideCharToMultiByte(CP_UTF8, 0, words, -1, text, size, NULL, NULL);
+  return text;
+}
+
+int main(void) {
+  int argc = 0;
+  wchar_t **given = CommandLineToArgvW(GetCommandLineW(), &argc);
+  if (!given) return 1;
+  char **argv = calloc(argc + 1, sizeof(char *));
+  for (int i = 0; i < argc; i++) argv[i] = utf8(given[i]);
   if (argc == 3 && strcmp(argv[1], "--join") == 0) return join(argv[2]);
   quiet_console();
   quiet_streams();
-  char exe[MAX_PATH], image[MAX_PATH];
-  DWORD len = GetModuleFileNameA(NULL, exe, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) {
+  static wchar_t place[32768];   // the longest path that Windows has
+  DWORD len = GetModuleFileNameW(NULL, place, 32768);
+  if (len == 0 || len >= 32768) {
     fprintf(stderr, "%s: can't find its own place\n", argv[0]);
     return 1;
   }
+  char *exe = utf8(place);
   char *slash = strrchr(exe, '\\');
-  if (!slash) slash = strrchr(exe, '/');
   if (slash) *slash = '\0';
-  snprintf(image, sizeof image, "%s\\" IMAGE, exe);
+  size_t size = strlen(exe) + sizeof IMAGE + 2;
+  char *image = malloc(size);
+  snprintf(image, size, "%s\\" IMAGE, exe);
   return start(argc, argv, image);
 }
 #else

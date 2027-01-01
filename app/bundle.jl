@@ -448,6 +448,22 @@ write_installer!(contents, name, program) = begin
   nothing
 end
 
+"""
+What `ladder.exe` tells Windows about itself: names of files that it gives to
+Windows are in UTF-8. Without this, a C library such as Fontconfig can't open a
+file in a folder like C:\\Users\\José. Windows has it since version 1903.
+"""
+const WINDOWS_MANIFEST = """
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application>
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+"""
+
 "Build the Windows GUI starter (`bin/<program>.exe`) and copy Julia's cache-compilation tools"
 windows_starter!(contents, program, threads; icon=nothing) = begin
   bindir = joinpath(contents, "bin")
@@ -458,10 +474,13 @@ windows_starter!(contents, program, threads; icon=nothing) = begin
   res_args = String[]
   tmp = mktempdir()
   try
-    if icon !== nothing && isfile(icon) && isfile(windres)
+    if isfile(windres)
       rc = joinpath(tmp, "app.rc")
       res = joinpath(tmp, "app.res")
-      write(rc, "1 ICON \"$(replace(abspath(icon), '\\' => '/'))\"\n")
+      manifest = joinpath(tmp, "app.manifest")
+      write(manifest, WINDOWS_MANIFEST)
+      quoted(path) = "\"$(replace(abspath(path), '\\' => '/'))\""
+      write(rc, "1 24 $(quoted(manifest))\n", icon !== nothing && isfile(icon) ? "1 ICON $(quoted(icon))\n" : "")
       run(`$windres $rc -O coff -o $res`)
       push!(res_args, res)
     end

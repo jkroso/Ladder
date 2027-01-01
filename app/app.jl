@@ -326,8 +326,8 @@ unpack(dir) = begin
     tarball = res === nothing ? "" : joinpath(res, "sources.tar.gz")
     if isfile(tarball)
       mkpath(repos)
-      tar = tar_program()
-      run(`$tar -xzf $tarball -C $repos`)
+      # It gets no path, as the tar of Windows can't read one with letters that the system's old code page lacks
+      run(pipeline(Cmd(`$(tar_program()) -xzf -`, dir=repos), stdin=tarball))
     else
       for (old, at) in source_map
         put_bytes(joinpath(repos, at), read(old))

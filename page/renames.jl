@@ -318,10 +318,11 @@ trash(path) = begin
   if Sys.iswindows()
     try
       ispath(path) || return false
-      abs = replace(abspath(path), "'" => "''")
       method = isdir(path) ? "DeleteDirectory" : "DeleteFile"
-      script = "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::$method('$abs', 'OnlyErrorDialogs', 'SendToRecycleBin')"
-      success(pipeline(`powershell -NoProfile -NonInteractive -Command $script`, stdout=devnull, stderr=devnull)) && !ispath(path)
+      # The path isn't in the script, as PowerShell would read a quote in it, curly ones too, as the end of the path
+      script = "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::$method(\$env:LADDER_TRASH, 'OnlyErrorDialogs', 'SendToRecycleBin')"
+      cmd = addenv(`powershell -NoProfile -NonInteractive -Command $script`, "LADDER_TRASH" => abspath(path))
+      success(pipeline(cmd, stdout=devnull, stderr=devnull)) && !ispath(path)
     catch
       false
     end
