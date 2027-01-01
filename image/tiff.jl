@@ -3,6 +3,7 @@
 #
 #     istiff(bytes)        # true when the bytes are those of a TIFF file
 #     tiff_pixels(bytes)   # (RGBA bytes, wide, tall) of its first picture, or nothing when it's of a kind that this can't read
+#     tiff_pages(bytes)    # how many pictures the file has, one after another
 #     held(facts)          # how a camera was held, from the facts that a photo keeps, from 1 to 8
 #     turned(pixels, wide, tall, way)   # the picture the right way up
 #
@@ -13,7 +14,7 @@
 
 @use Zlib_jll
 
-export istiff, tiff_pixels, held, turned
+export istiff, tiff_pixels, tiff_pages, held, turned
 
 const MOST = 400_000_000   # pixels. A file that says more is broken.
 
@@ -28,9 +29,8 @@ number(b, at, n, little) = begin
   out
 end
 
-"What the first picture of the file says of itself: a list of numbers for each tag"
-tags(b, little) = begin
-  at = Int(number(b, 4, 4, little))
+"What a picture of the file says of itself: a list of numbers for each tag. The first picture is the one that the file's head leads to."
+tags(b, little, at=Int(number(b, 4, 4, little))) = begin
   out = Dict{Int,Vector{Int}}()
   for k in 0:Int(number(b, at, 2, little))-1
     e = at + 2 + 12k
@@ -41,6 +41,22 @@ tags(b, little) = begin
     out[Int(number(b, e, 2, little))] = [Int(number(b, from + size * (i - 1), size, little)) for i in 1:count]
   end
   out
+end
+
+"How many pages the file has, as a scanner makes one of each sheet of paper. The small pictures that a camera adds aren't pages."
+tiff_pages(b::AbstractVector{UInt8}) = begin
+  little, seen, n = b[1] == UInt8('I'), Set{Int}(), 0
+  try
+    at = Int(number(b, 4, 4, little))
+    while at != 0 && !(at in seen)
+      push!(seen, at)
+      n += first(get(tags(b, little, at), 254, 0)) & 1 == 0
+      at = Int(number(b, at + 2 + 12 * Int(number(b, at, 2, little)), 4, little))
+    end
+  catch err
+    err isa BoundsError || rethrow()   # the file is cut short
+  end
+  n
 end
 
 tiff_pixels(b::AbstractVector{UInt8}) = try
@@ -64,6 +80,8 @@ read_tiff(b, little) = begin
   together = apart ? 1 : parts       # colours side by side in a strip
   row = cld(w * bits * together, 8)
   across, down = cld(wide, w), cld(tall, h)
+  # No kind of packing makes a byte into this many. A file that says it holds more is broken, and could take all the memory.
+  (w > 0 && h > 0 && max(row * h * across * down, cld(wide * bits, 8) * tall) <= 4000 * length(b)) || return nothing
   # Every colour of every pixel, as a byte
   all = zeros(UInt8, parts, wide, tall)
   for k in 1:min(length(starts), across * down * (apart ? parts : 1))

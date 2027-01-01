@@ -23,6 +23,7 @@
 @use "./doc" => Docs
 @use "./commands" => Cmds
 @use "./io" => ImageIO
+@use "./holds_more" holds_more
 @use "./filters" => Filters
 @use "./render" => Render
 @use "./vision" => Vision
@@ -764,11 +765,15 @@ function save_flattened!(v::ImageView)::Bool
   v.save_prompt = false
   ext = lstrip(lowercase(splitext(v.path)[2]), '.')
   fmt = ext in ("png", "jpg", "jpeg", "webp", "heic", "heif", "tif", "tiff", "bmp") ? ext : "png"
-  if fmt in ("heic", "heif") && !Sys.isapple()   # the photo stays as it was, and the picture goes in a file of another kind
-    v.export_format = "jpg"
-    v.export_path = _default_export_path(v, "jpg")
+  # The file stays as it was, and the picture goes in another one
+  more = holds_more(v.path)
+  why = fmt in ("heic", "heif") && !Sys.isapple() ? "Ladder writes $(uppercase(fmt)) files only on a Mac. Export the picture as another kind." :
+        isempty(more) ? "" : "$(basename(v.path)) has $more, and Ladder would keep only the picture that shows. Export it as a file of its own."
+  if !isempty(why)
+    v.export_format = fmt in ("heic", "heif") ? "jpg" : fmt in ImageIO.EXPORT_FORMATS ? String(fmt) : "png"
+    v.export_path = _default_export_path(v, v.export_format)
     v.export_open = true
-    toast!(v, "Ladder writes $(uppercase(fmt)) files only on a Mac. Export the picture as another kind.")
+    toast!(v, why)
     return false
   end
   Render.export_art(doc.art, v.path; format=fmt, quality=92, base_dir=base_dir(v), image_cache=v.img_cache)

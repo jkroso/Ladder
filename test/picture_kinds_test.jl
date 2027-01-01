@@ -9,7 +9,8 @@
 @use "../files/pictures" => Pictures
 @use "../image/io" => ImageIO
 @use "../image/write" tiff_file bmp_file
-@use "../image/tiff" tiff_pixels held
+@use "../image/tiff" tiff_pixels tiff_pages held
+@use "../image/holds_more" holds_more
 @use "../image/view" => View
 @use "../image/render" => Render
 @use "../image/commands" => Cmds
@@ -101,6 +102,61 @@ end
   write(kept, "a picture")
   @test_throws ErrorException Render.export_art(doc.art, kept; base_dir=dir)
   @test read(kept, String) == "a picture"
+end
+
+# A file of two TIFF pictures: the second one's numbers say where they are in the whole file, so its bytes don't move
+two_pages(a, b) = begin
+  list(x) = Int(reinterpret(UInt32, x[5:8])[1])
+  count(x) = Int(reinterpret(UInt16, x[list(x)+1:list(x)+2])[1])
+  # Both start with 8 bytes that say where the list of numbers is. The second goes after the first, with each place in it moved.
+  by, out = length(a), copy(b)
+  for k in 0:count(b)-1
+    e = list(b) + 2 + 12k
+    tag, kind, n = reinterpret(UInt16, b[e+1:e+2])[1], reinterpret(UInt16, b[e+3:e+4])[1], reinterpret(UInt32, b[e+5:e+8])[1]
+    size = n * (kind == 3 ? 2 : 4)
+    at = Int(reinterpret(UInt32, b[e+9:e+12])[1])
+    size > 4 && (out[e+9:e+12] = reinterpret(UInt8, [UInt32(at + by)]))
+    tag == 273 || continue   # where the strips are
+    for i in 0:Int(n)-1
+      p = size > 4 ? at + 4i : e + 8
+      out[p+1:p+4] = reinterpret(UInt8, [reinterpret(UInt32, b[p+1:p+4])[1] + UInt32(by)])
+    end
+  end
+  whole = [a; out]
+  next = list(a) + 2 + 12 * count(a)
+  whole[next+1:next+4] = reinterpret(UInt8, [UInt32(by + list(b))])
+  whole
+end
+
+@testset "a file with more than one picture isn't written over with one" begin
+  page(shade) = tiff_file(repeat(UInt8[shade, 200, 30, 255], 40 * 100), 40, 100)
+  scan = joinpath(dir, "scan.tiff")
+  write(scan, two_pages(page(10), page(90)))
+  @test tiff_pages(page(10)) == 1 && tiff_pages(read(scan)) == 2
+  gif(n) = [b"GIF89a"; [1, 0, 1, 0, 0x80, 0, 0]; [0, 0, 0, 255, 255, 255]; repeat([[0x21, 0xf9, 4, 0, 5, 0, 0, 0]; [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]; [2, 2, 0x44, 1, 0]], n); 0x3b]
+  for (name, bytes, said) in (("one.gif", gif(1), ""), ("moves.gif", gif(3), "3 frames"), ("one.tiff", page(10), ""), ("cut.tiff", read(scan)[1:end-20], "2 pages"),
+                              ("drawing.psd", b"8BPS", "layers"), ("photo.jpg", JPEG, ""), ("moves.webp", [b"RIFF1234WEBPVP8X"; [10, 0, 0, 0]; 0x02; zeros(UInt8, 9)], "frames"),
+                              ("still.webp", [b"RIFF1234WEBPVP8X"; [10, 0, 0, 0]; 0x10; zeros(UInt8, 9)], ""))
+    write(joinpath(dir, name), UInt8.(bytes))
+    @test holds_more(joinpath(dir, name)) == said
+  end
+  before = read(scan)
+  v = View.ImageView(path=scan)
+  @test View.ensure_loaded!(v) !== nothing
+  @test !View.save_flattened!(v) && v.export_open && v.export_format == "tiff" && endswith(v.export_path, "scan-export.tiff")
+  @test occursin("2 pages", v.status_msg) && read(scan) == before
+end
+
+@testset "a broken TIFF file doesn't take all the memory" begin
+  # It says that it's 30,000 pixels wide and tall, and holds nothing
+  long(n) = collect(reinterpret(UInt8, [UInt32(n)]))
+  entry(tag, n) = [collect(reinterpret(UInt8, [UInt16(tag), UInt16(4)])); long(1); long(n)]
+  for tags in ([256 => 64, 257 => 64, 258 => 8, 259 => 8, 262 => 1, 322 => 30_000, 323 => 30_000, 324 => 8, 325 => 4],
+               [256 => 20_000, 257 => 20_000, 258 => 8, 259 => 8, 262 => 1, 273 => 8, 277 => 1, 278 => 1, 279 => 4], [256 => 64, 257 => 64, 258 => 8, 262 => 1, 273 => 8, 278 => 0])
+    bytes = [b"II*\0"; long(8); collect(reinterpret(UInt8, [UInt16(length(tags))])); reduce(vcat, entry(t...) for t in tags); long(0)]
+    @test tiff_pixels(bytes) === nothing
+    @test @allocated(tiff_pixels(bytes)) < 1_000_000
+  end
 end
 
 @testset "a PDF file takes a picture of each kind, and a sideways photo stands upright in it" begin
