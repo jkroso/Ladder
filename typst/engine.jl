@@ -3,27 +3,30 @@
 # of a second, so nothing stays open between two runs.
 #
 # `typst` is one file with nothing else to install. `find_typst` looks for it
-# in the places that Homebrew and Cargo put it. `ENV["TYPST"]` names another.
+# in the places that Homebrew, Cargo, WinGet and Snap put it. `ENV["TYPST"]` names another.
 #
 # A run gets its code as text, or as a file. Code that comes as text has no
 # file of its own, so a path in it, like `image("plan.png")`, is read from the
 # folder `root`. Code never reads a file outside `root`.
 
-"The command that installs `typst`"
-const INSTALL = "brew install typst"
+"How a person gets `typst`, as the end of a sentence. Each kind of Linux has its own way."
+const INSTALL = Sys.isapple() ? "Install it with: brew install typst" :
+                Sys.iswindows() ? "Install it with: winget install --id Typst.Typst" :
+                "Install typst with your system's packages, or get it from github.com/typst/typst/releases and put it in ~/.local/bin"
 
-const NO_TYPST = "Ladder needs typst, the program that sets the pages. Install it with: $INSTALL"
+const NO_TYPST = "Ladder needs typst, the program that sets the pages. $INSTALL"
 
 "How many seconds a run may take, before the run is stopped. The first use of a package fetches it, which takes a few seconds."
 const LIMIT = Ref(120.0)
 
-"`typst`, the program that sets the pages, or nothing when the Mac has none"
+"`typst`, the program that sets the pages, or nothing when the computer has none"
 find_typst() = begin
   named = get(ENV, "TYPST", "")
   isempty(named) || return isfile(named) ? named : nothing
-  home = homedir()
-  for path in (Sys.which("typst"), "/opt/homebrew/bin/typst", "/usr/local/bin/typst",
-               joinpath(home, ".cargo", "bin", "typst"), joinpath(home, ".local", "bin", "typst"))
+  home, name = homedir(), Sys.iswindows() ? "typst.exe" : "typst"
+  places = Sys.iswindows() ? (joinpath(get(ENV, "LOCALAPPDATA", home), "Microsoft", "WinGet", "Links", name),) :
+           Sys.isapple() ? ("/opt/homebrew/bin/typst", "/usr/local/bin/typst") : ("/usr/local/bin/typst", "/snap/bin/typst")
+  for path in (Sys.which("typst"), places..., joinpath(home, ".cargo", "bin", name), joinpath(home, ".local", "bin", name))
     path !== nothing && isfile(path) && return path
   end
   nothing
