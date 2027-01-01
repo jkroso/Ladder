@@ -33,6 +33,12 @@
 # answer for the site is kept by the action's key, so a "yes" lets the same
 # kind of action go on from then on.
 #
+# A newer Julia can lower code in a new way, or add functions that do more
+# than work things out. So a part of Core, a step of lowered code and a
+# function of Base that isn't public are open only when they're named here.
+# Julia 1.15 made methods with a call in place of a step, and the code of
+# functions ran unchecked until this was so.
+#
 # What Guard doesn't check: the code of a package that's loaded, which runs as
 # it is. That's why loading a package that isn't on this Mac needs your yes.
 
@@ -133,7 +139,7 @@ const SHUT_STDLIB_PARTS = (:BLAS, :LAPACK)
 const PUBLIC_BASE_PARTS = (:GMP, :MPFR)
 
 "The registered packages whose functions a page may call: they work things out and change nothing outside"
-const OPEN_PACKAGES = (:Colors, :ColorTypes, :FixedPointNumbers, :StaticArrays, :GeometryBasics, :OrderedCollections,
+const OPEN_PACKAGES = (:Colors, :ColorTypes, :FixedPointNumbers, :StaticArrays, :StaticArraysCore, :GeometryBasics, :OrderedCollections,
                        :DataStructures, :MacroTools)
 
 "The folders of the repositories, of Kip's packages, whose code a page may call"
@@ -293,11 +299,23 @@ const MODULE_CHANGERS = Dict{Any,Int}(Core.setglobal! => 1, Core.swapglobal! => 
                                       Core.replaceglobal! => 1, Core.setglobalonce! => 1, Core.declare_global => 1,
                                       Core.declare_const => 1, Core._structtype => 1, Core._abstracttype => 1,
                                       Core._primitivetype => 1)
+# Julia 1.15 makes a closure's type and a group of structs in one step each
+for n in (:eval_closure_type, :resolve_typegroup)
+  isdefined(Core, n) && (MODULE_CHANGERS[getglobal(Core, n)] = 1)
+end
 "The functions that change a type as it's made, with the place of the type among their arguments"
 # Julia 1.14 has no Core._defaultctors
 const TYPE_CHANGERS = Dict{Any,Int}(Core._setsuper! => 1, Core._typebody! => 2,
-                                    (isdefined(Core, :_defaultctors) ? (Core._defaultctors => 1,) : ())...)
-const LOADERS = (Base._eval_import, Base._eval_using)
+                                    (isdefined(Core, :_defaultctors) ? (Core._defaultctors => 1,) : ())...,
+                                    (isdefined(Base, :_defaultctors) ? (Base._defaultctors => 1,) : ())...)
+"The part of Julia 1.15 that lowers code, or nothing in an older one"
+const LOWERING = isdefined(Base, :JuliaLowering) ? Base.JuliaLowering : nothing
+"The functions that do what `import` says, and those that do what `using` says"
+const IMPORTERS = LOWERING === nothing ? (Base._eval_import,) : (Base._eval_import, LOWERING.eval_import)
+const USERS = LOWERING === nothing ? (Base._eval_using,) : (Base._eval_using, LOWERING.eval_using)
+const LOADERS = (IMPORTERS..., USERS...)
+"The function that makes a method, or a function's name, in Julia 1.15. An older Julia has a step of its own for it."
+const DEFINE_METHOD = isdefined(Core, :define_method) ? Core.define_method : nothing
 
 "The names of the functions of Base and of Base.Filesystem that read a file, or start a program when they're given one"
 const READS = (:read, :read!, :readbytes!, :readline, :readlines, :eachline, :readchomp, :readuntil, :readeach,
@@ -319,7 +337,7 @@ const PATH_ONLY = (:joinpath, :splitext, :basename, :dirname, :splitdir, :splitp
 const LIBC_OPEN = (:time, :strftime, :strptime, :TmStruct, :getpid, :rand, :srand)
 
 "Functions of Base that a page's code may not call, though Base makes them public"
-const BASE_SHUT = (:include_string, :evalfile, :require, :download, :exit, :atexit, :redirect_stdout, :redirect_stderr,
+const BASE_SHUT = (:runtests, :include_string, :evalfile, :require, :download, :exit, :atexit, :redirect_stdout, :redirect_stderr,
                    :task_local_storage, :pushdisplay, :popdisplay, :disable_logging, :global_logger, :current_task,
                    :withenv, :fdio, :pointer, :macroexpand, :macroexpand!, Symbol("@macroexpand"), Symbol("@macroexpand1"),
                    Symbol("@static"), :lower, :lower!, :dotgetproperty, :set_process_title, :which, :enable, :load_path,
@@ -336,53 +354,46 @@ const SHUT_INTRINSICS = (:pointerref, :pointerset, :cglobal, :llvmcall, :atomic_
 const BASE_SHUT_TYPES = (:EnvDict, :IOStream, :TTY, :PipeEndpoint, :Process, :LibuvStream, :LibuvServer, :PipeServer,
                          :BufferStream, :AsyncCondition, :ProcessChain)
 
-"Functions of Core that a page's code may not call"
-const CORE_SHUT = (:memoryrefnew, :memoryrefset!, :memoryrefget, :memoryrefswap!, :memoryrefmodify!,
-                   :memoryrefreplace!, :memoryrefsetonce!, :memoryref_isassigned, :memoryrefoffset,
-                   :_eval_import, :_eval_using, :_import, :_using, :OpaqueClosure, :CodeInfo, :MethodInstance,
-                   :CodeInstance, :Method, :TypeMapEntry, :MethodTable)
+"""
+The functions of Core that a page's code may call: those that code uses, and
+those that Julia writes as it lowers code. Every other one is shut, so a
+function that a newer Julia adds stops the code until you've looked at what
+it does and named it here.
+"""
+const CORE_OPEN = Set([:(<:), :(>:), :(===), :(!==), :_expr, :_Symbol, :_equiv_typedef, :_hasmethod, :_svec_len, :_svec_ref,
+                       :_typeof_captured_variable, :_typevar, :applicable, :apply_type, :apply_type_or_typeapp, :bitsizeof,
+                       :cconvert, :check_sign_bit, :check_top_bit, :checked_trunc_sint, :checked_trunc_uint,
+                       :compilerbarrier, :convert, :current_scope, :donotdelete, :fieldtype, :get_binding_type,
+                       :has_free_typevars, :ifelse, :isa, :isbasicdoc, :iscallexpr, :isdefined, :isdefinedglobal,
+                       :is_top_bit_set, :iterate, :kwftype, :kwfunc, :nfields, :sizeof, :struct_name_shim, :svec, :throw,
+                       :throw_inexacterror, :throw_methoderror, :tuple, :typeassert, :typename, :typeof, :Typeof, :TypeEqOf,
+                       Symbol("@__doc__"), Symbol("@big_str"), Symbol("@cmd"), Symbol("@doc"), Symbol("@inline"),
+                       Symbol("@int128_str"), Symbol("@noinline"), Symbol("@nospecialize"), Symbol("@nospecializeinfer"),
+                       Symbol("@uint128_str")])
+"The types of Core that a page's code may use. Every other one is shut, like those of Julia's own code and of its compiler."
+const CORE_OPEN_TYPES = Set([:AbstractArray, :AbstractChar, :AbstractFloat, :AbstractString, :Any, :AnyType, :ArgumentError,
+                             :Array, :AssertionError, :BFloat16, :Bool, :BoundsError, :Box, :Builtin, :CancellationTokenSource, :Char,
+                             :ConcurrencyViolationError, :DataType, :DenseArray, :DivideError, :DomainError,
+                             :ErrorException, :Exception, :Expr, :FieldError, :Float16, :Float32, :Float64, :Function,
+                             :GenericMemory, :GenericMemoryRef, :GlobalRef, :IO, :InexactError, :InitError, :Int128,
+                             :Int16, :Int32, :Int64, :Int8, :Integer, :InterruptException, :IntrinsicFunction,
+                             :LineNumberNode, :LoadError, :MethodError, :Module, :NamedTuple, :Nothing, :Number,
+                             :OutOfMemoryError, :OverflowError, :Pair, :QuoteNode, :ReadOnlyMemoryError, :Real, :Ref,
+                             :SegmentationFault, :Signed, :SimpleVector, :StackOverflowError, :String, :Symbol, :Task,
+                             :Tuple, :Type, :TypeEgal, :TypeEq, :TypeError, :TypeName, :TypeVar, :TypeofBottom,
+                             :TypeofVararg, :UInt128, :UInt16, :UInt32, :UInt64, :UInt8, :UndefInitializer,
+                             :UndefKeywordError, :UndefRefError, :UndefVarError, :Union, :UnionAll, :Unsigned,
+                             :VecElement, :WeakRef, :WrappedException])
 "Functions of Base that aren't public, which Julia's lowering or its usual macros call"
 const BASE_HELPERS = (:indexed_iterate, :broadcasted, :materialize, :materialize!, :dotgetproperty, :literal_pow, :vect,
                       :Generator, :cmd_gen, :typed_vcat, :typed_hcat, :typed_hvcat, :typed_hvncat, :hvncat, :kwerr,
                       :structdiff, :inferencebarrier, :tail, :front, :depwarn, :sync_end, :sync_varname, :_wait2,
                       :string, :repr, :merge, :pairs, :Pairs, :KeySet, :ValueIterator, :Fix1, :Fix2, :Fix, :splat,
-                      :afoldl, :to_index, :to_indices, :oneto, :OneTo, :setindex, :haskey, :_stable_typeof,
+                      :afoldl, :_array_for, :rest, :split_rest, :dotview, :diff_names, :copymutable, :maybeview, :fixup_stdlib_path, :default_cancel_token,
+                      :to_index, :to_indices, :oneto, :OneTo, :setindex, :haskey, :_stable_typeof,
                       :invokelatest, :printstyled, :time_ns, :gc_num, :GC_Diff, :time_print, :cumulative_compile_time_ns,
                       :cumulative_compile_timing, :gc_alloc_count, :elapsedtime, :timev_print, :_add_ptr_names!,
                       :isexpr, :remove_linenums!)
-
-"""
-The files of Base whose functions only work things out: numbers, text, lists,
-tables, printing. A function of Base that isn't public, like one that Julia's
-lowering calls for a call with keywords, is free when all of its methods are
-in these files.
-"""
-const BASE_SAFE_FILES = Set(["abstractarray.jl", "abstractarraymath.jl", "abstractdict.jl", "abstractset.jl",
-  "accumulate.jl", "anyall.jl", "array.jl", "arraymath.jl", "arrayshow.jl", "asyncmap.jl", "baseext.jl", "bitarray.jl",
-  "bitset.jl", "bool.jl", "channels.jl", "char.jl", "combinatorics.jl", "complex.jl", "condition.jl", "coreio.jl",
-  "deepcopy.jl", "dict.jl", "div.jl", "error.jl", "errorshow.jl", "essentials.jl", "expr.jl", "float.jl",
-  "floatfuncs.jl", "generator.jl", "hashing.jl", "iddict.jl", "idset.jl", "indices.jl", "int.jl", "intfuncs.jl",
-  "io.jl", "iobuffer.jl", "irrationals.jl", "linked_list.jl", "lock.jl", "methodshow.jl", "missing.jl",
-  "multidimensional.jl", "namedtuple.jl", "ntuple.jl", "number.jl", "operators.jl", "pair.jl", "parse.jl",
-  "promotion.jl", "range.jl", "rational.jl", "reduce.jl", "reducedim.jl", "refvalue.jl", "regex.jl",
-  "reinterpretarray.jl", "reshapedarray.jl", "rounding.jl", "set.jl", "show.jl", "slicearray.jl", "some.jl",
-  "strings/annotated.jl", "strings/annotated_io.jl", "strings/basic.jl", "strings/io.jl", "strings/lazy.jl",
-  "strings/search.jl", "strings/string.jl", "strings/substring.jl", "strings/util.jl", "subarray.jl",
-  "summarysize.jl", "task.jl", "threads_overloads.jl", "timing.jl", "tuple.jl", "twiceprecision.jl", "uuid.jl",
-  "version.jl", "views.jl", "weakkeydict.jl"])
-
-"The file of Base that the method `m` is in, like strings/basic.jl"
-base_file(m::Method) = begin
-  s = replace(string(m.file), r"^\./" => "")
-  i = findlast("/base/", s)
-  i === nothing ? s : s[last(i)+1:end]
-end
-
-"True when each method of Base's own of the function `f` is in a file of `BASE_SAFE_FILES`"
-base_safe(f) = begin
-  ms = [m for m in methods(f) if m.module === Base]
-  !isempty(ms) && all(m -> base_file(m) in BASE_SAFE_FILES, ms)
-end
 
 find_calling(@nospecialize(f)) = begin
   f isa Type && return calling_type(f)
@@ -399,19 +410,19 @@ find_calling(@nospecialize(f)) = begin
   n in (:eval, :include) && return :shut
   isdefined(@__MODULE__, :Kip) && m === Kip && return n === :require ? :load : :shut
   s = string(n)
-  (startswith(s, "unsafe_") || startswith(s, "_unsafe")) && return :shut
+  occursin("unsafe", s) && return :shut
   if m === Base || m === Base.Filesystem
     (n in READS || haskey(CHANGES, n)) && return :place
     m === Base.Filesystem && return n in PATH_ONLY ? :free : :shut
     n in BASE_SHUT && return :shut
-    return Base.ispublic(Base, n) || n in BASE_HELPERS && n !== :dotgetproperty || base_safe(f) ? :free : :shut
+    return Base.ispublic(Base, n) || n in BASE_HELPERS || startswith(s, "@") ? :free : :shut
   end
   # The names that are shut in Base are shut in each part of Julia's own too, and in the packages that a page may use
   (n in BASE_SHUT || startswith(s, "lbt_")) && return :shut
   any(x -> nameof(x) in PUBLIC_BASE_PARTS, module_chain(m)) && in_julia(m) && return Base.ispublic(m, n) ? :free : :shut
   m === Base.Libc && return n in LIBC_OPEN ? :free : :shut
   m === Base.Docs && return n in DOCS_OPEN || startswith(s, "@") ? :free : :shut
-  m === Core && return n in CORE_SHUT ? :shut : :free
+  m === Core && return n in CORE_OPEN ? :free : :shut
   open_module(m) ? :free : :shut
 end
 
@@ -422,7 +433,7 @@ calling_type(T::Type) = begin
   U isa DataType || return :free
   U <: Ptr && return :shut
   m = U.name.module
-  m === Core && return nameof(U) in CORE_SHUT ? :shut : :free
+  m === Core && return nameof(U) in CORE_OPEN_TYPES ? :free : :shut
   m === Base && return nameof(U) in BASE_SHUT_TYPES ? :shut : :free
   m === Base.Docs && return nameof(U) in DOCS_OPEN ? :free : :shut
   m === Base.Libc || m === Base.Filesystem ? :shut : open_module(m) ? :free : :shut
@@ -461,16 +472,21 @@ whose(m::Module) = begin
   "the package $(nameof(top))"
 end
 
+"True when `f` is an `eval` of some module, or what `@eval` calls: one yes is for all of them"
+runs_code(f) = (isdefined(Core, :EvalInto) && f isa Core.EvalInto) || f === Core.eval ||
+  f isa Function && parentmodule(f) === LOWERING && nameof(f) in (:at_eval_hook, :_eval_fill_context)
+
 "The action of calling `f`, which is shut. `alias` is a name that it has, for a function that has none of its own."
 shut_action(f, alias::Symbol=:_) = begin
   n = full_name(f)
   m = maker(f)
+  runs_code(f) && return Action("call Core.eval", "run code that the sandbox can't check first")
   if alias !== :_ && startswith(string(f isa Function ? nameof(f) : :_), "#")
     return Action("call $alias of $(join(fullname(m), '.'))", "use $alias, a part of $(whose(m))")
   end
   words = m === Base.Filesystem ? "use $(nameof(f)), which works with the files of your $COMPUTER" :
           m === Base.Libc ? "use $(nameof(f)), which calls C code" :
-          nameof(f) in (:eval, :include, :include_string, :evalfile) ? "run code that the sandbox can't check first" :
+          nameof(f) in (:eval, :include, :include_string, :evalfile, :IncludeInto) ? "run code that the sandbox can't check first" :
           m === Base || m === Core || open_module(m) ? "use $n, which can reach outside the page" :
           "use $n, a part of $(whose(m))"
   Action("call $n", words)
@@ -593,7 +609,8 @@ end
         T = typeof(x)
         # Threads.@spawn says which threads may run the task that it makes
         sticky = x isa Task && length(args) >= 2 && args[2] === :sticky
-        sticky || owned(c, T) || made(c, T) || !in_julia(maker(x)) && open_module(maker(x)) ||
+        # A local name that a closure changes is in a box
+        sticky || x isa Core.Box || owned(c, T) || made(c, T) || !in_julia(maker(x)) && open_module(maker(x)) ||
           permit(c, Action("change $(full_name(T))", "change a $(nameof(T)), a part of $(whose(maker(x)))"))
       end
     end
@@ -608,7 +625,7 @@ end
       value!(c, nothing, :_, args[3], true)
   elseif k === :types
     i = TYPE_CHANGERS[f]
-    length(args) >= i && args[i] isa Type && !made(c, args[i]) &&
+    length(args) >= i && args[i] isa Type && !made(c, args[i]) && !owned(c, args[i]) &&
       permit(c, Action("change $(full_name(args[i]))", "change how $(full_name(args[i])) is made"))
   elseif k === :place
     a = place_action(c, f, args)
@@ -685,7 +702,7 @@ holds(c::Context, @nospecialize(mod), name::Symbol, @nospecialize(v), strict::Bo
     # A list or a table of Julia's own state, like LOAD_PATH, or of Ladder's or of a package's that's shut
     home = Base.binding_module(mod, name)
     owned(c, home) && return true
-    in_julia(home) && return name in (:stdout, :stderr, :stdin)
+    in_julia(home) && return name in (:stdout, :stderr, :stdin, :LOCK_CONFLICT_COUNT)
     return open_module(home)
   elseif mod isa Module
     # A thing of Ladder's own, which a name of the page can hold as Ladder gave it the name
@@ -837,10 +854,11 @@ load_action(c::Context, @nospecialize(f), @nospecialize(args::Tuple)) = begin
   if isdefined(@__MODULE__, :Kip) && f === Kip.require
     return use_action(args[1])
   end
-  # Base._eval_import(imported, to, from, paths...) and Base._eval_using(to, path)
-  to = f === Base._eval_import ? args[2] : args[1]
+  # An importer has the arguments (imported, to, from, paths...), and a function of `USERS` has (to, path)
+  imports = any(x -> x === f, IMPORTERS)
+  to = imports ? args[2] : args[1]
   to isa Module && !owned(c, to) && return Action("change $(join(fullname(to), '.'))", "change $(join(fullname(to), '.')), a part of $(whose(to))")
-  paths = f === Base._eval_import ? (args[3] === nothing ? args[4:end] : (args[3],)) : (args[2],)
+  paths = imports ? (args[3] === nothing ? args[4:end] : (args[3],)) : (args[2],)
   for p in paths
     a = import_action(c, p)
     a === nothing || return a
@@ -923,6 +941,7 @@ const LOOK = GlobalRef(@__MODULE__, :look)
 const LOOK_TO_CALL = GlobalRef(@__MODULE__, :look_to_call)
 const REFUSE = GlobalRef(@__MODULE__, :refuse)
 const SIGNATURE = GlobalRef(@__MODULE__, :signature)
+const DEFINE = GlobalRef(@__MODULE__, :define)
 
 "A step that refuses to run, in place of `s`, unless you said yes to `a`"
 refusal(c::Context, a::Action, s) = c.site.answer(a.key) === true ? s : Expr(:call, REFUSE, QuoteNode(c), QuoteNode(a))
@@ -943,11 +962,27 @@ guard!(c::Context, ci::Core.CodeInfo) = begin
   known = Dict{Int,Any}()   # the value of each step that reads a constant, which stays as it is
   for i in eachindex(code)
     s = code[i]
+    # The code of a method that keeps the values of local names is a step of its own, and the next one puts the values in it
+    ci = s isa Core.CodeInfo ? s : fills_code(s) ? method_code(s.args[2], known) : nothing
+    if ci !== nothing
+      (ci === s || ci === s.args[2]) && guard!(c, ci)
+      known[i] = ci
+      continue
+    end
     code[i] = step(c, s, i in sigs, i in called && !(i in other), known)
     s isa GlobalRef && code[i] === s && (v = constant(s)) !== nothing && (known[i] = something(v))
   end
   ci
 end
+
+"True when the step `s` puts the values of local names in the code of a method that keeps them, as `let n = 1; global f() = n; end` has one"
+fills_code(s) = Meta.isexpr(s, :call, 3) && !has_code(s.args[3]) &&
+  (s.args[1] isa GlobalRef && s.args[1].mod === Core && s.args[1].name === :replace_captured_locals ||
+   isdefined(Core, :replace_captured_locals) && s.args[1] === Core.replace_captured_locals)
+
+"The code of a method that `x`, an argument of a step, is or gives: `guard!` has changed the code that a step gives. Nothing when the sandbox can't see it."
+method_code(x, known::Dict{Int,Any}) = x isa Core.CodeInfo ? x :
+  x isa Core.SSAValue && get(known, x.id, nothing) isa Core.CodeInfo ? known[x.id] : nothing
 
 "The value of the name `g`, as `Some`, when it's a constant that's defined now, or nothing"
 constant(g::GlobalRef) =
@@ -969,8 +1004,10 @@ uses!(called::Set{Int}, other::Set{Int}, x, callee::Bool) = begin
   if x isa Core.SSAValue
     push!(callee ? called : other, x.id)
   elseif x isa Expr
+    # A method's signature asks only for the type of its function, so that's no use of the function
+    asks = asks_type(x)
     for (i, a) in enumerate(x.args)
-      uses!(called, other, a, x.head === :call && i == 1)
+      uses!(called, other, a, x.head === :call && i == 1 || asks && i == 2)
     end
   elseif x isa Core.ReturnNode
     isdefined(x, :val) && uses!(called, other, x.val, false)
@@ -1006,6 +1043,19 @@ reads(c::Context, g::GlobalRef, to_call::Bool=false) = begin
   Expr(:call, to_call ? LOOK_TO_CALL : LOOK, QuoteNode(c), QuoteNode(g.mod), QuoteNode(g.name))
 end
 
+"""
+The steps that go on as they are, by the kinds that Julia has for them: they
+keep an error, make a thing of a type that the code was given, and the like.
+`expr_step` has the steps that it changes. Any other kind, like one that a
+newer Julia adds, is refused.
+"""
+const PLAIN_STEPS = (:meta, :new, :splatnew, :static_parameter, :the_exception, :enter, :leave, :pop_exception, :copyast,
+                     :isdefined, :throw_undef_if_not, :code_coverage_effect, :gc_preserve_begin, :gc_preserve_end,
+                     :latestworld, :line, :captured_local)
+
+"True when the step `s` has the code of a function in it, other than where `expr_step` changes it"
+has_code(s) = s isa Core.CodeInfo || s isa Expr && any(has_code, s.args)
+
 "True when `ci`, the code of a method, makes code as it's compiled, which the sandbox can't check"
 generated(ci::Core.CodeInfo) = any(s -> Meta.isexpr(s, :meta) && !isempty(s.args) && s.args[1] in (:generated, :generated_only), ci.code)
 
@@ -1018,6 +1068,9 @@ expr_step(c::Context, s::Expr, sig::Bool, to_call::Bool=false, known=Dict{Int,An
   if h === :call
     sig && return Expr(:call, SIGNATURE, QuoteNode(c), s.args[2:end]...)
     f = callee(s.args[1], known)
+    f !== nothing && DEFINE_METHOD !== nothing && something(f) === DEFINE_METHOD && return define_step(c, s, known)
+    any(has_code, s.args) && return refusal(c, UNCHECKED, s)
+    asks_type(s) && return s
     f !== nothing && free(c, something(f)) && return Expr(:call, FREE_CALL, QuoteNode(c), QuoteNode(something(f)), s.args...)
     f !== nothing && any(x -> x === something(f), GETTERS) && length(s.args) >= 2 &&
       return Expr(:call, GOT_CALL, QuoteNode(c), !to_call, QuoteNode(something(f)), s.args...)
@@ -1030,15 +1083,13 @@ expr_step(c::Context, s::Expr, sig::Bool, to_call::Bool=false, known=Dict{Int,An
   elseif h === :method
     name = s.args[1]
     name isa GlobalRef && !owned(c, name.mod) && return refusal(c, foreign_name(c, name), s)
-    if length(s.args) == 3 && s.args[3] isa Core.CodeInfo
-      generated(s.args[3]) && return refusal(c, Action("generated", "make code as it runs, which the sandbox can't check"), s)
-      guard!(c, s.args[3])
-    end
-    return s
+    length(s.args) == 1 && return s
+    return guard_method!(c, s, 3, known) ? s : refusal(c, UNCHECKED, s)
   elseif h === :thunk
-    s.args[1] isa Core.CodeInfo && guard!(c, s.args[1])
+    s.args[1] isa Core.CodeInfo || return refusal(c, UNCHECKED, s)
+    guard!(c, s.args[1])
     return s
-  elseif h === :foreigncall || h === :cfunction
+  elseif h === :foreigncall || h === :foreignglobal || h === :cfunction
     return refusal(c, Action("ccall", "call C code, which can do anything that a program on your $COMPUTER can do"), s)
   elseif h === :new_opaque_closure
     return refusal(c, Action("generated", "make code as it runs, which the sandbox can't check"), s)
@@ -1059,8 +1110,56 @@ expr_step(c::Context, s::Expr, sig::Bool, to_call::Bool=false, known=Dict{Int,An
     end
     return s
   end
-  s
+  h in PLAIN_STEPS && !any(has_code, s.args) ? s : refusal(c, Action("code $h", UNCHECKED.words), s)
 end
+
+const UNCHECKED = Action("unchecked code", "run code that the sandbox can't check first")
+
+"""
+True when the step `s` asks for the type of a function, as Julia does for the
+signature of a method: of a step's value, or of `Core.kwcall`, which takes
+the keywords of a call.
+"""
+asks_type(s) = Meta.isexpr(s, :call, 2) && begin
+  f, x = s.args
+  name = f isa GlobalRef && f.mod === Core ? f.name : f isa Function && maker(f) === Core ? nameof(f) : :_
+  name === :TypeEqOf && x isa Core.SSAValue || name in (:typeof, :Typeof, :TypeEqOf) && (x === Core.kwcall || x == GlobalRef(Core, :kwcall))
+end
+
+"""
+The step `s` that makes a function's name or a method, in Julia 1.15:
+`define_method(mod, name)` or `define_method(mod, f, signature, code)`. The
+code of the method is changed as the code that's around it is.
+"""
+define_step(c::Context, s::Expr, known::Dict{Int,Any}) =
+  (length(s.args) == 3 ? !any(has_code, s.args) : guard_method!(c, s, 5, known)) ?
+    Expr(:call, DEFINE, QuoteNode(c), s.args[2:end]...) : refusal(c, UNCHECKED, s)
+
+"Change the code of the method that the step `s` makes, its argument `n`. False when the sandbox can't see or check the code."
+guard_method!(c::Context, s::Expr, n::Int, known::Dict{Int,Any}) = begin
+  length(s.args) == n || return false
+  ci = method_code(s.args[n], known)
+  ci === nothing && return false
+  generated(ci) && permit(c, Action("generated", "make code as it runs, which the sandbox can't check"))
+  s.args[n] === ci && guard!(c, ci)
+  true
+end
+
+"Make the name of a function of the module `m`, if it's the page's"
+define(c::Context, m::Module, name::Symbol) = (define_in(c, m); DEFINE_METHOD(m, name))
+
+"Make a method with the code `ci`, which `guard!` changed, if the page may: see `signature`"
+define(c::Context, m::Module, @nospecialize(f), sig::Core.SimpleVector, ci::Core.CodeInfo) = begin
+  define_in(c, m)
+  # A table of methods that Julia's compiler uses, which a page can't have
+  f isa Core.MethodTable && permit(c, UNCHECKED)
+  sig[1] isa Core.SimpleVector || permit(c, UNCHECKED)
+  may_define(c, sig[1])
+  DEFINE_METHOD(m, f, sig, ci)
+end
+
+define_in(c::Context, m::Module) =
+  owned(c, m) || permit(c, Action("change $(join(fullname(m), '.'))", "change $(join(fullname(m), '.')), a part of $(whose(m))"))
 
 """
 Make the signature of a method that the page's code defines, as `Core.svec`
@@ -1068,16 +1167,24 @@ does, if the sandbox lets it. A method of a function that the page didn't
 make must be for a type that the page made: otherwise it would change how
 the function works for all of Ladder.
 """
-signature(c::Context, types::Core.SimpleVector, rest...) = begin
+signature(c::Context, types::Core.SimpleVector, rest...) = (may_define(c, types); Core.svec(types, rest...))
+signature(c::Context, args...) = Core.svec(args...)
+
+"Stop the code when it makes a method for `types`, the type of its function and those of its arguments, that the page may not make"
+may_define(c::Context, types::Core.SimpleVector) = begin
   isempty(types) || mine(c, types[1]) || any(t -> mine(c, t), types[2:end]) || begin
     F = types[1]
-    f = F isa DataType && isdefined(F, :instance) ? F.instance : F
-    n = f isa Type && F <: Type ? full_name(F.parameters[1]) : full_name(f)
+    f = F isa DataType && isdefined(F, :instance) ? F.instance : of_type(F)
+    n = full_name(f)
     permit(c, Action("method $n", "change how $n works, for every page and for Ladder itself"))
   end
-  Core.svec(types, rest...)
+  nothing
 end
-signature(c::Context, args...) = Core.svec(args...)
+
+"The type T when `t` is `Type{T}`, which Julia 1.15 has kinds of its own for, or `t` itself"
+of_type(@nospecialize(t)) =
+  t isa DataType ? (t <: Type && length(t.parameters) == 1 ? t.parameters[1] : t) :
+  t isa Type && hasfield(typeof(t), :T) ? getfield(t, :T) : t
 
 "True when the type `t`, or a type that it has in it, like the T of Vector{T}, is one that the page made"
 mine(c::Context, t) = begin
@@ -1085,7 +1192,7 @@ mine(c::Context, t) = begin
   t isa UnionAll && return mine(c, Base.unwrap_unionall(t))
   # A method for a Union works for each of its types, so each must be the page's
   t isa Union && return mine(c, t.a) && mine(c, t.b)
-  t isa DataType || return false
+  t isa DataType || return of_type(t) !== t && mine(c, of_type(t))
   (t.name.module === c.m || t.name.module in c.also) && return true
   # Type{T} for a constructor, Vararg{T} and the like
   any(p -> mine(c, p), t.parameters)
@@ -1128,11 +1235,35 @@ written(c::Context, ex) = begin
     is_use_macro(f) &&
       permit(c, Action("load code", "load a package from inside other code"))
     calling(f) === :free || permit(c, shut_action(f))
+    runs_args(f) && !all(a -> plain_args(c, a), ex.args[3:end]) && permit(c, UNCHECKED)
     # The macro gets its arguments as they're written, with each macro of the page's own in them expanded
     return Expr(h, ex.args[1:min(2, end)]..., map(a -> written(c, a), ex.args[3:end])...)
   end
   Expr(h, map(a -> written(c, a), ex.args)...)
 end
+
+"""
+True when the macro `f` runs parts of what it's given while Julia expands it,
+before the sandbox can change them: `@enum` runs the value of each name, and
+the macros of StaticArrays run what a list like `[f(i) for i in 1:3]` goes
+through.
+"""
+runs_args(f) = begin
+  m = maker(f)
+  m === Base.Enums ? nameof(f) === Symbol("@enum") : nameof(m) === :StaticArrays && open_module(m)
+end
+
+"True when each part of `x` that such a macro runs is plain: what's after an `=`, and the type after `::` in an `@enum`"
+plain_args(c::Context, x) =
+  !(x isa Expr) || x.head in (:quote, :inert) ? true :
+  x.head in (:(=), :(::)) && length(x.args) == 2 ? plain(c, x.args[2]) && plain_args(c, x.args[1]) :
+  all(a -> plain_args(c, a), x.args)
+
+"True when `x` is code that can't do anything outside the page however it runs: numbers, text, names, and calls of free functions of them"
+plain(c::Context, x) =
+  x isa Symbol ? (!Base.invokelatest(isdefined, c.m, x) || holds(c, c.m, x, Base.invokelatest(getglobal, c.m, x), true)) :
+  x isa Expr ? x.head === :call && all(a -> plain(c, a), x.args) || x.head === :block && all(a -> plain(c, a), x.args) :
+  x isa Union{Number,AbstractString,Char,LineNumberNode}
 
 "The part `x` of a quote: only what's put in it with \$ is code"
 quoted(c::Context, x) =
@@ -1196,6 +1327,8 @@ run(c::Context, ex) = begin
   end
   Meta.isexpr(inner, :module) && permit(c, Action("module", "define a module, which the sandbox can't check"))
   ex = written(c, ex)
+  steps = top_steps(c, ex)
+  steps === nothing || return run(c, steps)
   lowered = Base.invokelatest(Meta.lower, c.m, ex)
   lowered isa Expr || return lowered isa Symbol ? look(c, c.m, lowered) : lowered isa GlobalRef ? look(c, lowered.mod, lowered.name) :
                              lowered isa QuoteNode ? lowered.value : lowered
@@ -1204,6 +1337,23 @@ run(c::Context, ex) = begin
   h === :toplevel && return run(c, lowered)
   h in (:error, :incomplete) && return Core.eval(c.m, lowered)
   permit(c, Action("code $h", "run code that the sandbox can't check first"))
+end
+
+"""
+The steps of top-level code that the macro at the top of `ex` gives, as
+`@enum` does, or nothing when it gives none. Julia 1.15 would run them with a
+function of its own, which the sandbox can't change, so each runs as a line
+of the page does.
+"""
+top_steps(c::Context, ex) = begin
+  while Meta.isexpr(ex, :block) && count(x -> !(x isa LineNumberNode), ex.args) == 1
+    ex = last(ex.args)
+  end
+  while Meta.isexpr(ex, :macrocall)
+    macro_function(c, ex.args[1]) === nothing && return nothing
+    ex = Base.invokelatest(macroexpand, c.m, ex; recursive=false)
+  end
+  Meta.isexpr(ex, :toplevel) ? ex : nothing
 end
 
 "Run each top-level expression of the code `code` of the page at `path` in the sandbox, as `include_string` would, with `map` given each first"

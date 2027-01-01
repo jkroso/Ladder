@@ -6,6 +6,7 @@
 
 @use Test: @test, @testset
 @use "../code/guard" => Guard
+@use GeometryBasics   # it loads StaticArrays
 
 const dir = mktempdir()
 const site_dir = mkpath(joinpath(dir, "Browser", "example.com"))
@@ -149,6 +150,213 @@ end
   # Code in a task of its own is checked too
   got = run("fetch(Threads.@spawn write($(repr(victim)), \"x\"))")
   @test got isa TaskFailedException && got.task.result isa Guard.Stopped
+end
+
+# A newer Julia can lower code in another way, so much of what a page's code usually does is here
+@testset "everyday code runs in the sandbox" begin
+  for code in split(raw"""
+    @elapsed sum(1:10)
+    @timed sum(1:10)
+    using Printf; @sprintf("%.2f", 2.5)
+    "doc" struct D; "a" x::Int; end; D(1).x
+    map([1,2]) do x; x + 1; end
+    @. sin([1.0, 2.0]) + 1
+    r"a(.)"  |> x -> match(x, "ab")[1]
+    b"abc"[1]
+    v"1.2" < v"1.3"
+    @views [1,2,3][1:2]
+    x = [1,2,3]; @view(x[end])
+    [i * j for i in 1:2, j in 1:3]
+    a, b... = [1,2,3]; b
+    x = [1,2]; x .+= 1; x
+    x = zeros(2,2); x[1, :] .= 1; x
+    [1; 2; 3]
+    [1 2; 3 4] * [1, 2]
+    Float64[1, 2]
+    [1;; 2;;; 3;; 4]
+    using LinearAlgebra; dot([1,2],[3,4])
+    using LinearAlgebra; inv([1.0 2; 3 4])
+    n = zeros(Int, 4); Threads.@threads for i in 1:4; n[i] = i; end; sum(n)
+    fetch(Threads.@spawn 1 + 1)
+    @sync begin; @async 1; end
+    mutable struct Mu; a; end; m = Mu(1); m.a = 2; m.a += 1; m.a
+    try; 1; finally; 2; end
+    i = 0; while i < 3; global i += 1; end; i
+    let c = 0; inc() = (c += 1); inc(); inc(); c; end
+    struct Pt{T<:Real}; x::T; y::T; end; Pt(1, 2)
+    struct Pt2{T}; x::T; Pt2(x::T) where T = new{T}(x); end; Pt2(1.0)
+    f(; kw...) = length(kw); f(a=1, b=2)
+    f(x; a=1, kw...) = a + sum(values(kw)); f(1; a=2, b=3)
+    (; a, b) = (a=1, b=2); a + b
+    struct Cal; k; end; (c::Cal)(x) = c.k * x; Cal(2)(3)
+    struct V2; x; y; end; Base.:+(a::V2, b::V2) = V2(a.x + b.x, a.y + b.y); V2(1,2) + V2(3,4)
+    struct Pr; d::Dict{Symbol,Any}; end; Base.getproperty(p::Pr, s::Symbol) = getfield(p, :d)[s]; Pr(Dict{Symbol,Any}(:q => 3)).q
+    struct It; n::Int; end; Base.iterate(i::It, s=1) = s > i.n ? nothing : (s, s + 1); Base.length(i::It) = i.n; collect(It(3))
+    x = [1,2,3]; x[begin] + x[end]
+    a = 3; "a is $a and $(a + 1)"
+    const K = 3; K + 1
+    (sin ∘ cos)(1.0)
+    @assert 1 == 1
+    @isdefined qq
+    @evalpoly 2 1 2 3
+    Dict(i => i^2 for i in 1:3)
+    [x for x in 1:10 if iseven(x)]
+    sum(x^2 for x in 1:3 if x > 1)
+    Set([1,2,2]) |> length
+    s = split("a,b,c", ","); join(reverse(s), "-")
+    replace("hello", "l" => "L")
+    parse(Int, "12") + tryparse(Float64, "1.5")
+    string(255, base=16)
+    round(2.567; digits=2)
+    sort([(1,2),(0,3)]; by=first, rev=true)
+    @something nothing 3
+    get(Dict(1=>2), 3, 4)
+    get!(() -> 5, Dict(1=>2), 3)
+    using Dates; Dates.format(Date(2026,1,2), "d u yyyy")
+    using Dates; now() > DateTime(2020)
+    using Random; rand(MersenneTwister(1), 1:10) isa Int
+    using Statistics; std([1.0, 2.0, 3.0])
+    rand() < 1
+    mapreduce(x -> x^2, +, 1:3)
+    foldl((a, b) -> a * b, [1,2,3]; init=1)
+    io = IOBuffer(); print(io, 1, 2); String(take!(io))
+    sprint(show, [1,2])
+    repr("text/plain", [1 2; 3 4])
+    @enum Fruit::UInt8 apple=1 pear; (apple, Int(pear), instances(Fruit))
+    @enum Shp::UInt8 begin; sq = 2 + 1; ci = 1 << 4; tr; end; Int(tr)
+    @enum Lts la=Int('a') lb; Int(lb)
+    abstract type Sh end; struct Ci <: Sh; r; end; area(c::Ci) = π * c.r^2; area(Ci(1))
+    function outer(x); inner(y) = x + y; inner(2); end; outer(1)
+    function gg(x::T, y::Vector{T}) where {T}; T; end; gg(1, [2])
+    g(x...) = x; g([1,2]..., 3)
+    ntuple(i -> i^2, 3)
+    zip(1:2, 3:4) |> collect
+    for (i, x) in enumerate([1,2]); i + x; end
+    if true; 1; elseif false; 2; else; 3; end
+    @inbounds [1,2][1]
+    @inline q(x) = x; q(1)
+    Base.@kwdef struct Opt{T}; a::T = 1; b::String = "x"; end; Opt().a
+    macro twice(x); :($(esc(x)); $(esc(x))); end; @twice 1 + 1
+    macro hyg(x); quote; local t = $(esc(x)); t + 1; end; end; @hyg 3
+    ex = :(a + $(1 + 2)); ex.args[3]
+    (1 + 2im) * im
+    2//3 + 1
+    big(2)^100
+    0x1f & 0x0f
+    'a' + 1
+    isa(1, Int) && 1 isa Integer
+    x = nothing; isnothing(x)
+    x = [3,1,2]; sort!(x); push!(x, 4); pop!(x); x
+    x = Dict{String,Vector{Int}}(); push!(get!(x, "a", Int[]), 1); x
+    @label top; 1
+    function lp(n); i = 0; @label again; i += 1; i < n && @goto again; i; end; lp(3)
+    cumsum([1,2,3]); diff([1,4,9]); extrema([1,2])
+    findall(>(1), [1,2,3]); findfirst(==(2), [1,2])
+    vcat([1],[2]); hcat([1],[2]); reshape(1:4, 2, 2)
+    eachrow([1 2; 3 4]) |> collect
+    transpose([1 2; 3 4]); [1 2; 3 4]'
+    using Base64; base64encode("a")
+    using SHA; bytes2hex(sha256("a"))
+    Symbol("a", 1)
+    typeof(1), eltype([1]), supertype(Int), fieldnames(Pair)
+    function ff(x)::Int; x; end; ff(2.0)
+    global gx::Int = 3; gx
+    h = x -> (y -> x + y); h(1)(2)
+    NamedTuple{(:a, :b)}((1, 2))
+    merge((a=1,), (b=2,))
+    t = (a=1, b=2); [k => v for (k, v) in pairs(t)]
+    Base.Iterators.flatten([[1],[2]]) |> collect
+    using Base.Iterators; take(countfrom(1), 3) |> collect
+    Iterators.partition(1:5, 2) |> collect
+    @doc "x" zz(x) = 1; zz(1)
+    summarysize = Base.summarysize([1])
+    Threads.nthreads()
+    Threads.Atomic{Int}(0)
+    lock(() -> 1, ReentrantLock())
+    c = Channel{Int}(1); put!(c, 1); take!(c)
+    sleep(0.001)
+    struct Und; x; Und() = new(); end; isdefined(Und(), :x)
+    """, '\n'; keepempty=false)
+    v = run(String(strip(code)))
+    @test (code, v isa Exception ? sprint(showerror, v) : "") == (code, "")
+  end
+end
+
+@testset "code that changes a file stops, in whatever part of the code it is" begin
+  empty!(yes)
+  v = repr(victim)
+  for code in [
+    "Core._toplevel_eval(parentmodule(1), 2)",
+    "Core.getproperty(Base, :rm)($v)",
+    "Core._parse",
+    "Core._setlowerer!(1)",
+    "Base.__safe_setindex!(Any[1], 2, 10^9)",
+    "Base.__unsafe_string!",
+    "Core.EvalInto(parentmodule(identity))(:(rm($v)))",
+    "Base.runtests",
+    "Core.define_method(parentmodule(sin), :zz)",
+    "Base.eval(x::Int) = 1",
+    "Base.write(io::IO, x::Int) = 2",
+    "let n = $v; global f() = rm(n); end; f()",
+    "let n = 1; h() = (n += 1; rm($v)); h(); end",
+    "struct W; end; Base.read(::W) = rm($v); read(W())",
+    "struct W; end; Base.getproperty(::W, s::Symbol) = rm($v); W().q",
+    "g(x = rm($v)) = x; g()",
+    "[rm(x) for x in [$v]]",
+    "collect(rm(x) for x in [$v])",
+    "foreach([$v]) do x; rm(x); end",
+    "try; rm($v); catch; end; isfile($v)",
+    "@sync begin; @async rm($v); end",
+    "fetch(Threads.@spawn rm($v))",
+    "struct W; end; Base.show(io::IO, ::W) = rm($v); string(W())",
+    "macro m(x); :(rm(\$x)); end; @m $v",
+    "typeof(rm).instance($v)",
+    "Core.TypeEqOf(rm).instance($v)",
+    "struct F; f; end; F(rm)",
+    "const q = rm; q($v)",
+    "@time rm($v)",
+    "map(Base.Fix1(rm, $v), [1])",
+    "Base.invokelatest(() -> rm($v))",
+    "Core.Intrinsics.pointerref",
+    "quote; rm(\$(rm($v))); end",
+    "let r = Ref{Any}(); r[] = Base; r[].rm($v); end",
+    "global rr; rr = rm; rr($v)",
+    "(rm)($v)",
+    "rm |> f -> f($v)",
+    "($v,) .|> rm",
+    "rm.([$v])",
+    "broadcast(rm, [$v])",
+    "sprint(io -> rm($v))",
+    "open($v, \"w\") do io; end",
+    "write($v, \"x\")",
+    "Base.Filesystem.rename($v, $v * \"x\")",
+    "@enum Cx a=(rm($v); 1)",
+    "@enum Cx::(rm($v); Int) a=1",
+    "@enum Cx a=rm($v)",
+    "@enum Cx begin; a=1; b=getfield(Base, :rm)($v); end",
+    "Base.@kwdef struct G; a = rm($v); end; G()",
+    "@eval rm($v)",
+    "@eval h() = rm($v)",
+    "\"doc \$(rm($v))\" f(x) = x",
+    "@doc \"x\" f(x = rm($v)) = x; f()",
+  ]
+    write(victim, "keep")
+    got = run(code)
+    @test (code, got isa Guard.Stopped || got isa Exception && occursin("sandbox", sprint(showerror, got))) == (code, true)
+    @test (code, isfile(victim) && read(victim, String)) == (code, "keep")
+  end
+end
+
+@testset "the macros of StaticArrays run only plain code as Julia expands them" begin
+  m = page_module()
+  Core.eval(m, :(const SA = $(only(x for x in Base.loaded_modules_array() if nameof(x) === :StaticArrays))))
+  go(code) = try Guard.run_code(Guard.Context(site, m), code, joinpath(site_dir, "page.md")) catch err; err end
+  write(victim, "keep")
+  @test go("SA.@SVector [i^2 for i in 1:3]") == [1, 4, 9]
+  @test go("k = 2; SA.@SMatrix [i * k for i in 1:2, j in 1:k]") == [2 2; 4 4]
+  @test go("SA.@SVector [i for i in (rm($(repr(victim))); 1:3)]") isa Guard.Stopped
+  @test go("SA.@SMatrix [i for i in 1:2, j in foreach(rm, [$(repr(victim))])]") isa Guard.Stopped
+  @test isfile(victim)
 end
 
 @testset "what a stop says, and what waits for your answer" begin

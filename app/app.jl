@@ -722,7 +722,7 @@ warm_up() = begin
   web = joinpath(mkpath(joinpath(BROWSER_FOLDER[], "warm.example.com")), "sums.md")
   victim = joinpath(dir, "keep.txt")
   write(victim, "keep")
-  write(web, "# Sums\n\nSay !`n = 6` and so !`twice = 2n`.\n\n```sheet\nA = 1 to 3\nB = A * n\n```\n\n```ui\nrm($(repr(victim)))\n```\n")
+  write(web, "# Sums\n\nSay !`n = 6` and so !`twice = 2n`.\n\n```sheet\nA = 1 to 3\nB = A * n\n```\n\n```ui\nrm($(repr(victim)))\n```\n\n```ui\ngone() = rm($(repr(victim)))\ngone()\n```\n")
   open!(e, web)
   frame(w); frame(w)
   (sandboxed(web) && sum_shown(e, "twice = 2n", 1) == ("12", false)) || error("A page from the web didn't run its sums in the sandbox")
