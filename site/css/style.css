@@ -82,6 +82,9 @@ a.plain:hover, a:hover > .plain { text-decoration-color: currentColor; color: va
 .get .plain { font-size: 19px; }
 .get small { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin-top: 2px; }
 
+.others { margin: 12px 0 0; color: var(--dim); font-size: 13.5px; }
+.hero .others { padding-left: 60px; }   /* under the words of the download line, not under its icon */
+
 /* ---------- First screen ---------- */
 .hero { max-width: var(--wrap); margin: 0 auto; padding: clamp(56px, 8vw, 104px) var(--pad) clamp(64px, 7vw, 96px); display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px 64px; align-items: start; }
 .hero > * { min-width: 0; }
@@ -506,6 +509,11 @@ a.plain:hover, a:hover > .plain { text-decoration-color: currentColor; color: va
 .close .get { text-align: left; }
 .close .note { margin-top: 18px; }
 .close .next { margin-top: 28px; font-size: 14px; }
+.systems { max-width: 1000px; margin: 64px auto 0; text-align: left; }
+.systems p { margin: 0 0 8px; color: var(--dim); font-size: 13px; text-wrap: pretty; }
+.systems a { color: var(--accent); font-size: 14px; }
+.systems code { color: var(--ink); white-space: nowrap; }
+.close .systems-note { max-width: 74ch; margin: 24px auto 0; text-wrap: balance; }
 .foot { max-width: var(--wrap); margin: 0 auto; padding: 28px var(--pad) 40px; display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; color: var(--dim); font-size: 12.5px; border-top: 1px solid var(--rule); }
 .foot nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 

@@ -9,24 +9,53 @@
 
   /* ---------- The newest release, for the download links ---------- */
   const RELEASE_API = 'https://api.github.com/repos/jkroso/Ladder/releases/latest';
-  const CACHE_KEY = 'ladder_latest_release_v1';
-  function applyRelease(info) {
-    if (!info) return;
-    qa('.js-version').forEach((el) => { el.textContent = 'v' + String(info.version).replace(/^v/, ''); });
-    if (info.url) qa('.js-download').forEach((el) => el.setAttribute('href', info.url));
+  const CACHE_KEY = 'ladder_latest_release_v2';
+  // Each system's file in a release, and what the download button says to a visitor who has that system
+  const FILES = {
+    mac: { file: /^Ladder-[\d.]+\.zip$/ },
+    windows: { file: /^Ladder-Windows-[\d.]+\.zip$/, label: 'Download for Windows', needs: 'Windows 10 and 11' },
+    linux: { file: /^Ladder-Linux-[\d.]+\.tar\.gz$/, label: 'Download for Linux', needs: 'Intel or AMD' },
+    arm: { file: /^Ladder-Linux-ARM-[\d.]+\.tar\.gz$/, label: 'Download for Linux', needs: 'ARM' },
+  };
+  // A phone can't run Ladder, so it's offered the Mac's file, as a Mac is
+  const agent = navigator.userAgent;
+  let system = /Android|iPhone|iPad|CrOS/.test(agent) ? 'mac' : /Windows/.test(agent) ? 'windows' : !/Linux/.test(agent) ? 'mac' : /aarch64|armv/i.test(agent) ? 'arm' : 'linux';
+  let release = null;
+  function showRelease() {
+    const { label, needs } = FILES[system];
+    if (label) {
+      qa('.js-label').forEach((el) => { el.textContent = label; });
+      qa('.js-needs').forEach((el) => { el.textContent = needs; });
+      qa('.js-others').forEach((el) => { el.textContent = 'How to install it, and the files for other systems'; });
+    }
+    if (!release) return;
+    qa('.js-version').forEach((el) => { el.textContent = 'v' + String(release.version).replace(/^v/, ''); });
+    qa('.js-download').forEach((el) => el.setAttribute('href', (release.files[system] || release).url));
+    qa('[data-file]').forEach((el) => {
+      const file = release.files[el.dataset.file];
+      if (!file) return;
+      el.setAttribute('href', file.url);
+      q('.js-size', el.parentElement).textContent = ' ' + Math.round(file.size / 1e6) + ' MB';
+    });
   }
+  showRelease();
+  // Chrome on Linux says Intel for every processor, until it's asked
+  if (system === 'linux' && navigator.userAgentData) navigator.userAgentData.getHighEntropyValues(['architecture'])
+    .then((d) => { if (d.architecture === 'arm') { system = 'arm'; showRelease(); } }).catch(() => {});
   try {
     const cached = sessionStorage.getItem(CACHE_KEY);
-    if (cached) applyRelease(JSON.parse(cached));
+    if (cached) { release = JSON.parse(cached); showRelease(); }
     else fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d || !d.tag_name) return;
-        // The Mac's file. The Windows one is a .zip too, called Ladder-Windows-<version>.zip
-        const zip = (d.assets || []).find((a) => /^Ladder-[\d.]+\.zip$/.test(a.name));
-        const info = { version: d.tag_name, url: zip ? zip.browser_download_url : d.html_url };
-        sessionStorage.setItem(CACHE_KEY, JSON.stringify(info));
-        applyRelease(info);
+        release = { version: d.tag_name, url: d.html_url, files: {} };
+        Object.entries(FILES).forEach(([name, { file }]) => {
+          const found = (d.assets || []).find((a) => file.test(a.name));
+          if (found) release.files[name] = { url: found.browser_download_url, size: found.size };
+        });
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify(release));
+        showRelease();
       })
       .catch(() => {});
   } catch (e) { /* storage or the network is off: the links keep their own address */ }

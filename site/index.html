@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="preload" href="assets/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/GeistMono.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=0.13">
 </head>
 <body>
   <header class="bar" id="bar">
@@ -42,10 +42,11 @@
         <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
           <img src="assets/icon.png" alt="" width="46" height="46">
           <span>
-            <span class="plain" style="font-size:19px">Download for Mac</span>
-            <small><span class="js-version">v0.10.0</span> · Apple Silicon</small>
+            <span class="plain js-label" style="font-size:19px">Download for Mac</span>
+            <small><span class="js-version">v0.10.0</span> · <span class="js-needs">Apple Silicon</span></small>
           </span>
         </a>
+        <p class="others"><a class="plain js-others" href="#get">Also for Windows and Linux</a></p>
       </div>
     </header>
 
@@ -311,21 +312,40 @@ Media.library(Ladder)
       </div>
     </div>
 
-    <section class="close" aria-labelledby="h-get">
+    <section class="close" id="get" aria-labelledby="h-get">
       <h2 id="h-get" class="vh">Download Ladder</h2>
       <a class="get js-download" href="https://github.com/jkroso/Ladder/releases/latest">
         <img src="assets/icon.png" alt="" width="46" height="46">
         <span>
-          <span class="plain" style="font-size:19px">Download Ladder</span>
-          <small><span class="js-version">v0.6.0</span> · Apple Silicon</small>
+          <span class="plain js-label" style="font-size:19px">Download Ladder</span>
+          <small><span class="js-version">v0.6.0</span> · <span class="js-needs">Apple Silicon</span></small>
         </span>
       </a>
       <p class="note">It opens on a Welcome page where you can try everything.</p>
+      <div class="blocks systems">
+        <div>
+          <b>Mac</b>
+          <p><a class="plain" data-file="mac" href="https://github.com/jkroso/Ladder/releases/latest">Apple Silicon</a><span class="js-size"></span></p>
+          <p>Needs macOS 12 or later. Open the zip file and move Ladder to your Applications folder. It updates itself after that.</p>
+        </div>
+        <div>
+          <b>Windows</b>
+          <p><a class="plain" data-file="windows" href="https://github.com/jkroso/Ladder/releases/latest">Windows 10 and 11</a><span class="js-size"></span></p>
+          <p>Unpack the zip file where you want to keep Ladder, and open <code>Ladder\bin\ladder.exe</code>. Ladder isn't signed yet, so Windows may say that it protected your PC. Click More info, then Run anyway.</p>
+        </div>
+        <div>
+          <b>Linux</b>
+          <p><a class="plain" data-file="linux" href="https://github.com/jkroso/Ladder/releases/latest">Intel or AMD</a><span class="js-size"></span></p>
+          <p><a class="plain" data-file="arm" href="https://github.com/jkroso/Ladder/releases/latest">ARM</a><span class="js-size"></span></p>
+          <p>Needs Ubuntu 22.04, Debian 12, Fedora 36 or later. Run <code>tar xzf Ladder-Linux-*.tar.gz</code>, then <code>Ladder/install.sh</code>.</p>
+        </div>
+      </div>
+      <p class="note systems-note">On Windows and Linux, Ladder can't play video or sound, show PDF pages, check spelling or send notifications yet. It doesn't update itself there, so come back here for a new version.</p>
     </section>
   </main>
 
   <footer class="foot">
-    <span>ladder.software · For Mac · Everything stays a file</span>
+    <span>ladder.software · For Mac, Windows and Linux · Everything stays a file</span>
     <nav aria-label="Footer">
       <a class="plain" href="features.html">Features</a>
       <a class="plain" href="agents.html">Agents</a>
@@ -334,6 +354,6 @@ Media.library(Ladder)
     </nav>
   </footer>
 
-  <script src="js/main.js"></script>
+  <script src="js/main.js?v=0.13"></script>
 </body>
 </html>
