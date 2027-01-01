@@ -594,7 +594,7 @@ end
 @testset "stage evicts stale GPU buffers and DesignView drops CPU duplicates" begin
   s = V.GLs.Stage()
   if s === nothing
-    @info "macOS gave no OpenGL context, so stage eviction isn't checked"
+    @info "This computer gave no OpenGL context, so stage eviction isn't checked"
   else
     try
       tri = Float32[0, 0, 0, 0, 0, 1, 1,  10, 0, 0, 0, 0, 1, 1,  0, 10, 0, 0, 0, 1, 1]
@@ -638,7 +638,7 @@ end
 @testset "thin 2 mm sheet hides ribs and inner edges behind it at grazing angles" begin
   s = V.GLs.Stage()
   if s === nothing
-    @info "macOS gave no OpenGL context, so thin-sheet edge occlusion isn't checked"
+    @info "This computer gave no OpenGL context, so thin-sheet edge occlusion isn't checked"
   else
     try
       quad(x0, x1, y0, y1, z, nx, ny, nz, face) = Float32[
@@ -723,7 +723,7 @@ end
   @test V.GLs.Lines(:b, Float32[0, 0, 0, 1, 0, 0], (1f0, 1f0, 1f0, 1f0), 1f0; hidden=false).depth == :none
   s = V.GLs.Stage()
   if s === nothing
-    @info "macOS gave no OpenGL context, so Lines depth/dash modes aren't checked"
+    @info "This computer gave no OpenGL context, so Lines depth/dash modes aren't checked"
   else
     try
       quad(x0, x1, y0, y1, z, face) = Float32[

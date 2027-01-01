@@ -276,6 +276,9 @@ void main() {
   body_face = body_id > 0u
     ? vec4(float(body_id & 255u), float((body_id >> 8u) & 255u), float(fi & 255u), float((fi >> 8u) & 255u)) / 255.0
     : vec4(0.0);
+  // Parallels' driver writes a second colour that's the same all over a surface to samples where the surface is hidden. What's added
+  // is different at each sample, and too little to change a number.
+  body_face += away * 1e-12;
   // The face of a cut (see `cap!`) is flat, in the body's colour, with hatch lines `cap.y` pixels apart, or none for 0
   if (cap.x > 0.5) {
     float hatch = cap.y > 0.0 && mod(gl_FragCoord.x + gl_FragCoord.y, cap.y) < max(cap.y * 0.2, 1.0) ? 0.62 : 1.0;
