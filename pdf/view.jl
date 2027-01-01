@@ -3352,7 +3352,7 @@ function _describe_export_sheet(v::PDFEditorView, pal)
                      close_export_menu!(v)
                    end; disabled=is_locked),
         action_row(:ocr, "search", ocr_busy ? "Running OCR…" : "Run OCR (Searchable Text)",
-                   "Recognize scanned text via Apple Vision in background",
+                   "Recognize scanned text $(Sys.isapple() ? "via Apple Vision " : "")in background",
                    _ -> (run_ocr_async!(v); close_export_menu!(v)); disabled=(is_locked || ocr_busy)),
         action_row(:compress, "file-earmark", "Compress PDF…", "Reduce file size while preserving vector pages",
                    e -> begin

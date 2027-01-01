@@ -680,7 +680,7 @@ end
       # Apple Vision OCR async job via run_ocr_async! + poll_background!
       scan_path = joinpath(tmpdir, "scanned_ocr.pdf")
       # Where the system can't find words in a picture, this says what it would find in the scan
-      if Pdfium.used() && Engine.FIND_WORDS[] === nothing
+      if Pdfium.used() && Engine.word_finder() === nothing
         Engine.FIND_WORDS[] = (pixels, w, h) -> [("SCANNED RECEIPT", 0.12w, 0.18h, 0.55w, 0.035h), ("TOTAL 42.50", 0.12w, 0.27h, 0.38w, 0.035h)]
       end
       PDFBridge.make_scanned_fixture(scan_path)

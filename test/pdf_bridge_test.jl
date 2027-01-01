@@ -416,7 +416,7 @@ const REPO_ROOT = dirname(@__DIR__)
       @test isempty(pre_spans)
 
       # Where the system can't find words in a picture, this says what it would find in the scan
-      if Pdfium.used() && Engine.FIND_WORDS[] === nothing
+      if Pdfium.used() && Engine.word_finder() === nothing
         Engine.FIND_WORDS[] = (pixels, w, h) -> [("SCANNED RECEIPT", 0.12w, 0.18h, 0.55w, 0.035h), ("TOTAL 42.50", 0.12w, 0.27h, 0.38w, 0.035h)]
       end
       ocr_path = joinpath(dir, "scanned_ocr.pdf")

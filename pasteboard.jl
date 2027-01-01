@@ -23,7 +23,7 @@
 #     release!()   # read the clipboard as it is again
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
-@use "github.com/jkroso/MiniFB.jl" clipboard clipboard! clipboard_files clipboard_picture
+@use "github.com/jkroso/MiniFB.jl" clipboard clipboard! clipboard_files clipboard_picture clipboard_picture!
 @use Skia
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
@@ -69,6 +69,18 @@ set_text!(s::AbstractString, pb::Object=board()) = begin
   end
   HELD[] = nothing
   String(s)
+end
+
+"Put a picture, the bytes of a PNG file, on the clipboard `pb`. True when that worked."
+set_picture!(file::Vector{UInt8}, pb::Object=board()) = begin
+  isempty(file) && return false
+  HELD[] = nothing
+  Sys.isapple() || return clipboard_picture!(file)
+  with_pool() do
+    msg(pb, "clearContents")
+    data = ccall((:objc_msgSend, libobjc), Object, (Object, Object, Ptr{UInt8}, UInt), cls("NSData"), sel("dataWithBytes:length:"), file, length(file))
+    data != C_NULL && ccall((:objc_msgSend, libobjc), Bool, (Object, Object, Object, Object), pb, sel("setData:forType:"), data, nsstring("public.png"))
+  end
 end
 
 "The files and folders that the clipboard holds, as paths: what ⌘C in the Finder copies"

@@ -858,7 +858,7 @@ end
 add_command!(flatten_pdf_copy!, name=:flatten_pdf_copy,
              title="Flatten PDF Copy: bake form fields and annotations into page content")
 add_command!(run_ocr_on_pdf!, name=:run_ocr_on_pdf,
-             title="Run OCR on PDF: recognize scanned text via Apple Vision")
+             title="Run OCR on PDF: recognize scanned text" * (Sys.isapple() ? " via Apple Vision" : ""))
 add_command!(compress_pdf_cmd!, name=:compress_pdf,
              title="Compress PDF: save a smaller copy while preserving vector pages")
 add_command!(fill_pdf_form_from_profile!, name=:fill_pdf_form_from_profile,

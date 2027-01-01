@@ -1,12 +1,14 @@
 # Native macOS Vision framework integration for Ladder's image editor:
 # - `detect_text_boxes(path, w, h)` — OCR via `VNRecognizeTextRequest` returning
 #   recognized text strings and top-left pixel bounding boxes for Smart Redaction.
+#   Windows and Linux find them with `system/words_in.jl`.
 # - `generate_foreground_mask_png(path)` — On-device subject isolation via
 #   `VNGenerateForegroundInstanceMaskRequest` (macOS 14+), producing an RGBA PNG
 #   alpha matte that attaches non-destructively to any layer's `Mask(:alpha)`.
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg get_value nsstring jstring with_pool
 @use "./io" => ImageIO
+@use "../system/words_in" words_in can_read
 @use Skia
 
 const Vision = "/System/Library/Frameworks/Vision.framework/Vision"
@@ -24,13 +26,26 @@ end
 
 _cf_release(o::ObjPtr) = (o == C_NULL || ccall((:CFRelease, CoreFoundation), Cvoid, (ObjPtr,), o); nothing)
 
+"What to say when no text was found: that there's none, or that this computer can't look"
+nothing_found() = Sys.isapple() || can_read() ? "No text detected" :
+                  Sys.islinux() ? "To find text in pictures, install the program tesseract" : "This Windows has no text recognition for your languages"
+
+found_text_boxes(path, img_w, img_h) = begin
+  img = ImageIO.decode_image_file(path)
+  img == C_NULL && return TextBox[]
+  pixels, w, h = try ImageIO.read_rgba_bytes(img) finally Skia.sk_image_unref(img) end
+  across, down = img_w / max(w, 1), img_h / max(h, 1)
+  TextBox[TextBox(l.text, l.x * across, l.y * down, l.w * across, l.h * down) for l in words_in(pixels, w, h)]
+end
+
 """
 Run macOS Vision OCR on the image at `path` (dimensions `img_w × img_h`) and return
 a `Vector{TextBox}` with top-left pixel coordinates suitable for smart redaction.
 """
 function detect_text_boxes(path::AbstractString, img_w::Real, img_h::Real)::Vector{TextBox}
   out = TextBox[]
-  (Sys.isapple() && isfile(path) && img_w > 0 && img_h > 0) || return out
+  (isfile(path) && img_w > 0 && img_h > 0) || return out
+  Sys.isapple() || return found_text_boxes(path, img_w, img_h)
   Base.Libc.Libdl.dlopen(Vision)
   with_pool() do
     url = msg(cls("NSURL"), "fileURLWithPath:", nsstring(abspath(String(path))))

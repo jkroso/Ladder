@@ -1240,7 +1240,7 @@ Offer.tools(v::PDFEditorView) = Tool[
   Tool(extract_pages!, "extract_pages!(shown, pages, out_path)", "Extract 1-based `pages` (with current edits) into a standalone PDF at `out_path`."),
   Tool(edit_text!, "edit_text!(shown, page, old_text_or_rect, replacement; font_size=nothing, color=nothing)", "Record an in-place text replacement for a matching text span or explicit `(x, y, w, h)` rect (applied on save)."),
   Tool(redact!, "redact!(shown, page, query_or_rects; apply=false, label=\"\", color=\"#000000\")", "Mark redactions by text query or `(x, y, w, h)` rects; pass `apply=true` to permanently burn and strip underlying content now."),
-  Tool(ocr!, "ocr!(shown; pages=nothing)", "Run Apple Vision OCR synchronously on scanned pages, embed a searchable text layer, and reload the editor."),
+  Tool(ocr!, "ocr!(shown; pages=nothing)", "Run $(Sys.isapple() ? "Apple Vision " : "")OCR synchronously on scanned pages, embed a searchable text layer, and reload the editor."),
   Tool(compress!, "compress!(shown, out_path; dpi=150, quality=0.72)", "Write a compressed copy of the PDF to `out_path`."),
   Tool(flatten_save!, "flatten_save!(shown, out_path)", "Write a flattened read-only copy to `out_path` baking all form values, annotations, and text edits into page content."),
   Tool(undo!, "undo!(shown)", "Undo the last edit (⌘Z)."),

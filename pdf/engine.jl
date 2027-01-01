@@ -9,6 +9,7 @@
 @use "./pdfium" => P
 @use "./objects" => O
 @use "./objects" Name Ref_ Text Stream Dict_ look follow add! number
+@use "../system/words_in" finder
 @use "github.com/jkroso/JSON.jl" parse_json write_json
 @use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/UI.jl" skia_font
@@ -17,8 +18,10 @@
 
 const Rect = NTuple{4,Float64}      # left, bottom, how wide, how tall
 
-"Finds words in a picture for `ocr`: `(pixels, wide, tall)` gives (words, left, top, wide, tall) in pixels for each line. It's nothing when this system can't."
+"A test's own way to find the words in a picture, in place of the system's: `(pixels, wide, tall)` gives (words, left, top, wide, tall) in pixels for each line"
 const FIND_WORDS = Ref{Any}(nothing)
+"What finds the words in a picture for `ocr`, or nothing when this system can't"
+word_finder() = FIND_WORDS[] === nothing ? finder() : FIND_WORDS[]
 
 fail(words) = error("error: " * words)
 
@@ -1792,8 +1795,10 @@ compress(from, to, dpi, quality, password) = lock(P.LOCK) do
 end
 
 ocr(from, to, csv, password) = lock(P.LOCK) do
-  FIND_WORDS[] === nothing && fail(Sys.islinux() ? "To find words in scanned pages, install the program tesseract. Most systems call its package tesseract-ocr." :
-                                                   "This system can't find words in pictures")
+  find = word_finder()
+  find === nothing && fail(Sys.islinux() ? "To find words in scanned pages, install the program tesseract. Most systems call its package tesseract-ocr." :
+                           Sys.iswindows() ? "Windows has no language that it can read in pictures. Settings > Time & language > Language & region adds one." :
+                                             "This system can't find words in pictures")
   d = open_file(from, password)
   file = objects(d)
   pages = page_list(file)
@@ -1804,7 +1809,7 @@ ocr(from, to, csv, password) = lock(P.LOCK) do
     page = follow(file, pages[n])
     pixels, w, h = raster(d, n, 250.0)
     unlock(P.LOCK)          # finding the words takes a second or more, and the window draws meanwhile
-    found = try FIND_WORDS[](pixels, w, h) finally lock(P.LOCK) end
+    found = try find(pixels, w, h) finally lock(P.LOCK) end
     push!(done, n)
     isempty(found) && continue
     pw, ph = shown_size(file, page)

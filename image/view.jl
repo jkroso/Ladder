@@ -1427,7 +1427,7 @@ function run_detect_text!(v::ImageView)
     boxes = [Vision.TextBox(b.text, b.x + cx, b.y + cy, b.w, b.h) for b in boxes]
   end
   v.ocr_boxes = boxes
-  toast!(v, isempty(boxes) ? "No text detected" : "Detected $(length(boxes)) text region(s) — click any box to redact")
+  toast!(v, isempty(boxes) ? Vision.nothing_found() : "Detected $(length(boxes)) text region(s) — click any box to redact")
   boxes
 end
 

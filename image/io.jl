@@ -6,6 +6,7 @@
 @use Skia
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../pasteboard" => Pasteboard
+@use "./tiff" istiff tiff_pixels
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const ImageIO = "/System/Library/Frameworks/ImageIO.framework/ImageIO"
@@ -77,6 +78,10 @@ end
 function decode_skia_bytes(bytes::AbstractVector{UInt8})::Ptr{Skia.sk_image_t}
   isempty(bytes) && return Ptr{Skia.sk_image_t}(C_NULL)
   raw = bytes isa Vector{UInt8} ? bytes : Vector{UInt8}(bytes)
+  if istiff(raw)   # Skia doesn't read these
+    found = tiff_pixels(raw)
+    return found === nothing ? Ptr{Skia.sk_image_t}(C_NULL) : skimage_from_rgba(found...)
+  end
   data = GC.@preserve raw Skia.sk_data_new_with_copy(pointer(raw), Csize_t(length(raw)))
   data == C_NULL && return Ptr{Skia.sk_image_t}(C_NULL)
   try
@@ -591,29 +596,14 @@ function skimage_from_rgba(buf::Vector{UInt8}, w::Integer, h::Integer; premul::B
   end
 end
 
-# --- macOS pasteboard image copy / paste ---------------------------------------------
+# --- a picture on the clipboard -------------------------------------------------------
 
-"Write PNG image bytes onto the macOS pasteboard (`pb` defaults to the general pasteboard)."
-function copy_png_to_pasteboard(png_bytes::AbstractVector{UInt8}; pb::ObjPtr=C_NULL)::Bool
-  (Sys.isapple() && !isempty(png_bytes)) || return false
-  raw = png_bytes isa Vector{UInt8} ? png_bytes : Vector{UInt8}(png_bytes)
-  with_pool() do
-    Base.Libc.Libdl.dlopen(AppKit)
-    board = pb == C_NULL ? msg(cls("NSPasteboard"), "generalPasteboard") : pb
-    board == C_NULL && return false
-    msg(board, "clearContents")
-    nsdata = ccall((:objc_msgSend, libobjc), ObjPtr, (ObjPtr, ObjPtr, Ptr{UInt8}, UInt),
-                   cls("NSData"), sel("dataWithBytes:length:"), raw, UInt(length(raw)))
-    nsdata == C_NULL && return false
-    ok = ccall((:objc_msgSend, libobjc), Bool, (ObjPtr, ObjPtr, ObjPtr, ObjPtr),
-               board, sel("setData:forType:"), nsdata, nsstring("public.png"))
-    ok
-  end
-end
+"Write PNG image bytes onto the clipboard (on a Mac, `pb` names another than the general one)."
+copy_png_to_pasteboard(png_bytes::AbstractVector{UInt8}; pb::ObjPtr=C_NULL)::Bool =
+  Pasteboard.set_picture!(Vector{UInt8}(png_bytes), pb == C_NULL ? Pasteboard.board() : pb)
 
-"Read an image (`(ext, bytes)`) from the macOS pasteboard, or `nothing` if none."
+"Read an image (`(ext, bytes)`) from the clipboard, or `nothing` if none."
 function read_pasteboard_image(; pb::ObjPtr=C_NULL)::Union{Nothing,Tuple{String,Vector{UInt8}}}
-  Sys.isapple() || return nothing
   found = pb == C_NULL ? Pasteboard.media() : Pasteboard.media(pb)
   found === nothing && return nothing
   ext, bytes = found
