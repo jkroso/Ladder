@@ -16,8 +16,9 @@ include("extensions.jl")
 @use "./facts" => Facts
 @use "./env" => AppEnv
 @use "./crash" crash_log_path crash_context log_crash!
+@use "./one_ladder" => OneLadder
 @use ".." => LadderMod
-@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN work_ended Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE EXT_CACHE_PRELOAD EXT_CACHE_BUILD LEARNED_LOAD LEARN
+@use ".." build_editor open_editor move_old_folders! run_startup! startup_page STARTUP_FOLDER STARTUP WELCOME restyle! problems pages_dir SIDEBAR_ICONS FILE_ICONS todo_at inbox Agent INSERTS PLAN_ICONS SCHEDULE_ICONS BLOCK_ICONS window! editors issettings theme! Update open! level! SOURCE_FILES kinds LAST_RUN work_ended Terms BROWSER_FOLDER sandboxed SANDBOX_ASKS made=>sum_shown forget_waiters! SETTINGS_FILE load_settings! save_settings! PLACE_FILE keep_place! take_place! place_editor put_place! STARTUP_WAKE on_main EXT_CACHE_PRELOAD EXT_CACHE_BUILD LEARNED_LOAD LEARN
 @use NetworkOptions
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
@@ -2085,6 +2086,7 @@ try
   check_terminal()
   check_system()
   check_media()
+  Sys.isapple() || OneLadder.check()
 finally
   CadViewMod.KEEP_OPEN[] = was_keep_open
   isempty(FFMPEG) || delete!(ENV, "UI_FFMPEG")
@@ -2295,6 +2297,7 @@ self_test() = begin
   check_letters()
   check_media()
   check_system()
+  Sys.isapple() || OneLadder.check()
   check_terminal(shell=true)
   Engines.stop_all!()
   # Last, since a startup page would use the caches of the person's own Ladder from here on
@@ -2323,7 +2326,22 @@ open_ladder(args) = begin
   # MiniFB's wake says that the window has something new, so it draws all of itself, not just its turning rings
   Opened.wake[] = @cfunction(MiniFB.wake!, Cvoid, ())
   STARTUP_WAKE[] = Opened.wake[]
-  open_editor(args)
+  Sys.isapple() && return open_editor(args)
+  # Windows and Linux start another Ladder for each file. That one gives its files to this one, while this one has a window.
+  began = Ref(false)
+  has_window() = any(isopen, copy(MiniFB.windows)) ? (began[] = true) : !began[]
+  OneLadder.listen!(takes=has_window) do files
+    # It answers at once. The window can be busy, as while it opens.
+    Threads.@spawn on_main() do
+      append!(Opened.files, isempty(files) ? [""] : files)
+      MiniFB.wake!()
+    end
+  end
+  try
+    open_editor(args)
+  finally
+    OneLadder.stop!()
+  end
 end
 
 """
@@ -2361,6 +2379,7 @@ end
 
 function (@main)(args::Vector{String})
   is_app() || return 0
+  Sys.isapple() || !OneLadder.hand_over(args) || return 0   # another Ladder is open, and has the files now
   use_own_curl!()
   run_app(open_ladder, args, self_test;
           on_crash=(e, bt, a) -> begin

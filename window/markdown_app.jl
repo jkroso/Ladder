@@ -107,19 +107,22 @@ end
 """
 The files that macOS asked Ladder to open, which it hasn't opened yet. macOS
 asks when you double-click a Markdown file in the Finder or drop one on
-Ladder's icon. The app puts its own list here.
+Ladder's icon. The app puts its own list here. On Windows and Linux another
+Ladder gives the files, and an empty string when you started Ladder with none:
+see app/one_ladder.jl.
 """
 const inbox = Ref(String[])
 
 """
 Show the last file or folder that macOS asked for. A window shows one file, so
-that's the one to show.
+that's the one to show. It's true when macOS asked for something.
 """
 receive!(e) = begin
   files = inbox[]
-  isempty(files) && return
+  isempty(files) && return false
   path = pop!(files)
   empty!(files)
   isdir(path) ? open_on_folder!(e, path) : isfile(path) && open!(e, path)
   touch!(e)
+  true
 end

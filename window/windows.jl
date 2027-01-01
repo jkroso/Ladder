@@ -1005,6 +1005,13 @@ end
 "Bring the window `win` to the front, out of the Dock if it's there"
 raise!(win) = (isopen(win) && front!(win); nothing)
 
+"Bring the window `win` to the front as it shows a file that you opened in another program. macOS does that itself."
+come_front!(win) = begin
+  (Sys.isapple() || win === nothing) && return nothing
+  Sys.islinux() && MiniFB.X11.server[] !== nothing && MiniFB.X11.now!()
+  raise!(win)
+end
+
 # --- a notification when an agent has finished ---------------------------------------
 #
 # An agent can work in one tab while you look at another tab, or at another
@@ -1265,7 +1272,7 @@ describe_window(e::Editor) = begin
     e.applied = look_key(e)
   end
   behind = behind_of(e) !== nothing   # a page behind a window, which an agent works on: what's the window's own has no turn
-  behind || receive!(e)   # a file that macOS asked for shows: before all that works on the page that shows
+  behind || receive!(e) && come_front!(win)   # a file that macOS asked for shows: before all that works on the page that shows
   await_default!(e)
   remote_tick!(e)   # a page from the web that came shows: before `refresh!`, and before all that works on the page that shows
   page_load_tick!(e)   # swap in an async file read or folder listing before `refresh!`
