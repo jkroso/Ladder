@@ -168,10 +168,12 @@ end
     end
     @test length(areas) > 3 && maximum(areas[1:end-1]) < 0.12
     rest(e, frames)
+    e.blink = time()   # the caret shows in both pictures
     slid = copy(frame(w))
     saved = skipping[]
     skipping[] = false
     empty!(e.flows)
+    e.blink = time()
     same = alike(copy(frame(w)), slid)
     @test same
     skipping[] = saved
