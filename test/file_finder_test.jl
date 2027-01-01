@@ -308,9 +308,9 @@ end
   old = repository(home, "Desktop/Old", "202601011200")
   new = repository(home, "Desktop/Code/New", "202611011200")
   mid = repository(home, "work/Mid", "202606011200")
-  # None of these is a project: it's hidden, in Library, in node_modules, or in a repository
+  # None of these is a project: it's hidden, in the Library of a Mac, in node_modules, or in a repository
   repository(home, ".config/Hidden", "202611021200")
-  repository(home, "Library/Kept", "202611021200")
+  Sys.isapple() && repository(home, "Library/Kept", "202611021200")
   repository(home, "work/node_modules/package", "202611021200")
   repository(home, "Desktop/Code/New/inside", "202611021200")
   @test Set(K.Folders.repositories(home)) == Set([old, new, mid])
