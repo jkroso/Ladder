@@ -438,7 +438,7 @@ bundle_script_engine!(dir) = begin
     name in done && continue
     push!(done, name)
     to = joinpath(dir, name)
-    cp(realpath(named[name]), to; force=true)
+    write(to, read(named[name]))
     chmod(to, 0o755)
     run(`patchelf --set-rpath $("\$ORIGIN") $to`)   # so that it finds the others beside it
     append!(waiting, filter(startswith("libicu"), split(read(`patchelf --print-needed $to`, String))))

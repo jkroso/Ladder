@@ -13,7 +13,7 @@ app_files() = begin
   code = "using Pkg; Pkg.add(\"CURL_jll\"); using CURL_jll; print(stdout, CURL_jll.curl_path)"
   from = read(`$(Base.julia_cmd()) --startup-file=no --project=$dir -e $code`, String)
   to = joinpath(dir, "curl")
-  cp(from, to)
+  write(to, read(from))   # cp would make it a file that only reads, and some shared disks let nothing change that
   chmod(to, 0o755)
   run(`patchelf --set-rpath $("\$ORIGIN/../julia") $to`)   # where the app has Julia's own libraries
   [joinpath("lib", "tools", "curl") => to]
