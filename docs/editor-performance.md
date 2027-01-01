@@ -481,6 +481,8 @@ The mixed [folder benchmark](../test/benchmarks/folder_table.jl) cycles through 
 | Row metadata | 0.330 | 0.089 | 120,576 → 25,344 |
 | Scroll during rename | 22.186 | 1.871 | 6,612,192 → 603,472 |
 
+The subtitle above a folder or repository table keeps its counts and formatted size until the listing revision, item count or total bytes change. For 100,000 synthetic entries, a repeated read took under 0.01 μs and allocated zero bytes, down from 83.73 μs and 1,104 bytes at `00bd7c62`. The benchmark times 100 reads together and reports the cost per read. Empty folders and pending first reads still show their current status immediately.
+
 ```sh
 KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/folder_table.jl 1000 mixed
 KIP_FROZEN=1 julia --project=. test/hook_cache_test.jl
@@ -502,6 +504,8 @@ Warm medians for the [navigation benchmark](../test/benchmarks/navigation.jl) wi
 | Finder keystroke and frame | 2.339 | 1.646 | 2,690,848 → 493,328 |
 | Folder keystroke and frame | 3.881 | 2.076 | 3,943,264 → 1,724,496 |
 
+A later pass kept the sorted folder results as a view over the listing. Each search owns its index order, and a row gets its own highlight positions when it comes into view. With all 4,000 files matching, extending `p` to `pr` in name order went from 0.412 to 0.288 ms and 582,800 to 33,552 bytes. The full keystroke frame changed little at 2.076 → 2.039 ms, with 1,392,272 bytes allocated.
+
 ## 17. Backspace, editing with Find open and the Markdown popup
 
 Find keeps up to eight previous prefixes with a combined budget of 2 MiB for query bytes and match positions. A backspace to a saved prefix restores its matches. Deleting a letter after a paste still requires a fresh search (2.52 ms). After an edit, Find discards the prefixes and uses the buffer's change journal to rescan affected lines and shift the matches below them. If the journal no longer covers the edit, Find scans the whole page.
@@ -522,7 +526,7 @@ An edit can also leave every match in place. Comparing only the changed lines be
 
 ## 18. Unchanged Markdown columns
 
-The page keeps the positions and heights of its column groups with the layout that calculated them. When the page contains only text flows and grids, scrolling can use that layout again. The check includes the buffer, caret, selection, width, zoom, styles and calculation versions. A fresh layout is still needed for interactive widgets. A group can span multiple chunks, so the page only reuses a complete layout.
+The page keeps the positions and heights of its column groups with the layout that calculated them. When the page contains only text flows and grids, scrolling can use that layout again. The check includes the buffer, selection, width, zoom, styles and calculation versions. A fresh layout is still needed for interactive widgets. A group can span multiple chunks, so the page only reuses a complete layout.
 
 Warm medians in a hidden 1200 × 800 window for [60 pairs of columns](../test/benchmarks/columns.jl), each with a formatted paragraph beside a list.
 
@@ -532,10 +536,27 @@ Warm medians in a hidden 1200 × 800 window for [60 pairs of columns](../test/be
 | Idle frame | 1.697 | 0.795 | 820,256 → 330,112 |
 | Scroll frame | 3.748 | 2.969 | 1,183,968 → 709,936 |
 
-The 95th percentile for scrolling stayed high at 39.4 → 37.8 ms. The [column tests](../test/columns_view_test.jl) compare group positions and item heights with a fresh layout, and compare the pixels after scrolling with a full redraw.
+The [column tests](../test/columns_view_test.jl) compare group positions and item heights with a fresh layout, and compare the pixels after scrolling with a full redraw.
+
+The parser lists the columns and folded headers in source order, without overlaps. Binary search finds the last start at or before a line and checks whether the line is inside that span. On the 600-group fixture, looking up every line fell from 2.370 to 0.116 ms. Layout after moving the caret fell from 11.52 to 8.77 ms.
+
+The first scroll through the 60 groups had three slow samples. The rectangle around the caret used to change the type of the document's paint key when the caret went offscreen. Keeping the optional rectangle inside a fixed type removed two compilation pauses. The benchmark reports compilation time on slow samples and repeats the same scroll after warmup. In the comparison below the first scroll's 95th percentile fell from 55.5 to 7.5 ms. The first measured frame still spent 53.5 ms compiling.
+
+Moving a collapsed caret between ordinary rich paragraphs changes the pixels of the caret but leaves the line geometry alone. The layout still checks exact positions for selections, plain-text editing, grid cells, standalone comments and embedded content.
+
+Warm medians against `00bd7c62` using the same benchmark for both runs. The arrow keys alternate between Right and Left at the start of the first paragraph. Those rows include event handling and drawing. Machine load was higher during the second run.
+
+| Action | Before (ms) | After (ms) | Allocated bytes before → after |
+|---|---:|---:|---:|
+| 60 groups, arrow key and frame | 3.056 | 1.557 | 897,248 → 390,176 |
+| 600 groups, arrow key and frame | 17.208 | 1.936 | 5,832,608 → 443,552 |
+| 600 groups, layout within a paragraph | 12.882 | 0.081 | 4,850,464 → 7,520 |
+| 600 groups, layout between paragraphs | 13.460 | 0.084 | 4,847,808 → 4,960 |
+| 600 groups, idle frame | 3.348 | 1.783 | 746,768 → 345,840 |
 
 ```sh
 KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/columns.jl 60
+KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/columns.jl 600
 ```
 
 ## Additional architectural experiments
