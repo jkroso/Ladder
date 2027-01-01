@@ -37,6 +37,7 @@
 # it is. That's why loading a package that isn't on this Mac needs your yes.
 
 @use "../paths" inside_path
+@use "../file_panel" COMPUTER
 
 "Something that the code of a page wanted to do. `key` is what your answer is kept by, and `words` finish the words \"… wants to\"."
 struct Action
@@ -467,7 +468,7 @@ shut_action(f, alias::Symbol=:_) = begin
   if alias !== :_ && startswith(string(f isa Function ? nameof(f) : :_), "#")
     return Action("call $alias of $(join(fullname(m), '.'))", "use $alias, a part of $(whose(m))")
   end
-  words = m === Base.Filesystem ? "use $(nameof(f)), which works with the files of your Mac" :
+  words = m === Base.Filesystem ? "use $(nameof(f)), which works with the files of your $COMPUTER" :
           m === Base.Libc ? "use $(nameof(f)), which calls C code" :
           nameof(f) in (:eval, :include, :include_string, :evalfile) ? "run code that the sandbox can't check first" :
           m === Base || m === Core || open_module(m) ? "use $n, which can reach outside the page" :
@@ -769,7 +770,7 @@ end
 run_action(cmd::Base.AbstractCmd) = begin
   names, files = programs(cmd)
   what = isempty(names) ? "a program" : length(names) == 1 ? "the program $(names[1])" : "the programs " * join(names, ", ", " and ")
-  Action("run $(join(names, ", "))$(files ? " with files" : "")", "run $what$(files ? ", with files of your Mac" : "")")
+  Action("run $(join(names, ", "))$(files ? " with files" : "")", "run $what$(files ? ", with files of your $COMPUTER" : "")")
 end
 
 """
@@ -879,7 +880,7 @@ use_action(spec) = begin
   if m !== nothing
     user, repo = m.captures[1], m.captures[2]
     (isdefined(Kip, :hasrepo) ? Kip.hasrepo(user, repo) : isdir(joinpath(Kip.repos, user, repo))) && return nothing
-    return Action("package github.com/$user/$repo", "load the package $user/$repo from GitHub, which isn't on your Mac yet")
+    return Action("package github.com/$user/$repo", "load the package $user/$repo from GitHub, which isn't on your $COMPUTER yet")
   end
   Action("code $spec", "run the code of $(basename(spec)) outside the sandbox")
 end
@@ -1035,7 +1036,7 @@ expr_step(c::Context, s::Expr, sig::Bool, to_call::Bool=false, known=Dict{Int,An
     s.args[1] isa Core.CodeInfo && guard!(c, s.args[1])
     return s
   elseif h === :foreigncall || h === :cfunction
-    return refusal(c, Action("ccall", "call C code, which can do anything that a program on your Mac can do"), s)
+    return refusal(c, Action("ccall", "call C code, which can do anything that a program on your $COMPUTER can do"), s)
   elseif h === :new_opaque_closure
     return refusal(c, Action("generated", "make code as it runs, which the sandbox can't check"), s)
   elseif h === :inbounds || h === :loopinfo

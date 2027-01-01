@@ -12,6 +12,7 @@
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
 
+const CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # the key of most shortcuts
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
 # Each page from the web goes in the browser folder, which is the test's own: see "the browser folder" in remote_page.jl
@@ -277,9 +278,9 @@ end
   @test K.Browsers.title_of(v.browser.html) == "A site"
   # It has the levels of an HTML file, the page at the top. ⌘E goes to its HTML and back.
   @test K.levels(e)[end] == "the page that the HTML makes" && K.level(e) == length(K.levels(e))
-  key(Keys.e, Keys.cmd)
+  key(Keys.e, CMD)
   @test e.buf.view == :text && e.buf.lines[1] == "<!DOCTYPE html><title>A site</title>" && !K.html_shown(e)
-  key(Keys.e, Keys.cmd)
+  key(Keys.e, CMD)
   b = e.buf
   @test b.view == :file && K.html_shown(e)
   # A click on a link of the page goes where Ladder goes: a page of Markdown shows, and ⌘⌥← comes back
@@ -325,16 +326,16 @@ end
   @test first(K.palette_rows(e, K.palette(e))).value.name == :reload_page
   K.close_palette!(e); frames(1)
   # Reload Page asks again, and the page shows what came, at the level that showed
-  key(Keys.e, Keys.cmd)
+  key(Keys.e, CMD)
   page!("https://example.com/site/", "<!DOCTYPE html><title>Again</title><p>New words</p>", type="text/html")
   K.reload_page!(e); frames()
   @test e.buf.view == :text && e.buf.lines[1] == "<!DOCTYPE html><title>Again</title><p>New words</p>"
-  key(Keys.e, Keys.cmd)
+  key(Keys.e, CMD)
   @test K.html_shown(e) && e.nodes[(:html, e.buf.path)].browser.html == "<!DOCTYPE html><title>Again</title><p>New words</p>"
   # Pressing ⌘R reloads a remote HTML page and its Browser even when the HTML bytes are unchanged
   before = e.nodes[(:html, e.buf.path)].browser
   n = length(asked)
-  key(Keys.r, Keys.cmd); frames()
+  key(Keys.r, CMD); frames()
   @test length(asked) == n + 1 && e.nodes[(:html, e.buf.path)].browser !== before
 end
 
@@ -428,7 +429,7 @@ end
   empty!(browsed); K.open_in_browser!(e)
   @test browsed == ["https://example.com/top.md"]
   # ⌘O takes an address: the list says what Return does, and Return asks for the page
-  key(Keys.o, Keys.cmd)
+  key(Keys.o, CMD)
   @test e.popup == :finder
   typed("example.com/prices.md")
   @test K.finder_address(e) == "https://example.com/prices.md" && K.picker_none(e) == "Press Return to open example.com/prices.md"
@@ -445,7 +446,7 @@ end
   rows() = K.palette_rows(e, K.palette(e))
   K.navigate!(e, "example.com/notes.md"); frames()
   # An address that's typed in the list of commands has Navigate first, with where Return goes
-  key(Keys.p, Keys.cmd, Keys.shft)
+  key(Keys.p, CMD, Keys.shft)
   @test e.popup == :commands && "Navigate" in [r.name for r in rows()]
   typed("example.com/prices.md")
   @test K.palette_address(e, K.palette(e)) == "https://example.com/prices.md"
@@ -456,7 +457,7 @@ end
   key(Keys.enter)
   @test e.popup == :none && address() == "https://example.com/prices.md"
   # Navigate by its name asks for the address, and goes when Return gives it one, with no press of Run
-  key(Keys.p, Keys.cmd, Keys.shft)
+  key(Keys.p, CMD, Keys.shft)
   typed("navig")
   @test first(rows()).name == "Navigate" && K.palette_address(e, K.palette(e)) === nothing
   key(Keys.enter)
@@ -468,7 +469,7 @@ end
   @test e.popup == :none && address() == "https://example.com/top.md"
   # ⌘L is Navigate's key: it asks for the address, as taking Navigate from the list does
   K.navigate!(e, "example.com/notes.md"); frames()
-  key(Keys.l, Keys.cmd)
+  key(Keys.l, CMD)
   p = K.palette(e)
   @test e.popup == :commands && p.command !== nothing && p.command.name == :navigate
   typed("example.com/prices.md")
@@ -478,7 +479,7 @@ end
   keys = K.keys_now(e).of
   @test K.caps(first(keys[:navigate])) == "⌘L" && K.caps(first(keys[:select_line])) == "⌘⇧L"
   # Letters that are no address list the commands as they always do
-  key(Keys.p, Keys.cmd, Keys.shft)
+  key(Keys.p, CMD, Keys.shft)
   typed("theme")
   @test first(rows()).name == "Theme" && K.palette_address(e, K.palette(e)) === nothing
   key(Keys.escape); key(Keys.escape)
@@ -829,20 +830,20 @@ end
   K.untoast!(:navigate)
   # A path that's typed in the list of commands has Navigate first, and Return goes there
   rows() = K.palette_rows(e, K.palette(e))
-  key(Keys.p, Keys.cmd, Keys.shft)
+  key(Keys.p, CMD, Keys.shft)
   typed(plan)
   @test first(rows()).name == "Navigate" && first(rows()).note == "Go to " * K.tilde(plan)
   key(Keys.enter)
   @test e.popup == :none && e.buf.path == plan
   # A file's name there is the file of the page's folder. Words are no path, so the commands list as they always do.
-  key(Keys.p, Keys.cmd, Keys.shft)
+  key(Keys.p, CMD, Keys.shft)
   typed("other.md")
   @test K.palette_address(e, K.palette(e)) == other
   foreach(_ -> key(Keys.backspace), 1:3)
   @test K.input(e).text == "other" && K.palette_address(e, K.palette(e)) === nothing
   key(Keys.escape); key(Keys.escape)
   # ⌘L takes a path, as it takes a web address
-  key(Keys.l, Keys.cmd)
+  key(Keys.l, CMD)
   typed(folder * "/other.md")
   key(Keys.enter)
   @test e.popup == :none && e.buf.path == other

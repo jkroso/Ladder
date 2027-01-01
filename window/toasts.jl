@@ -130,9 +130,9 @@ window shows.
 """
 shows_in(it, e) = (it.in_window === nothing || it.in_window === e) && (isempty(it.from) || it.from == page_of(e))
 
-# Where the desktop has no panel to choose a file with, a toast says what gives it one
-NO_PANEL[] = w -> toast!(:no_panel, "Ladder can't ask for a file here",
-                         "It found no program that shows a window for choosing one. Install zenity or kdialog, and try again."; kind=:warning)
+# Where the desktop has no panel to choose a file or to answer a question with, a toast says what gives it one
+NO_PANEL[] = w -> toast!(:no_panel, "Ladder can't ask you here",
+                         "It found no program that shows a window for a question or for choosing a file. Install zenity or kdialog, and try again."; kind=:warning)
 
 "Show a toast of news in each window, or only in the window of `in_window`: see `toast!`"
 news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS, in_window=nothing,

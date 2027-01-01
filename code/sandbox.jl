@@ -7,7 +7,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in!
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
+@use "../file_panel" ask_question ask_over COMPUTER
 @use "../markdown" Line words
 @use "../blocks/sheet" SHEET parts RUN_ROW SHEET_PAGE
 @use "../blocks/sheet" => Sheets
@@ -157,22 +157,15 @@ panel. True when you say that it may, false when you don't, and `:check` when
 you want an agent to read a package of GitHub first: see "a package that an
 agent reads". The button that Return presses is Don't Allow.
 """
-sandbox_panel(site::AbstractString, a::Guard.Action) = with_pool() do
+sandbox_panel(site::AbstractString, a::Guard.Action) = begin
   host = Remote.host(site)
   package = package_repo(a) !== nothing
-  alert = msg(msg(cls("NSAlert"), "alloc"), "init")
-  msg(alert, "setMessageText:", nsstring("Let $host $(a.words)?"))
-  msg(alert, "setInformativeText:", nsstring(
+  n = ask_question("Let $host $(a.words)?",
     "The code of this page runs in a sandbox, and it wants to do that. If you allow it, Ladder lets the code of $host do it from now on.\n\n" *
     (package ? "The sandbox can't check a package's code. Check It First has $(ASKING_AGENT[]) read the package, and then Ladder asks you again.\n\n" : "") *
-    "To let the site's code do anything without asking, trust the site with the shield in the top bar."))
-  msg(alert, "addButtonWithTitle:", nsstring("Don't Allow"))
-  msg(alert, "addButtonWithTitle:", nsstring("Allow"))
-  package && msg(alert, "addButtonWithTitle:", nsstring("Check It First"))
-  # 1000 is the first button, Don't Allow
-  n = ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), alert, sel("runModal"))
-  msg(alert, "release")
-  n == 1002 ? :check : n == 1001
+    "To let the site's code do anything without asking, trust the site with the shield in the top bar.",
+    "Don't Allow", "Allow", (package ? ("Check It First",) : ())...)
+  n === nothing ? nothing : n == 3 ? :check : n == 2
 end
 
 "What asks whether a site's code may do what the sandbox stopped. A test puts its own function here."
@@ -217,9 +210,8 @@ ask_sandbox!(e) = begin
   sandbox_answer(site, a.key) === nothing || return nothing
   any(c -> c.site == site && c.action.key == a.key, PACKAGE_CHECKS) && return nothing   # an agent reads it now
   ASKING_AGENT[] = package_agent(e)
-  yes = SANDBOX_ASKER[](site, a)
-  w = window_of(e)
-  w === nothing || (w.keys = Keys(0))
+  yes = ask_over(window_of(e), SANDBOX_ASKER[], site, a)
+  yes === nothing && return nothing   # nothing could ask, so this isn't a no to keep
   if yes === :check
     check_package!(e, site, a)
     return nothing
@@ -369,17 +361,13 @@ Ask whether the code of a page of `site` may load the package that an agent
 read, with what the agent found, in a panel. True when you say that it may.
 The button that Return presses is Don't Allow.
 """
-package_panel(site::AbstractString, c::PackageCheck) = with_pool() do
+package_panel(site::AbstractString, c::PackageCheck) = begin
   host = Remote.host(site)
-  alert = msg(msg(cls("NSAlert"), "alloc"), "init")
-  msg(alert, "setMessageText:", nsstring(c.safe ? "$(c.agent) found nothing harmful in $(c.repo). Let $host load it?" :
-                                                  "$(c.agent) found that $(c.repo) could harm your Mac. Let $host load it anyway?"))
-  msg(alert, "setInformativeText:", nsstring(c.words * "\n\nThe package's code runs with no sandbox."))
-  msg(alert, "addButtonWithTitle:", nsstring("Don't Allow"))
-  msg(alert, "addButtonWithTitle:", nsstring(c.safe ? "Allow" : "Allow Anyway"))
-  yes = ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), alert, sel("runModal")) == 1001
-  msg(alert, "release")
-  yes
+  n = ask_question(c.safe ? "$(c.agent) found nothing harmful in $(c.repo). Let $host load it?" :
+                            "$(c.agent) found that $(c.repo) could harm your $COMPUTER. Let $host load it anyway?",
+                   c.words * "\n\nThe package's code runs with no sandbox.",
+                   "Don't Allow", c.safe ? "Allow" : "Allow Anyway")
+  n === nothing ? nothing : n == 2
 end
 
 "What asks whether a page may load a package that an agent read. A test puts its own function here."
@@ -397,9 +385,8 @@ ask_package!(e) = begin
   (PACKAGE_ASKER[] !== package_panel || on_screen(e)) || return nothing
   c = popat!(PACKAGE_CHECKS, i)
   rm(c.folder, recursive=true, force=true)
-  yes = PACKAGE_ASKER[](site, c)
-  w = window_of(e)
-  w === nothing || (w.keys = Keys(0))
+  yes = ask_over(window_of(e), PACKAGE_ASKER[], site, c)
+  yes === nothing && return nothing   # nothing could ask, so this isn't a no to keep
   sandbox_answer!(site, c.action.key, yes)
   yes && site_code_changed!(site, (e,))
   nothing

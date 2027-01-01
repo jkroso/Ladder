@@ -8,7 +8,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" epoch padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of redraw_in!
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
+@use "../file_panel" ask_question ask_over COMPUTER
 @use "./notes_page" => NotesPages NotesDirectory
 @use "./macfolders_page" => MacPages DownloadsDirectory TrashDirectory PicturesDirectory ScreenshotsDirectory mac_kind
 @use "./git" => Git
@@ -567,20 +567,12 @@ Ask whether you trust `site`, in a panel: whether its pages' code runs with
 no sandbox. True when you say that you do. The button that Return presses is
 Cancel.
 """
-trust_panel(site::AbstractString) = with_pool() do
-  alert = msg(msg(cls("NSAlert"), "alloc"), "init")
-  msg(alert, "setMessageText:", nsstring("Trust $(Remote.host(site))?"))
-  msg(alert, "setInformativeText:", nsstring(
+trust_panel(site::AbstractString) =
+  ask_question("Trust $(Remote.host(site))?",
     "The code of its pages will run with no sandbox, so nothing will stop it. " *
-    "It can do anything that a program on your Mac can do, like delete your files or send them away.\n\n" *
-    "A .ladder page of the site can change how its pages show too."))
-  msg(alert, "addButtonWithTitle:", nsstring("Cancel"))
-  msg(alert, "addButtonWithTitle:", nsstring("Trust"))
-  # 1000 is the first button, Cancel
-  yes = ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), alert, sel("runModal")) == 1001
-  msg(alert, "release")
-  yes
-end
+    "It can do anything that a program on your $COMPUTER can do, like delete your files or send them away.\n\n" *
+    "A .ladder page of the site can change how its pages show too.",
+    "Cancel", "Trust") == 2
 
 "What asks whether you trust a site, before the trust toggle turns on. A test puts its own function here."
 const SITE_ASKER = Ref{Function}(trust_panel)
@@ -589,10 +581,7 @@ const SITE_ASKER = Ref{Function}(trust_panel)
 trust_site!(e) = begin
   in_browser(e.buf.path) || return e
   site = page_site(e.buf.path)
-  yes = SITE_ASKER[](site)
-  # The panel took the keyboard, so the window never heard the keys that answered it come up
-  w = window_of(e)
-  w === nothing || (w.keys = Keys(0))
+  yes = ask_over(window_of(e), SITE_ASKER[], site)
   yes && site_runs!(site, true, (e,))
   e
 end

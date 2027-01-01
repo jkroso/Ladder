@@ -9,7 +9,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of close_popup! redraw_in!
-@use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring with_pool
+@use "../file_panel" ask_question ask_over
 @use "../html" html
 @use "../markdown" Kind Line words wikitarget MATTER TOML_MATTER MATH
 @use "../markdown" COMMENT
@@ -533,10 +533,7 @@ ask_reload!(e) = begin
   q, ask.page = ask.page, nothing
   q === nothing && return nothing
   path, address, bytes = q
-  yes = (RELOAD_ASKER[] !== reload_panel || on_screen(e)) && RELOAD_ASKER[](path, address)
-  # The panel took the keyboard, so the window never heard the keys that answered it come up
-  w = window_of(e)
-  w === nothing || (w.keys = Keys(0))
+  yes = (RELOAD_ASKER[] !== reload_panel || on_screen(e)) && ask_over(window_of(e), RELOAD_ASKER[], path, address)
   if yes
     keep_got!(path, address, bytes)
     # The page in the window is read again from the file, without your changes
@@ -557,19 +554,11 @@ Ask whether the page of the browser folder at `path`, which you changed, takes
 what the server sent for `address`, in a panel. True when you say that it
 does. The button that Return presses keeps your changes.
 """
-reload_panel(path::AbstractString, address::AbstractString) = with_pool() do
-  alert = msg(msg(cls("NSAlert"), "alloc"), "init")
-  msg(alert, "setMessageText:", nsstring("You changed $(Remote.trail(address)[end][1])"))
-  msg(alert, "setInformativeText:", nsstring(
+reload_panel(path::AbstractString, address::AbstractString) =
+  ask_question("You changed $(Remote.trail(address)[end][1])",
     "$(Remote.label(address)) can show what $(Remote.host(address)) has now. Your changes are then lost. " *
-    "The page is in your browser folder, at $(tilde(path))."))
-  msg(alert, "addButtonWithTitle:", nsstring("Keep My Changes"))
-  msg(alert, "addButtonWithTitle:", nsstring("Show What the Site Has"))
-  # 1000 is the first button, Keep My Changes
-  yes = ccall((:objc_msgSend, libobjc), Int, (Ptr{Cvoid}, Ptr{Cvoid}), alert, sel("runModal")) == 1001
-  msg(alert, "release")
-  yes
-end
+    "The page is in your browser folder, at $(tilde(path)).",
+    "Keep My Changes", "Show What the Site Has") == 2
 
 "What asks whether a page that you changed takes what its server sent. A test puts its own function here."
 const RELOAD_ASKER = Ref{Function}(reload_panel)
