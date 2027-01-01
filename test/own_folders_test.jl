@@ -5,6 +5,7 @@
 @use "../folders/macfile" => MacFiles
 @use "../folders/desktop" => Desktop
 @use "../folders/macfolders_page" => MacPages
+@use "../page/printing" => Printing
 
 "Forget the folders that were found"
 fresh() = empty!(Folders.found)
@@ -63,4 +64,15 @@ end
   @test mtime(path) > time() + 4 * 86400
   @test abs(MacFiles.made(path) - time()) < 60 && abs(MacFiles.added(path) - time()) < 60
   @test MacFiles.made(path * " gone") == 0
+end
+
+@testset "the paper of the person's country" begin
+  @test Printing.paper_size() isa NTuple{2,Float64} && Printing.local_paper() in (Printing.A4, Printing.LETTER)
+  Sys.islinux() && withenv("LC_ALL" => "C.UTF-8") do
+    @test Printing.local_paper() == Printing.A4
+  end
+  # Only a Linux that has the words of American English knows its paper
+  Sys.islinux() && occursin("en_US.utf8", read(ignorestatus(`locale -a`), String)) && withenv("LC_ALL" => "en_US.UTF-8") do
+    @test Printing.local_paper() == Printing.LETTER
+  end
 end

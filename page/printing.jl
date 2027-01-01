@@ -40,16 +40,36 @@ export A4, NSSize, PRINT_TEXT, PRINT_X, PRINT_Y, breaks, clip!, listener, paper_
 const PRINT_TEXT = 11.0   # the size of the page's text on paper, in points (1/72 of an inch)
 const PRINT_X = 60.0      # the margin left and right of the text, in points
 const PRINT_Y = 64.0      # the margin above and below it. The page's number is in the one below.
-const A4 = (595.0, 842.0)
+const A4, LETTER = (595.0, 842.0), (612.0, 792.0)
 
 struct NSSize
   width::Float64
   height::Float64
 end
 
-"The size of the paper that the Mac prints on unless you choose another, in points"
+"The paper of the country that the person chose in Windows or Linux: Letter in North America, and A4 in most others"
+local_paper() = try
+  letter = if Sys.iswindows()
+    said = zeros(UInt16, 8)   # 1 is Letter
+    (@ccall "kernel32".GetLocaleInfoEx(C_NULL::Ptr{UInt16}, 0x100a::UInt32, said::Ptr{UInt16}, 8::Cint)::Cint) == 2 && said[1] == UInt16('1')
+  elseif Sys.islinux()
+    place = @ccall newlocale((1 << 7)::Cint, ""::Cstring, C_NULL::Ptr{Cvoid})::Ptr{Cvoid}   # what LC_PAPER, LC_ALL or LANG says
+    place != C_NULL && begin
+      tall = @ccall nl_langinfo_l(0x70000::Cint, place::Ptr{Cvoid})::UInt   # in millimetres
+      @ccall freelocale(place::Ptr{Cvoid})::Cvoid
+      tall % UInt32 == 279
+    end
+  else
+    false
+  end
+  letter ? LETTER : A4
+catch
+  A4
+end
+
+"The size of the paper that the Mac prints on unless you choose another, in points. Windows and Linux say which one their country has."
 paper_size() = begin
-  Sys.isapple() || return A4
+  Sys.isapple() || return local_paper()
   s = with_pool() do
     ccall((:objc_msgSend, libobjc), NSSize, (Ptr{Cvoid}, Ptr{Cvoid}), msg(cls("NSPrintInfo"), "sharedPrintInfo"), sel("paperSize"))
   end
