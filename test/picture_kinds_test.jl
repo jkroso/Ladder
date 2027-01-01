@@ -9,7 +9,7 @@
 @use "../files/pictures" => Pictures
 @use "../image/io" => ImageIO
 @use "../image/write" tiff_file bmp_file
-@use "../image/tiff" tiff_pixels tiff_pages held
+@use "../image/tiff" tiff_pixels tiff_pages held=>way_held
 @use "../image/holds_more" holds_more
 @use "../image/view" => View
 @use "../image/render" => Render
@@ -61,7 +61,7 @@ const BLUE, RED = (0, 0, 254), (254, 0, 0)
   end
   # A page leaves room for it before it's read
   @test Pictures.image_header_size(joinpath(dir, "held.jpg")) == (48, 64)
-  @test held(UInt8[]) == 1 && held(b"Exif\0\0 and no more") == 1
+  @test way_held(UInt8[]) == 1 && way_held(b"Exif\0\0 and no more") == 1
 end
 
 "Pixels of every colour, and with `clear` some that are clear"

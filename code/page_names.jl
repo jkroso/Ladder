@@ -148,10 +148,7 @@ sandbox(e) = begin
   # ... and `profview` / `@profview`, which sample Julia code and show an interactive flamegraph inline
   Core.eval(m, :(const profview = $(JuliaProfile.profview)))
   Core.eval(m, :(const ProfileResult = $(JuliaProfile.ProfileResult)))
-  Core.eval(m, :(macro profview(ex)
-    lbl = first(string(ex), 60)
-    :($(JuliaProfile.profview)(() -> $(esc(ex)); label=$lbl))
-  end))
+  Core.eval(m, :(const $(Symbol("@profview")) = $(getglobal(JuliaProfile, Symbol("@profview")))))
   # ... and `Video`, which makes a video from a function of the time, with the parts for maths in one, like
   # `Plane` and `Graph`: see video/video.jl and video/plane.jl
   for (_, names) in VideoShow.NAMES, name in names

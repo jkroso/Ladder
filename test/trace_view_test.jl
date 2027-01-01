@@ -299,13 +299,14 @@ end
   @test length(shown.table) == 3   # heading + 2 error rows
 end
 
-@testset "live profview inside a julia code block renders FlameView in Outcome" begin
-  jpage = joinpath(dir, "live_prof.md")
+@testset "live profiling inside a julia code block renders FlameView in Outcome: $line" for line in
+    ("profview(() -> sum(sin, 1:250_000); delay=0.0005, label=\"inline sum\")", "@profview sum(sin, 1:20_000_000)")
+  jpage = joinpath(dir, "live_prof $(first(line)).md")
   write(jpage, """
   # Live Profile
 
   ```julia
-  profview(() -> sum(sin, 1:250_000); delay=0.0005, label="inline sum")
+  $line
   ```
   """)
   K.open!(e, jpage)
