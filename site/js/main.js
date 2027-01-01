@@ -12,14 +12,21 @@
   const CACHE_KEY = 'ladder_latest_release_v2';
   // Each system's file in a release, and what the download button says to a visitor who has that system
   const FILES = {
-    mac: { file: /^Ladder-[\d.]+\.zip$/ },
-    windows: { file: /^Ladder-Windows-[\d.]+\.zip$/, label: 'Download for Windows', needs: 'Windows 10 and 11' },
-    linux: { file: /^Ladder-Linux-[\d.]+\.tar\.gz$/, label: 'Download for Linux', needs: 'Intel or AMD' },
-    arm: { file: /^Ladder-Linux-ARM-[\d.]+\.tar\.gz$/, label: 'Download for Linux', needs: 'ARM' },
+    mac: { file: /^Ladder-[\d.]+\.zip$/, yours: 'Mac' },
+    windows: { file: /^Ladder-Windows-[\d.]+\.zip$/, label: 'Download for Windows', needs: 'Windows 10 and 11', yours: 'PC' },
+    linux: { file: /^Ladder-Linux-[\d.]+\.tar\.gz$/, label: 'Download for Linux', needs: 'Intel or AMD', yours: 'Linux computer' },
+    arm: { file: /^Ladder-Linux-ARM-[\d.]+\.tar\.gz$/, label: 'Download for Linux', needs: 'ARM', yours: 'Linux computer' },
   };
   // A phone can't run Ladder, so it's offered the Mac's file, as a Mac is
   const agent = navigator.userAgent;
-  let system = /Android|iPhone|iPad|CrOS/.test(agent) ? 'mac' : /Windows/.test(agent) ? 'windows' : !/Linux/.test(agent) ? 'mac' : /aarch64|armv/i.test(agent) ? 'arm' : 'linux';
+  const phone = /Android|iPhone|iPad|CrOS/.test(agent);
+  let system = phone ? 'mac' : /Windows/.test(agent) ? 'windows' : !/Linux/.test(agent) ? 'mac' : /aarch64|armv/i.test(agent) ? 'arm' : 'linux';
+  // "on your computer" names the visitor's own. Google and link previews read the page as it is, with "computer".
+  if (!phone) {
+    document.title = document.title.replace('your computer', 'your ' + FILES[system].yours);
+    qa('.js-yours').forEach((el) => { el.textContent = FILES[system].yours; });
+    if (system !== 'mac') qa('.js-mac-only').forEach((el) => el.remove());
+  }
   let release = null;
   function showRelease() {
     const { label, needs } = FILES[system];
