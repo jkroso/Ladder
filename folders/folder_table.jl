@@ -114,6 +114,7 @@ const RankedItems = typeof(view(FolderItem[], Int[]))
   bytes::Int = -1                                # what the folder holds, at any depth, hidden files too, or -1 while that isn't known
   pending::Union{Nothing,Function} = nothing   # the current read, with no reference to the table or editor
   items_ver::Int = 0
+  subtitle::Union{Nothing,Tuple{NTuple{3,Int},String}} = nothing  # listing revision, item count and total bytes
   all_known::Bool = false
   filtered_items::Vector{FolderItem} = FolderItem[]  # column order and filters, before typing a search
   search_names::Vector{String} = String[]           # display names in that order, collected on the first keystroke

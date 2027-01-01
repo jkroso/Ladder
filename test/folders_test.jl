@@ -16,6 +16,27 @@
 
 const H = K.Folders
 
+@testset "the folder subtitle follows the listing and its total size" begin
+  t = K.FolderTable()
+  @test K.holds_words(t) == "Empty"
+  t.pending = () -> nothing
+  @test K.holds_words(t) == "Reading…"
+  file, folder = K.FolderItem(), K.FolderItem(folder=true)
+  t.items = [folder, file]
+  t.items_ver += 1
+  @test K.holds_words(t) == "1 folder  ·  1 file"
+  t.pending = nothing
+  t.bytes = 1234
+  @test K.holds_words(t) == "1 folder  ·  1 file  ·  " * K.Zips.size_words(1234)
+  # A refresh can keep the same number of items and the same total size.
+  t.items = [file, file]
+  t.items_ver += 1
+  @test K.holds_words(t) == "2 files  ·  " * K.Zips.size_words(1234)
+  empty!(t.items)
+  t.items_ver += 1
+  @test K.holds_words(t) == "Empty"
+end
+
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
 H.FILE[] = joinpath(dir, "home-list")

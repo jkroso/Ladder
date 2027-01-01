@@ -13,6 +13,27 @@ function report(label, action)
   flush(stdout)
 end
 
+# Large in-memory listings isolate the cost of the title from disk access.
+# Batch reads because a single cache hit can take less than one clock tick.
+function subtitle_reads(t)
+  bytes = 0
+  for _ in 1:100
+    bytes += sizeof(K.holds_words(t))
+  end
+  bytes
+end
+
+function folder_subtitles()
+  for n in (1000, 10_000, 100_000)
+    t = K.FolderTable(items=[K.FolderItem(folder=i % 20 == 0) for i in 1:n], bytes=300n)
+    @assert subtitle_reads(t) == 100 * sizeof(K.holds_words(t))
+    runs = [@timed subtitle_reads(t) for _ in 1:31]
+    @printf("%6d items, subtitle   median %7.3f μs   %.1f bytes per read\n",
+            n, median(r.time for r in runs) * 1e4, median(r.bytes for r in runs) / 100)
+  end
+  flush(stdout)
+end
+
 function folder_frames(dir, n, mixed)
   K.SETTINGS_FILE[] = joinpath(dir, "settings")
   K.PLACE_FILE[] = joinpath(dir, "place")
@@ -73,4 +94,5 @@ function folder_frames(dir, n, mixed)
   end
 end
 
+folder_subtitles()
 mktempdir(dir -> folder_frames(dir, isempty(ARGS) ? 1000 : parse(Int, first(ARGS)), "mixed" in ARGS))

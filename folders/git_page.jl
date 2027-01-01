@@ -132,20 +132,23 @@ push!(BLOCK_ICONS, "layout-sidebar-reverse")
 works_here(e, ::Val{:right_panel}) = right_view(e) !== nothing
 
 """
-How many folders and files the table `t`, a `FolderTable`, lists, in words,
-and what the folder holds, once that's known. The type is defined further on,
-with the table.
+How many folders and files the table lists, and what the folder holds once
+that's known. Sorting, searching and scrolling leave these counts alone.
 """
-holds_words(t) = begin
-  isempty(t.items) && t.pending !== nothing && return "Reading…"
+holds_words(t::FolderTable) = begin
+  isempty(t.items) && return t.pending === nothing ? "Empty" : "Reading…"
+  key = (t.items_ver, length(t.items), t.bytes)
+  kept = t.subtitle
+  kept !== nothing && kept[1] == key && return kept[2]
   folders = count(it -> it.folder, t.items)
   files = length(t.items) - folders
   parts = String[]
   folders > 0 && push!(parts, folders == 1 ? "1 folder" : "$(commas(folders)) folders")
   files > 0 && push!(parts, files == 1 ? "1 file" : "$(commas(files)) files")
-  isempty(parts) && return "Empty"
   t.bytes >= 0 && push!(parts, Zips.size_words(t.bytes))
-  join(parts, "  ·  ")
+  words = join(parts, "  ·  ")
+  t.subtitle = (key, words)
+  words
 end
 
 # The page has its own scroll, since it covers the page's space to leave git's panel the room at its right
