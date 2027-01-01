@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 "The spans of `text` as (text, markup, link)"
 parts(text) = [(s.text, s.markup, s.link) for s in spans(text)]
@@ -95,7 +96,7 @@ end
   plans = joinpath(top, "notes", "Plans.md")
   # With ⇧ or ⌃ held as well as ⌘, or a key that holds all four, the click opens nothing
   for others in (Keys.shft, Keys.ctrl, Keys.shft | Keys.ctrl | Keys.opt)
-    w.keys |= Keys.cmd | others | Keys.mouse_left
+    w.keys |= HOLD_CMD | others | Keys.mouse_left
     onkey(w, KeyPress{Keys.mouse_left}(0, w))
     w.keys = Keys(0)
     onkey(w, KeyRelease{Keys.mouse_left}(0, w))
@@ -115,7 +116,7 @@ end
   @test K.tab_paths(e) == [here]
   w.mouse = typeof(w.mouse)(x, y)
   onmouse(w, MouseMove(Vec2{px}(x, y), w))
-  w.keys |= Keys.cmd | Keys.mouse_left
+  w.keys |= HOLD_CMD | Keys.mouse_left
   onkey(w, KeyPress{Keys.mouse_left}(0, w))
   w.keys = Keys(0)
   frames()

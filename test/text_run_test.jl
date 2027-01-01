@@ -10,6 +10,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease Keys onkey Typed ontype
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()
@@ -90,10 +91,10 @@ end
   @test found[1].kind == "Link"
   r = rect(found[1])
   @test r.left < spot(3, "a ")[1] && r.left + r.width > spot(3, " link")[1]
-  w.keys |= Keys.cmd; w.keys |= Keys.opt
+  w.keys |= HOLD_CMD; w.keys |= Keys.opt
   frames()
   shot("text-run-line.png")
-  w.keys ⊻= Keys.cmd; w.keys ⊻= Keys.opt
+  w.keys ⊻= HOLD_CMD; w.keys ⊻= Keys.opt
 end
 
 @testset "Ask Agent and Show Code can take a run" begin

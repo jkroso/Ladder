@@ -40,6 +40,7 @@ paint(w::Wall) = w.long * 2.4 / 10
 const rooms = joinpath(dir, "rooms.jl")
 write(rooms, """
 @use "./walls" => Walls Wall
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 # --- the rooms -------------------------------------------------------------
 
@@ -125,14 +126,14 @@ click(p, others...) = begin
   pos = Vec2{px}(e.origin[1] + x + 1px, e.origin[2] + it.top + it.tall / 2)
   w.mouse = typeof(w.mouse)(pos...)
   onmouse(w, MouseMove(pos, w))
-  foreach(k -> w.keys |= k, (Keys.cmd, others...))
+  foreach(k -> w.keys |= k, (HOLD_CMD, others...))
   frames(1)
   hand = cursor(e.nodes[:document]) == :hand
   w.keys |= Keys.mouse_left
   onkey(w, KeyPress{Keys.mouse_left}(0, w))
   w.keys ⊻= Keys.mouse_left
   onkey(w, KeyRelease{Keys.mouse_left}(0, w))
-  foreach(k -> w.keys ⊻= k, (Keys.cmd, others...))
+  foreach(k -> w.keys ⊻= k, (HOLD_CMD, others...))
   frames()
   hand
 end
@@ -177,9 +178,9 @@ point(p) = (it = K.item(e, p[1]); (e.origin[1] + K.spot(it.content, p[2])[2] + 1
   # It's drawn only while ⌘ is held by itself, and the window draws again soon, so the mark follows the mouse
   w.mouse = typeof(w.mouse)(point(p)...)
   frames(1)
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   frames(1)
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   frames(1)
 end
 
@@ -211,7 +212,7 @@ end
   # The card shows when the mouse has rested on the name for a moment with ⌘ held, and goes when ⌘ comes up
   p = at("Walls.paint(wall)", "paint")
   w.mouse = typeof(w.mouse)(point(p)...)
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   frames(1)
   @test !K.cmd_card(e).peek.shown && !any(x -> x.key == :tooltip, popups(w))
   # A mouse that hasn't moved since ⌘ went down shows no card, however long it rests: the ⌘ was likely for a key like ⌘S
@@ -226,16 +227,16 @@ end
   rested()
   frames(1)
   @test K.cmd_card(e).peek.shown && any(x -> x.key == :tooltip, popups(w))
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   frames(1)
   @test K.cmd_card(e).peek === nothing && K.cmd_card(e).mouse === nothing && !any(x -> x.key == :tooltip, popups(w))
   # The next time ⌘ goes down, the mouse must move again
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   frames(1)
   rested()
   frames(1)
   @test !K.cmd_card(e).peek.shown && !any(x -> x.key == :tooltip, popups(w))
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   frames(1)
 end
 
@@ -261,7 +262,7 @@ end
   b.caret = b.anchor = at("* HEIGHT", "HEIGHT")
   K.focus(e)
   frames()
-  w.keys |= Keys.cmd | Keys.shft; onkey(w, KeyPress{Keys.p}(0, w)); w.keys ⊻= Keys.cmd | Keys.shft
+  w.keys |= HOLD_CMD | Keys.shft; onkey(w, KeyPress{Keys.p}(0, w)); w.keys ⊻= HOLD_CMD | Keys.shft
   frames()
   foreach(c -> ontype(w, Typed(c, w)), "rename in code"); frames()
   onkey(w, KeyPress{Keys.enter}(0, w)); frames()
@@ -300,7 +301,7 @@ end
   K.focus(e)
   frames()
   was = e.scroll.offset
-  w.keys |= Keys.cmd | Keys.shft; onkey(w, KeyPress{Keys.p}(0, w)); w.keys ⊻= Keys.cmd | Keys.shft
+  w.keys |= HOLD_CMD | Keys.shft; onkey(w, KeyPress{Keys.p}(0, w)); w.keys ⊻= HOLD_CMD | Keys.shft
   frames()
   foreach(c -> ontype(w, Typed(c, w)), "find uses"); frames()
   onkey(w, KeyPress{Keys.enter}(0, w)); frames()
@@ -362,7 +363,7 @@ end
   b.caret = b.anchor = (1, 0)
   K.focus(e)
   frames()
-  w.keys |= Keys.cmd | Keys.shft; onkey(w, KeyPress{Keys.p}(0, w)); w.keys ⊻= Keys.cmd | Keys.shft
+  w.keys |= HOLD_CMD | Keys.shft; onkey(w, KeyPress{Keys.p}(0, w)); w.keys ⊻= HOLD_CMD | Keys.shft
   frames()
   foreach(c -> ontype(w, Typed(c, w)), "go to"); frames()
   onkey(w, KeyPress{Keys.enter}(0, w)); frames()
@@ -400,7 +401,7 @@ end
   @test K.step_words(e) == "page.md"
   @test K.go_forward!(e) && b.caret == def
   @test K.go_forward!(e) && b.caret[1] == 16 && K.step_words(e, e.ahead) === nothing
-  w.keys |= Keys.cmd | Keys.opt; onkey(w, KeyPress{Keys.left}(0, w)); w.keys ⊻= Keys.cmd | Keys.opt
+  w.keys |= HOLD_CMD | Keys.opt; onkey(w, KeyPress{Keys.left}(0, w)); w.keys ⊻= HOLD_CMD | Keys.opt
   frames()
   @test b.caret == def
   # A new jump ends what ⌘⌥→ goes to

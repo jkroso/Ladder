@@ -11,6 +11,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -672,9 +673,9 @@ try
     L, H = findfirst(l -> startswith(l, "<a class"), lines), findfirst(l -> startswith(l, "<h1"), lines)
     # Holding ⌘ and ⌥ without the Point command points at nothing: the mouse is no crosshair, and a click doesn't point
     at(middle(a))
-    wh.keys |= Keys.cmd | Keys.opt
+    wh.keys |= HOLD_CMD | Keys.opt
     @test K.tool_cursor(K.code_picker(eh), wh, middle(a)) !== :crosshair
-    wh.keys ⊻= Keys.cmd | Keys.opt
+    wh.keys ⊻= HOLD_CMD | Keys.opt
     click(middle(a), Keys.cmd, Keys.opt)
     @test isempty(K.pointed_at(eh)) && !K.pointing(eh)
     # After Point, the line goes round the element under the mouse, not the whole page. Its label names it as CSS does, with its line in the file.

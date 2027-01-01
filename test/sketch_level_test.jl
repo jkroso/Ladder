@@ -11,6 +11,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = mktempdir()
 const page = joinpath(dir, "bathroom.md")
@@ -40,7 +41,7 @@ frames()
 const v = e.nodes[(:block, K.SKETCH, page, 1)]
 
 "Press ⌘E"
-level() = (w.keys |= Keys.cmd; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= Keys.cmd; frames())
+level() = (w.keys |= HOLD_CMD; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= HOLD_CMD; frames())
 "Click the ladder in the top bar"
 # After a click, the mouse is still over the picture, so the menu of the levels has dropped down from it, with its top row where the picture was
 mode() = (r = rect(e.nodes[:mode]); click((K.num(r.left + r.width - K.MODE_W / 2), K.num(r.top + r.height / 2))))

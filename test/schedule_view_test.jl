@@ -11,6 +11,7 @@
 @use "../main" => K
 @use "./drive" drive middle
 @use Skia
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 const S = K.Schedules
 
 # 9 November 2026 is a Monday
@@ -45,7 +46,7 @@ const v = only(node for node in values(e.nodes) if node isa K.ScheduleView)
 
 "Press the mouse at one place, move it to another by way of the place between, and let go"
 drag(from, to) = (press(from); at(((from[1] + to[1]) / 2, (from[2] + to[2]) / 2)); at(to); release())
-command(k) = (w.keys |= Keys.cmd; key(k); w.keys ⊻= Keys.cmd)
+command(k) = (w.keys |= HOLD_CMD; key(k); w.keys ⊻= HOLD_CMD)
 button(key) = click(middle(rect(v.parts[(:button, key)])))
 "Click the button beside the schedule's top right corner that makes it fill the window. It shows while the mouse is over the schedule."
 fill_window() = (at(middle(rect(v))); click(middle(rect(K.fills(e)[objectid(v)].button))))

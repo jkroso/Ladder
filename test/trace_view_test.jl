@@ -9,6 +9,7 @@
 @use "github.com/jkroso/UI.jl" rect
 @use GeometryBasics: Vec2
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 const px = K.px
 
 const dir = mktempdir()
@@ -135,9 +136,9 @@ end
   onscroll(w, Vec2{px}(0px, -2px))
   frames()
   @test fv.scroll_y >= 0.0
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   onscroll(w, Vec2{px}(0px, 4px))
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   frames()
   @test fv.view_x1 - fv.view_x0 < 1.0
   was_x0 = fv.view_x0

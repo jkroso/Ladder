@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use "./drive" drive middle
 @use GeometryBasics: Vec2
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -325,8 +326,8 @@ left, or with both. The window isn't on the screen, so `CMD_KEYS` says which.
 """
 backslash(; right=false, both=false) = begin
   K.CMD_KEYS[] = both ? :both : right ? :right : :left
-  w.keys |= Keys.cmd
-  try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.CMD_KEYS[] = :left) end
+  w.keys |= HOLD_CMD
+  try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= HOLD_CMD; K.CMD_KEYS[] = :left) end
   frames()
 end
 "End the slide of the sidebar, so it's all the way in or out"

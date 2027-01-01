@@ -13,6 +13,7 @@
 @use GeometryBasics: Vec2
 @use "./drive" drive
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -254,7 +255,7 @@ end
 end
 
 "Select all that the field holds, as ⌘A does"
-select_all() = (w.keys |= Keys.cmd; key(Keys.a); w.keys ⊻= Keys.cmd)
+select_all() = (w.keys |= HOLD_CMD; key(Keys.a); w.keys ⊻= HOLD_CMD)
 block() = (span = K.block_lines(e.buf, K.CHECK, 1); e.buf.lines[span[1]+1:span[2]-1])
 line(k) = view().parts[(:line, k)]
 "Click the line of check `k`, `col` characters into its code"

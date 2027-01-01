@@ -13,6 +13,7 @@
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use GeometryBasics: Vec2
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -126,7 +127,7 @@ end
   with_page("link.md", WORDS) do e, w, (; at, frames)
     focus(e)
     at((400, 640)); frames(2)
-    w.keys |= Keys.cmd
+    w.keys |= HOLD_CMD
     frames(2)
     link = findfirst("a link", e.buf.lines[3])[1]
     on = at_words(e, 3, link + 1)
@@ -137,7 +138,7 @@ end
     at((400, 640))
     @test painted(w) > 0
     @test right(e, w)
-    w.keys ⊻= Keys.cmd
+    w.keys ⊻= HOLD_CMD
     frames(2)
     @test right(e, w)
   end

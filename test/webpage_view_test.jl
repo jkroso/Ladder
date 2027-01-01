@@ -16,6 +16,7 @@
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 const W = K.Webpages
 
 W.OPENER[] = Fake.opener
@@ -179,7 +180,7 @@ end
 "The place in the window a little into letter `k` of line `i` of the email's words. Letter 0 is the first."
 letter(i, k) = (s = laid().words[i]; spot(s.edges[k+1] + 1, s.top + s.tall / 2))
 "Press `key` with ⌘ held"
-command(key) = (w.keys |= Keys.cmd; onkey(w, KeyPress{key}(0, w)); w.keys ⊻= Keys.cmd; frames(1))
+command(key) = (w.keys |= HOLD_CMD; onkey(w, KeyPress{key}(0, w)); w.keys ⊻= HOLD_CMD; frames(1))
 "Drag from one place to another"
 drag(from, to) = (press(from); at(to); release())
 

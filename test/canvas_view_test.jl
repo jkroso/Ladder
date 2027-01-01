@@ -11,6 +11,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 const C = K.Canvases
 
 # What the board opens in the browser goes here, and nowhere else
@@ -122,9 +123,9 @@ end
   # The wheel scrolls the page past it. With ⌘ held it makes the board bigger, and so does a pinch.
   at(mid(c))
   @test K.onscroll(v.parts[:area], K.MouseScroll(Vec2{px}(px(0), px(2)), w, true)) === nothing && v.zoom == z
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   onscroll(w, Vec2{px}(px(0), px(2)), true)
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   frames()
   @test v.zoom ≈ z * exp(0.2) && !v.full
   onpinch(w, 1.2); frames()

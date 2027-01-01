@@ -9,6 +9,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = realpath(mktempdir())
 mkdir(joinpath(dir, "sub"))
@@ -42,7 +43,7 @@ const (; frames, at, press, release, click) = drive(w, moved=2)
 frames()
 
 "A click with ⌘ held"
-cmd_click(place) = (w.keys |= Keys.cmd; click(place); w.keys ⊻= Keys.cmd; frames())
+cmd_click(place) = (w.keys |= HOLD_CMD; click(place); w.keys ⊻= HOLD_CMD; frames())
 right(r) = K.num(r.left) + K.num(r.width)
 
 "The breadcrumb of the path `at` on the page that shows"

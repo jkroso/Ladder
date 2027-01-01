@@ -12,6 +12,7 @@
 @use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 const px = K.px
 
 const dir = mktempdir()
@@ -240,7 +241,7 @@ end
   @test K.bar_tint(e) !== nothing
   # ⌘E shows the file's text, and the bar has the window's colours
   was = w.keys
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   onkey(w, KeyPress{Keys.e}(0, w))
   onkey(w, KeyRelease{Keys.e}(0, w))
   w.keys = was

@@ -21,6 +21,7 @@ write(page, """
 
 ```ui
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" Mermaid
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 Mermaid("flowchart LR\\n  X --> Y")
 ```
 
@@ -39,7 +40,7 @@ const w = Window(e, size=(1100px, 800px))
 const (; frames, at, press, release, click, typed, key, shot) = drive(w, moved=2)
 frames()
 
-command(k, more...) = (foreach(m -> w.keys |= m, (Keys.cmd, more...)); key(k); foreach(m -> w.keys ⊻= m, (Keys.cmd, more...)))
+command(k, more...) = (foreach(m -> w.keys |= m, (HOLD_CMD, more...)); key(k); foreach(m -> w.keys ⊻= m, (HOLD_CMD, more...)))
 view() = K.zooming(e)
 "The lines of the page's `mermaid` block, as one text"
 block() = K.diagram_code(e.buf, 1)

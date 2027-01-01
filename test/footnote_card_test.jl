@@ -9,6 +9,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 "The words of each Text in the layout `x`, from the top"
 texts(x) = begin
@@ -81,9 +82,9 @@ end
   @test K.note_at(e, number(i, "rad")) === nothing
   # While ⌘ is held, the card of a link shows, and this one doesn't
   at = number(3, "rad")
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   move(at...); sleep(0.3); frames(2)
   @test !shows()
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   move(at[1] - 200px, at[2])
 end

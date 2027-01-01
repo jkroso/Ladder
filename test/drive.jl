@@ -79,7 +79,7 @@ ours(k, held) = begin
     k == Keys.right && return Keys._end, shift
     k == Keys.up && return Keys.home, shift | Keys.ctrl
     k == Keys.down && return Keys._end, shift | Keys.ctrl
-  elseif rest == Keys.opt && k in (Keys.left, Keys.right, Keys.backspace)
+  elseif rest == Keys.opt && k in (Keys.left, Keys.right, Keys.backspace, Keys.tab)
     return k, shift | Keys.ctrl
   elseif rest == Keys.cmd | Keys.opt && k in (Keys.left, Keys.right)
     return k, shift | Keys.opt

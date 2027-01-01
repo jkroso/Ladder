@@ -11,6 +11,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = mktempdir()
 file(name, text) = (path = joinpath(dir, name); write(path, text); path)
@@ -32,9 +33,9 @@ frames()
 "Where a rectangle is, as numbers that a later frame doesn't change"
 place(r) = (r.left, r.top, r.width, r.height)
 "Press ⌘E"
-other() = (w.keys |= Keys.cmd; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= Keys.cmd; frames())
+other() = (w.keys |= HOLD_CMD; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= HOLD_CMD; frames())
 "Press ⌘⌥E"
-beside() = (w.keys |= Keys.cmd | Keys.opt; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= Keys.cmd | Keys.opt; frames(2))
+beside() = (w.keys |= HOLD_CMD | Keys.opt; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= HOLD_CMD | Keys.opt; frames(2))
 "Show a file's bytes in hexadecimal the next time that the window goes down to them, whatever an earlier test left"
 hex_next() = (K.state_of(e, K.BytesWay).view = :hex)
 

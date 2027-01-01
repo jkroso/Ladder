@@ -10,6 +10,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const SITE = Dict(
   "https://example.com/" => ("text/html", """<!DOCTYPE html><title>Example</title><link rel=stylesheet href="look.css">
@@ -123,9 +124,9 @@ end
   release()
   @test live("dragged") >= 2 && live("clicks") == 1
   # With ⌘ held the wheel is the page's: its scripts hear it, and it scrolls the page and not the document
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   onscroll(w, Vec2{px}(0px, -2px), true)
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   frames()
   @test K.Browsers.scrolled(b) == 60 && e.scroll.offset == 0px && live("wheels.length") == 1 && live("wheels[0][2]") == true
   K.Browsers.scroll!(b, 0.0)
@@ -156,7 +157,7 @@ end
   click(middle(rect(button)))
   @test opened == ["https://example.com"] && e.buf.path == page
   was = w.keys
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   click(middle(rect(b)))
   w.keys = was
   @test opened == ["https://example.com"] && e.buf.path == page

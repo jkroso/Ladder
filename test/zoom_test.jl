@@ -42,6 +42,7 @@ $(DIAGRAM)```
 
 ```ui
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 FSPath("$(joinpath(dir, "plan.pdf"))")
 ```
 
@@ -53,7 +54,7 @@ const w = Window(e, size=(1000px, 1400px))
 const (; frames, at, press, release, click, key, shot) = drive(w, moved=2)
 frames()
 
-command(k) = (w.keys |= Keys.cmd; key(k); w.keys ⊻= Keys.cmd)
+command(k) = (w.keys |= HOLD_CMD; key(k); w.keys ⊻= HOLD_CMD)
 "A place `dx` px in from the right edge of `r` and `dy` px down from its top"
 corner(r, dx=22, dy=22) = (K.num(r.left) + K.num(r.width) - dx, K.num(r.top) + dy)
 fillable_of(owner) = K.fills(e)[objectid(owner)]
@@ -124,9 +125,9 @@ end
   @test v.box[1] + (under[1] - v.at[1]) * v.zoom ≈ m[1] atol=1
   @test v.box[2] + (under[2] - v.at[2]) * v.zoom ≈ m[2] atol=1
   shot("3-pinched")
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   onscroll(w, Vec2{px}(px(0), px(2))); frames()
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   @test v.zoom > 1.5fit
   command(getproperty(Keys, Symbol(0)))
   @test v.zoom ≈ fit && v.fits

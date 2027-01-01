@@ -11,6 +11,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const pages = K.pages_dir[]
 const hub = joinpath(pages, "welcome.md")
@@ -76,8 +77,8 @@ end
   @test at !== nothing
   x, y = spots[at]
   w.mouse = typeof(w.mouse)(px(x), px(y)); onmouse(w, MouseMove(Vec2{px}(px(x), px(y)), w)); frames()
-  w.keys |= Keys.cmd | Keys.mouse_left; onkey(w, KeyPress{Keys.mouse_left}(0, w))
-  w.keys ⊻= Keys.cmd | Keys.mouse_left; onkey(w, KeyRelease{Keys.mouse_left}(0, w)); frames()
+  w.keys |= HOLD_CMD | Keys.mouse_left; onkey(w, KeyPress{Keys.mouse_left}(0, w))
+  w.keys ⊻= HOLD_CMD | Keys.mouse_left; onkey(w, KeyRelease{Keys.mouse_left}(0, w)); frames()
   @test e.buf.path == hub && e.buf.lines[e.buf.caret[1]] == "## Sums in a line of text"
   # The sums under the heading come to what the page says, with no name of a sheet's row in their way
   frames()

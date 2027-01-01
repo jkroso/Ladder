@@ -13,6 +13,7 @@ K.RUN_WAIT[] = Inf   # the code runs in a thread of its own, and each result is 
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = mktempdir()
 const page = joinpath(dir, "sums.md")
@@ -43,7 +44,7 @@ frames(3)
 const b = e.buf
 
 "Press ⌘E"
-other() = (w.keys |= Keys.cmd; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= Keys.cmd; frames())
+other() = (w.keys |= HOLD_CMD; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= HOLD_CMD; frames())
 "Put the caret at the start of line `i`"
 caret(i) = (K.move!(e, (i, 0), false); frames())
 "Run the expression on the lines `r`, as ⌘Return does, and give its box"

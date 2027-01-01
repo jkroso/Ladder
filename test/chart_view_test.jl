@@ -10,6 +10,7 @@
 @use GeometryBasics: Vec2
 @use Colors: HSV
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 const C = K.Charts
 
 const dir = mktempdir()
@@ -319,7 +320,7 @@ end
   c = v.parts[:sources]
   @test c.asking == :source
   row(name) = c.parts[(:choice_row, findfirst(r -> r.name == name, c.rows))]
-  cmd_click(r) = (w.keys |= Keys.cmd; click(middle(rect(r))); w.keys ⊻= Keys.cmd)
+  cmd_click(r) = (w.keys |= HOLD_CMD; click(middle(rect(r))); w.keys ⊻= HOLD_CMD)
   cmd_click(row("Rooms"))
   # The chart drew the table above it, so it names that table and the new one
   @test "from: Budget, Rooms" in block(1) && c.asking == :source
@@ -329,7 +330,7 @@ end
   @test K.source_words(chart(1)) == "2 tables"
   # ⌘Return takes the picked table away again
   c.pick = row("Rooms").k
-  w.keys |= Keys.cmd; onkey(w, KeyPress{Keys.enter}(0, w)); w.keys ⊻= Keys.cmd; frames()
+  w.keys |= HOLD_CMD; onkey(w, KeyPress{Keys.enter}(0, w)); w.keys ⊻= HOLD_CMD; frames()
   @test "from: Budget" in block(1) && c.asking == :source
   # A plain click picks one table and closes the list
   click(middle(rect(row("The table above"))))

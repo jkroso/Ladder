@@ -18,6 +18,7 @@
 @use "../video/export" => Export
 @use "../video/playback" => Playback
 @use "../video/view" => VideoViews
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 @testset "Media: ffmpeg/ffprobe binary lookup" begin
   ffmpeg = Media.find_bin("ffmpeg")
@@ -1554,9 +1555,9 @@ end
       @test v.px_per_sec ≈ pps0 atol=1e-3
 
       # Unhandled ⌘ shortcut (e.g. ⌘E) returns nothing so Ladder can handle it
-      w.keys |= Keys.cmd
+      w.keys |= HOLD_CMD
       @test onkey(v, KeyPress{Keys.e}(0, w)) === nothing
-      w.keys ⊻= Keys.cmd
+      w.keys ⊻= HOLD_CMD
 
       # ⌘S saves changes to disk and clears edited(v)
       @test VideoViews.edited(v)
@@ -1612,10 +1613,10 @@ end
       @test VideoViews.add_captions_clip!(ro) === nothing
       @test ro_doc.version == ro_v0
       @test onkey(ro, KeyPress{Keys.escape}(0, rw)) === nothing
-      rw.keys |= Keys.cmd
+      rw.keys |= HOLD_CMD
       @test onkey(ro, KeyPress{Keys.equal}(0, rw)) === nothing
       @test onkey(ro, KeyPress{Keys.minus}(0, rw)) === nothing
-      rw.keys ⊻= Keys.cmd
+      rw.keys ⊻= HOLD_CMD
 
       VideoViews.close!(ro)
       VideoViews.close!(v)
@@ -1711,9 +1712,9 @@ end
       @test v.scroll_x > 0.0
       pps_pre_scroll = v.px_per_sec
       w.mouse = typeof(w.mouse)(px(10), px(v1_mid_y))  # over left gutter (< track_x0)
-      w.keys |= Keys.cmd
+      w.keys |= HOLD_CMD
       onscroll(v.timeline_node, MouseScroll(Vec2{px}(px(0), px(2)), w, true))
-      w.keys ⊻= Keys.cmd
+      w.keys ⊻= HOLD_CMD
       @test v.px_per_sec > pps_pre_scroll
       @test isfinite(v.scroll_x) && v.scroll_x >= 0.0
       v.scroll_x = 0.0

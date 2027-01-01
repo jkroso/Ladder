@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 K.Webpages.HELPER[] = Fake.helper   # no program draws an email, and the web isn't asked
 K.Webpages.OPENER[] = Fake.opener
@@ -48,7 +49,7 @@ frames(3)
 K.focus(e)
 
 "Press ⌘E"
-cmd_e() = (w.keys |= Keys.cmd; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= Keys.cmd; frames())
+cmd_e() = (w.keys |= HOLD_CMD; onkey(w, KeyPress{Keys.e}(0, w)); w.keys ⊻= HOLD_CMD; frames())
 "The slider, or nothing while it's closed"
 slider() = (l = get(e.nodes, K.LEVELS_KEY, nothing); l !== nothing && l.open ? l : nothing)
 "Put the mouse over the picture in the top bar, and wait until the slider has opened all the way"

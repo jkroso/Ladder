@@ -11,6 +11,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const G = K.Git
 
@@ -115,7 +116,7 @@ end
   frames()
   @test !K.right_on(e) && K.right_opened(e) == 0 && K.right_panel(e) == ()
   b = only(K.right_part(e))
-  @test b.icon == "git" && K.tip(b) == "Show git's panel  Right ⌘\\" && rect(b) !== nothing
+  @test b.icon == "git" && K.tip(b) == (Sys.isapple() ? "Show git's panel  Right ⌘\\" : "Show git's panel  Right Ctrl+\\") && rect(b) !== nothing
   click(middle(b))
   sleep(K.SLIDE_TIME)
   frames()
@@ -321,7 +322,7 @@ end
   # The panel took its room from the page, so the page and the list have that room now
   @test K.num(rect(e.nodes[(:repo, repo)]).width) ≈ wide + K.num(K.right_w(e)) atol=1
   @test K.num(rect(e.nodes[(:folder_table, repo)]).width) > table + 200
-  @test K.tip(b) == "Show git's panel  Right ⌘\\"
+  @test K.tip(b) == (Sys.isapple() ? "Show git's panel  Right ⌘\\" : "Show git's panel  Right Ctrl+\\")
   # The bar has the button now, with git's icon
   @test only(K.right_part(e)) === b && b.icon == "git"
   shot("git-panel-hidden")
@@ -334,8 +335,8 @@ end
   @test rect(e.nodes[(:git_panel, repo)]) !== nothing
   # ⌘\ with the ⌘ key at the right of the space bar hides it and shows it again. The sidebar stays as it was.
   side = e.panel
-  backslash() = (K.CMD_KEYS[] = :right; w.keys |= Keys.cmd;
-                 try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= Keys.cmd; K.CMD_KEYS[] = :left) end;
+  backslash() = (K.CMD_KEYS[] = :right; w.keys |= HOLD_CMD;
+                 try onkey(w, KeyPress{Keys.backslash}(0, w)) finally (w.keys ⊻= HOLD_CMD; K.CMD_KEYS[] = :left) end;
                  sleep(K.SLIDE_TIME); frames())
   backslash()
   @test !K.right_on(e) && K.right_panel(e) == () && e.panel == side

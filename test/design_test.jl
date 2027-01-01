@@ -23,6 +23,7 @@
 @use Skia
 @use GeometryBasics: Vec2
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 const V = K.Designs
 K.RUN_WAIT[] = Inf   # what ⌘Return runs in a field has come back when the key's handler ends
 
@@ -1898,9 +1899,9 @@ if Engines.available()
     sleep(0.5)
     # Two fingers scroll the page. With ⌘ held they bring the design nearer.
     @test onscroll(d, K.MouseScroll(Vec2{px}(px(0), px(-30)), w2)) === nothing && d.eye == first_eye
-    w2.keys |= Keys.cmd
+    w2.keys |= HOLD_CMD
     onscroll(d, K.MouseScroll(Vec2{px}(px(0), px(-30)), w2))
-    w2.keys ⊻= Keys.cmd
+    w2.keys ⊻= HOLD_CMD
     @test d.eye != first_eye
     # Two fingers with ⌥ held move the design, and the page stays where it was
     move(mid)
@@ -1912,9 +1913,9 @@ if Engines.available()
     @test K.num(rect(d).top) == K.num(r.top)
     # A drag with ⌘ held turns the design too, and the page stays: the button beside the block goes to the file
     turned = d.eye
-    w2.keys |= Keys.cmd
+    w2.keys |= HOLD_CMD
     move(mid); down(); move(mid .+ (60, 20)); up()
-    w2.keys ⊻= Keys.cmd
+    w2.keys ⊻= HOLD_CMD
     @test d.eye != turned && e2.buf.path == page
     # The first button beside the block makes the design fill the window, still with no panels
     @test K.view_fills(block(), e2) == (:node, d)

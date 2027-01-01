@@ -16,6 +16,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive room_round
 @use Skia
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 K.SETTINGS_FILE[] = joinpath(mktempdir(), "settings")
 Renders.FOLDER[] = mktempdir()
@@ -362,9 +363,9 @@ else
     @test onscroll(whole.parts[:shot], MouseScroll(Vec2{px}(0px, 5px), w)) === nothing
     @test whole.zooming === nothing
     # With ⌘ held, it zooms round the mouse, and the picture follows the camera from the card
-    w.keys |= Keys.cmd
+    w.keys |= HOLD_CMD
     onscroll(w, Vec2{px}(0px, 5px))
-    w.keys ⊻= Keys.cmd
+    w.keys ⊻= HOLD_CMD
     z = exp(0.5)
     @test whole.zooming !== nothing && whole.zooming[1] ≈ z
     # The place under the mouse is half way to the left edge and half way to the top: it stays there

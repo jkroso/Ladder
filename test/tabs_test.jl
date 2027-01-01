@@ -11,6 +11,7 @@
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
 @use "../folders/file_changes" => Changes
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const px = K.px
 const cmd, opt = Keys.cmd, Keys.opt
@@ -620,10 +621,10 @@ end
   @test K.tab_tree(e).focused === tab(e, "") && "New Tab" in texts(K.tab_tree(e))
   frames(w)
   # The empty page says that ⌘W closes the tab, not the window
-  @test texts(e.nodes[:page])[end] == "⌘W closes the tab"
+  @test texts(e.nodes[:page])[end] == K.key_tip("⌘W closes the tab")
   key(w, Keys.w, cmd)   # the new tab closes, and the window shows no file
   @test K.nofile(e) && !K.new_tab(e) && e in K.editors
-  @test texts(e.nodes[:page])[end] == "⌘W closes the window"
+  @test texts(e.nodes[:page])[end] == K.key_tip("⌘W closes the window")
   key(w, Keys.w, cmd)
   @test !(e in K.editors)
 end
@@ -1140,7 +1141,7 @@ end
   e, w, f = window("a.md", "b.md", "c.md")
   show!(e, w, f, "b.md", "c.md")
   said(name) = texts(tab(e, name).firstchild)
-  hold!(held) = (w.keys |= held; onkey(w, KeyPress{Keys.cmd}(0, w)); frames(w))
+  hold!(held) = (w.keys |= held; onkey(w, KeyPress{HOLD_CMD}(0, w)); frames(w))
   # They show as soon as ⌘ goes down, with no wait
   hold!(cmd)
   @test "⌘1" in said("a.md") && "⌘2" in said("b.md") && "⌘3" in said("c.md")
