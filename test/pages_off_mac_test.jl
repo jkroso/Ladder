@@ -7,6 +7,8 @@
 @use "../main" => K
 @use "../look" page_words key_tip
 @use "../folders/macfile" => MacFiles
+@use "../files/pictures" => Pictures
+@use "../pdf/bridge" => Bridge
 @use "github.com/jkroso/MiniFB.jl" Window
 @use "github.com/jkroso/UI.jl"...
 
@@ -43,6 +45,40 @@ end
   frame(w); frame(w)
   v = get(e.nodes, (:fileview, path), nothing)
   @test v === nothing || v.button === nothing || nameof(typeof(v.button)) != :OpenButton
+end
+
+@testset "pictures and PDF files of every kind that the system reads show in a page" begin
+  icon = read(joinpath(@__DIR__, "..", "app", "icon.png"))
+  # A picture from the web often has no ending on its name
+  write(joinpath(dir, "6d4b"), icon)
+  # An icon of a website: a header, a line for its one picture, and that picture as a PNG
+  write(joinpath(dir, "favicon.ico"), UInt16[0, 1, 1], UInt8[0, 0, 0, 0], UInt16[1, 32], UInt32[length(icon), 22], icon)
+  write(joinpath(dir, "drawing"), """<?xml version="1.0"?>\n<!-- a mark --><svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>""")
+  write(joinpath(dir, "notes"), "Some words, <b>no</b> picture")
+  # A TIFF picture of 2 × 1 pixels, red then blue: a list of 9 facts, the sizes of a colour's 3 parts, and the pixels
+  fact(tag, kind, n, value) = vcat(reinterpret(UInt8, UInt16[tag, kind]), reinterpret(UInt8, UInt32[n, value]))
+  write(joinpath(dir, "scan.tiff"), b"II*\0", UInt32(8), UInt16(9), fact(256, 3, 1, 2), fact(257, 3, 1, 1), fact(258, 3, 3, 122), fact(259, 3, 1, 1),
+        fact(262, 3, 1, 2), fact(273, 4, 1, 128), fact(277, 3, 1, 3), fact(278, 3, 1, 1), fact(279, 4, 1, 6), UInt32(0), UInt16[8, 8, 8], UInt8[255, 0, 0, 0, 0, 255])
+  shape(name) = (key = K.picture_key(joinpath(dir, name)); key === nothing ? nothing : image_aspect(key))
+  @test shape("6d4b") == 1 && shape("drawing") == 2 && shape("notes") === nothing
+  @test shape("favicon.ico") == 1
+  @test shape("scan.tiff") == 2
+  # A window on the screen reads them beside the page, in another thread
+  e = K.build_editor(joinpath(dir, "marks.md"))
+  form = joinpath(dir, "form.pdf")
+  Bridge.make_test_form(form)
+  finished(ask) = (until = time() + 30; while time() < until; r = ask(); Pictures.pictures_tick!(e); first(r) == :loading || return r; sleep(0.01); end; (:late, ""))
+  for name in ("6d4b", "favicon.ico", "scan.tiff")
+    how, key = finished(() -> Pictures.picture_async(joinpath(dir, name), side=1500))
+    @test how == :ready && has_image(key)
+  end
+  if Pictures.reads_pdfs()
+    how, key = finished(() -> Pictures.pdf_page_async(form, 1, 600))
+    @test how == :ready && abs(image_aspect(key) - 612 / 792) < 0.01
+  end
+  # A picture that's made smaller for the page still says how big it is
+  how, key = finished(() -> Pictures.picture_async(joinpath(dir, "6d4b"), side=100))
+  @test how == :ready && Pictures.natural(key) == (1024, 1024)
 end
 
 @testset "what the system keeps with a file, beside what's in it" begin

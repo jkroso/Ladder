@@ -20,6 +20,7 @@
 @use "../shared" working! STARTUP_WAKE
 @use "../pdf/pdfium" => Pdfium
 @use "./video_picture" video_picture pictures_video
+@use "../image/tiff" istiff tiff_pixels
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"
@@ -181,12 +182,33 @@ end
 """
 The picture in the file at `path`. SVGs are rasterized with Ladder's own Skia
 SVG renderer (`UI.jl/Interface/Web/svg.jl`) at `side` pixels along their longer side; other
-formats that Skia can't read (like HEIC and TIFF) go through macOS.
+formats that Skia can't read (like HEIC and TIFF) go through macOS. Windows and
+Linux read what `decode_skia_bgra` does.
 """
 picture(path::AbstractString, side::Integer=1600) = begin
   key = stamp("picture", path, side)
   lowercase(splitext(path)[2]) == ".svg" && return keep_svg(path, side, key)
-  keep(() -> read_picture(path, side, key), key)
+  Sys.isapple() ? keep(() -> read_picture(path, side, key), key) : skia_picture(path, side, key)
+end
+
+"""
+The same without macOS, kept under `key`. The bytes say what kind of picture it
+is, since a picture from the web often has no ending on its name.
+"""
+skia_picture(path::AbstractString, side::Integer, key::String) = begin
+  has_image(key) && (touch_picture!(key); return key)
+  (key in none || !isfile(path)) && return nothing
+  occursin(r"^\s*<[^<]*(<[^<]*){0,8}<?svg\b"i, String(read(path, 2000))) && return keep_svg(path, side, key)
+  made = try
+    pixels, w, h = decode_skia_bgra(path)
+    length(sizes) >= 10_000 && empty!(sizes)
+    sizes[key] = (w, h)
+    register_bgra!(key, pixels, w, h)
+  catch
+    nothing
+  end
+  made === nothing && (length(none) >= 10_000 && empty!(none); push!(none, key))
+  made
 end
 
 "Rasterize an SVG file with Ladder's own Skia renderer and keep it under `key`"
@@ -782,11 +804,17 @@ end
 """
 What `decode_imageio_bgra` gives, read by Skia for Windows and Linux. Each
 call has a picture of its own, so any thread can make it. With a `side`, a
-picture that's wider or taller than that many pixels is made smaller.
+picture that's wider or taller than that many pixels is made smaller, and the
+size that it had comes last.
 """
 decode_skia_bgra(path::AbstractString, side::Integer=0)::PicDecodeResult = begin
   file = read(path)
   isempty(file) && return nothing
+  sized(pixels, w, h) = side > 0 && max(w, h) > side ? (shrink(pixels, w, h, side)..., (Float64(w), Float64(h))) : (pixels, w, h, nothing)
+  if istiff(file)   # Skia doesn't read these
+    found = tiff_pixels(file)
+    return found === nothing ? nothing : sized(bgra!(found[1]), found[2], found[3])
+  end
   data = GC.@preserve file Skia.sk_data_new_with_copy(pointer(file), Csize_t(length(file)))
   image = Skia.sk_image_new_from_encoded(data)
   Skia.sk_data_unref(data)
@@ -799,10 +827,20 @@ decode_skia_bgra(path::AbstractString, side::Integer=0)::PicDecodeResult = begin
     # Skia reads the file's pixels here, straight to ours
     ok = GC.@preserve info pixels Skia.sk_image_read_pixels(image, pointer_from_objref(info), pointer(pixels), Csize_t(4 * w), Cint(0), Cint(0),
                                                             Skia.SK_IMAGE_CACHING_HINT_DISALLOW)
-    ok ? (side > 0 ? (shrink(pixels, w, h, side)..., nothing) : (pixels, w, h, nothing)) : nothing
+    ok ? sized(pixels, w, h) : nothing
   finally
     Skia.sk_image_unref(image)
   end
+end
+
+"Turn RGBA bytes into the BGRA ones that a window draws, with each colour already as faint as the pixel is clear"
+bgra!(pixels::Vector{UInt8}) = begin
+  faint(c, a) = a == 0xff ? c : UInt8((UInt32(c) * a + 0x7f) ÷ 0xff)
+  @inbounds for i in 1:4:length(pixels)-3
+    r, g, b, a = pixels[i], pixels[i+1], pixels[i+2], pixels[i+3]
+    pixels[i], pixels[i+1], pixels[i+2] = faint(b, a), faint(g, a), faint(r, a)
+  end
+  pixels
 end
 
 """
@@ -1002,10 +1040,10 @@ enqueue_picture!(key::String, path::String, mt::Float64, side::Int, is_mac::Bool
 Non-blocking PDF page lookup for thread 1. Returns:
 - `(:ready, key::String)` when already rasterized in UI.jl's image cache
 - `(:loading, nothing)` while rasterizing off-thread
-- `(:none, "")` when the file is missing, non-macOS, invalid width, or known unrenderable
+- `(:none, "")` when the file is missing, nothing here reads PDF files, the width is invalid, or the page is known unrenderable
 """
 pdf_page_async(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false) = begin
-  (Sys.isapple() && wide > 0 && isfile(path)) || return (:none, "")
+  (reads_pdfs() && wide > 0 && isfile(path)) || return (:none, "")
   p = String(abspath(path))
   key = clear ? stamp("pdf", p, n, wide, :clear) : stamp("pdf", p, n, wide)
   if has_image(key)

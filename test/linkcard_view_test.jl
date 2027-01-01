@@ -219,7 +219,7 @@ end
   c = card(paint)
   @test K.cursor(c) == :arrow && !K.opening(c)
   # With ⌘ held, the mouse shows a hand, and a click opens the address
-  w.keys = Keys.cmd
+  w.keys = Sys.isapple() ? Keys.cmd : Keys.ctrl
   @test K.cursor(c) == :hand
   w.keys = Keys(0)
   click(c, Keys.cmd)
