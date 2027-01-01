@@ -22,6 +22,7 @@
 @use "../additions" exports...
 @use "../agent/window" WINDOW_ROUND agent_shows page_card_round
 @use "../code/levels_view" page_levels
+@use "../paths" relative
 
 export CutFile, VideoDirectory, PROJECT_FILE, project_path, cut_shown, cut_part, new_video!, MediaRow, VideoFolderRow
 
@@ -294,7 +295,7 @@ function media_list(e, d::VideoDirectory, v::Videos.VideoView)
   uses = Videos._media_uses(v)
   shown = String[]
   row(rel, inset) = begin
-    path = joinpath(top, rel)
+    path = normpath(joinpath(top, rel))
     r = node!(MediaRow, e, (:media_row, path))
     r.path, r.rel, r.project, r.inset = path, rel, v.path, inset
     r.kind, r.uses = Media.media_kind(path), get(uses, abspath(path), 0)
@@ -303,7 +304,7 @@ function media_list(e, d::VideoDirectory, v::Videos.VideoView)
   end
   rows = Any[]
   for path in e.listed
-    rel = relpath(path, top)
+    rel = relative(path, top)
     if rel in files
       push!(rows, row(rel, false))
     else

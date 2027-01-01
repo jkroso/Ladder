@@ -25,6 +25,7 @@
 @use "./programs" mp4_note
 @use "./playback" => Playback
 @use "../look" key_tip
+@use "../paths" relative
 @use "../menu" => Menus
 @use "../menu" open_menu!
 
@@ -1272,12 +1273,12 @@ function drop_files!(v::VideoView, paths)
     rel_src = src_abs
     resolved_for_probe = src_abs
     if startswith(src_abs, bdir_prefix)
-      rel_src = relpath(src_abs, bdir)
+      rel_src = relative(src_abs, bdir)
     elseif isdir(bdir)
       try
         dest = _unique_dest_path(bdir, basename(src_abs))
         cp(src_abs, dest)
-        rel_src = relpath(dest, bdir)
+        rel_src = relative(dest, bdir)
         resolved_for_probe = dest
       catch
         rel_src = src_abs
@@ -4420,7 +4421,7 @@ function _relative_display_path(v::VideoView, p::AbstractString)::String
   s = String(p)
   b = base_dir(v)
   try
-    rel = relpath(abspath(s), abspath(b))
+    rel = relative(abspath(s), abspath(b))
     startswith(rel, "..") ? s : rel
   catch
     s

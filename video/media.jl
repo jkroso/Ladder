@@ -68,7 +68,7 @@ function list_project_media(dir::AbstractString)::Vector{String}
         startswith(sub, '.') && continue
         subfull = joinpath(full, sub)
         if isfile(subfull) && media_kind(sub) != :other
-          push!(out, joinpath(name, sub))
+          push!(out, name * "/" * sub)   # as a project names its files on every system
         end
       end
     end
