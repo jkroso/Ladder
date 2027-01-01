@@ -11,6 +11,7 @@
 
 @use "../main" => K
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = mktempdir()
 cp(joinpath(@__DIR__, "..", "pages", "plan.pdf"), joinpath(dir, "plan.pdf"))
@@ -42,7 +43,6 @@ $(DIAGRAM)```
 
 ```ui
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
-const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 FSPath("$(joinpath(dir, "plan.pdf"))")
 ```
 

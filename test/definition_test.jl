@@ -20,6 +20,7 @@ texts(x) = begin
   out
 end
 @use GeometryBasics: Vec2
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()
@@ -40,7 +41,6 @@ paint(w::Wall) = w.long * 2.4 / 10
 const rooms = joinpath(dir, "rooms.jl")
 write(rooms, """
 @use "./walls" => Walls Wall
-const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 # --- the rooms -------------------------------------------------------------
 

@@ -10,6 +10,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const D = K.Diagrams
 
@@ -21,7 +22,6 @@ write(page, """
 
 ```ui
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Mermaid" Mermaid
-const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 Mermaid("flowchart LR\\n  X --> Y")
 ```
 
