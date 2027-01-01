@@ -38,13 +38,13 @@
 @use "./webpage" => Webpages
 @use "github.com/jkroso/UI.jl/Interface/Web/main" => Web
 @use "github.com/jkroso/UI.jl/Interface/Web/select" => WebSelect
-@use Colors: @colorant_str
+@use Colors: RGB
 @use "../base" exports...
 @use "../blocks/map_view" exports...
 @use "./file_view" exports...
 @use "../window/showed_before" in_tab!
 
-export SENT_LINE, SENT_QUICK, SENT_FAILED, SENT_FRAME, SENT_PAGE, SentEmail, SentPage, sent_dir, sent_mark,
+export SENT_LINE, SENT_ROOM, SENT_CSS, sent_paper, SENT_QUICK, SENT_FAILED, SENT_FRAME, SENT_PAGE, SentEmail, SentPage, sent_dir, sent_mark,
        picture_senders_file, picture_senders, picture_sender!, sent_html, sent_email, sent_page!, sent_bytes,
        sent_arrivals!, EMAIL_WAYS, EMAIL_TEXT, email_file, sent_read, email_html, sent_problem, sent_lines, attached_from, sent_item, sent_mouse, sent_link,
        sent_place, sent_select!, sent_copy!, sent_select_all!, sent_keys, sent_address, FILE_ICON, FILE_NAME,
@@ -52,9 +52,18 @@ export SENT_LINE, SENT_QUICK, SENT_FAILED, SENT_FRAME, SENT_PAGE, SentEmail, Sen
        attached_file, attached_item, files_across, icon_name
 
 const SENT_LINE = 1px       # how thick the line round an email is. The email is drawn inside it.
+const SENT_ROOM = 16        # the room between that line and the email at each side, in px of the email's own page. Most email has 8px more of its own.
 const SENT_QUICK = 0.02     # an email that takes longer than this many seconds to lay out waits until the window's width has stayed
 const SENT_FAILED = "Ladder can't draw this email as it was sent."
 const SENT_FRAME = 1 / 30   # an email with a picture that moves is drawn again no sooner than this many seconds after the last time
+
+"""
+The CSS that puts the room round an email. It's on the <html> element, so the
+page's own colour fills the room too, and each link and word of the email is
+where the page says. Many emails say that <html> has no padding and is as
+wide as the window, so this says it over them.
+"""
+const SENT_CSS = "html { padding: $(SENT_ROOM)px !important; box-sizing: border-box !important }"
 
 "The function that lays an email out, as `Web.page` does. A test puts a function of its own here."
 const SENT_PAGE = Ref{Any}(Web.page)
@@ -192,13 +201,31 @@ sent_page!(e, v::SentEmail) = begin
   end
   v.store === nothing && (v.store = Web.Pictures(src -> sent_bytes(e, v, src)))
   t = time()
-  page = try SENT_PAGE[](v.html; wide=want[1], zoom=want[2], fit=true, pictures=v.store) catch; nothing end
+  page = try SENT_PAGE[](v.html; wide=want[1], zoom=want[2], fit=true, pictures=v.store, css=SENT_CSS) catch; nothing end
   if page === nothing
     v.failed, v.shown = want, nothing
   else
-    v.failed, v.shown = nothing, (page=page, want=want, at=time(), took=time() - t)
+    v.failed, v.shown = nothing, (page=page, want=want, at=time(), took=time() - t, paper=sent_paper(page))
   end
   v
+end
+
+"""
+The colour behind an email, which shows in the room round it when its page has
+no colour of its own. Many emails put all they have in one box with a colour,
+and then it's the colour of that box. For any other email it's white.
+"""
+sent_paper(page) = begin
+  list = page.list
+  white = RGB(1.0, 1.0, 1.0)
+  list.background >> 24 == 0 || return white
+  edge = SENT_ROOM + 2
+  covers(it) = hasproperty(it, :color) && hasproperty(it, :h) && it.color >> 24 == 0xff && it.x <= edge && it.y <= edge &&
+               it.w >= list.wide - 2edge && it.h >= 0.9list.tall - 2edge
+  i = findfirst(covers, list.items)
+  i === nothing && return white
+  c = list.items[i].color
+  RGB(((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255)
 end
 
 """
@@ -295,7 +322,7 @@ describe(a::SentPage) = begin
   at = time() - v.since
   next = Web.changes(v.shown.page, at)
   isfinite(next) && redraw_in!(a, max(SENT_FRAME, next - at))
-  Column(fixed(wide), Alignment.Start, radius(6px), border(SENT_LINE, :solid, colours.line), background(colorant"white"),
+  Column(fixed(wide), Alignment.Start, radius(6px), border(SENT_LINE, :solid, colours.line), background(v.shown.paper),
     Box(fixed(inside), height(px(round(Int, page.tall) * num(inside) / round(Int, page.wide)))))
 end
 

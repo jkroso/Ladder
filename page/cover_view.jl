@@ -13,7 +13,7 @@
 @use "../base" exports...
 
 export MatterCard, MatterRow, matter_rows, COVER_MOST, COVER_GAP, CoverPicture, cover_key, cover_part,
-       matter_card, email_head, edit_matter!
+       matter_card, email_head, edit_matter!, EMAIL_HEAD_SIDES
 
 "Front matter, shown as a card"
 @def mutable struct MatterCard <: SemanticUI
@@ -81,6 +81,7 @@ end
 const COVER_MOST = 260px   # how tall a cover can be
 const COVER_GAP = 16px     # between the cover and the card under it
 const EMAIL_HEAD_ROUND = 8px   # how round the corners of the line round the top of an email are, as a block's are
+const EMAIL_HEAD_SIDES = 1.85  # how far its words are in from that line at the sides, in sizes of its text. The words of most email start there too: see `SENT_ROOM`.
 
 "The cover picture across the top of the page, with the card of the front matter under it, or with no card"
 @def mutable struct CoverPicture <: SemanticUI
@@ -231,7 +232,7 @@ email_head(c::EmailHead, said) = begin
   line(words) = Box(width(grow=grow), Alignment.Start, Text(words, size=s, family=SANS, color=colours.dim, wrap=WrapMode.words))
   high = s * 1.5   # a line of one size of text, with room for the tails of its letters
   # The room inside the line is a little more at the bottom, where the tails of the last line's letters hang
-  Column(width(grow=grow), Alignment.Start, padding(s * 0.9, s * 0.8, s * 1.1, s * 0.8), child_gap=s * 0.55, name="Email head",
+  Column(width(grow=grow), Alignment.Start, padding(s * 1.5, s * EMAIL_HEAD_SIDES, s * 1.7, s * EMAIL_HEAD_SIDES), child_gap=s * 0.55, name="Email head",
          radius(EMAIL_HEAD_ROUND), border(1px, :solid, colours.line),
     Box(width(grow=grow), Alignment.Start, padding(0px, 0px, s * 0.5, 0px),
       Text(isempty(subject) ? "No subject" : subject, size=s * 1.6, family=SANS, subfamily="Semibold", color=colours.ink, wrap=WrapMode.words)),

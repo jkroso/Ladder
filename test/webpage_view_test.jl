@@ -37,8 +37,12 @@ end
 const PAPER = (204, 255, 238)   # the colour of the page of the first email
 const LINKS = """<body bgcolor="#ccffee"><p>Hi Jake, the <a href="https://example.com/quote?job=7&v=2">quote</a> is here. Write to <a href="mailto:sam@example.com">me</a>.</p></body>"""
 const quote_email = email("The quote", LINKS, file=true)
+const ROOM = K.SENT_ROOM         # the room between an email and the line round it. An email's <body> has 8px more of its own.
 const LOGO = "https://example.com/logo.png"
 const logo_email = email("A logo", """<p>Our logo</p><img src="$LOGO" style="display:block">""")
+# An email that says it has no room round it, with all it has in one box with a colour
+const boxed_email = email("In a box", """<style>html,body{margin:0 !important;padding:0 !important;width:100% !important}</style>
+<body><table width="100%" cellpadding="0" cellspacing="0" style="background:#e9eef5"><tr><td>Hi Jake</td></tr></table></body>""")
 const plain_email = email("Plain words", "Hi Jake,\r\n\r\nNo HTML here.", type="text/plain")
 const tall_email = email("A long one", """<body style="margin:0"><div style="height:1500px;background:#cc0000"></div><div style="height:300px;background:#0000cc"></div></body>""")
 
@@ -105,6 +109,21 @@ files() = (i = findfirst(it -> it.content isa K.Live && it.content.node isa K.At
   # An email with nothing from the web has no button that fetches it
   @test !sent().remote && !haskey(sent().parts, (:button, :pictures))
   shot("sent-1-email.png")
+end
+
+@testset "an email has room between it and the line round it, in the email's own colour" begin
+  first_word() = (s = laid().words[1]; (s.edges[1], s.top))
+  @test first_word()[1] == ROOM + 8 && first_word()[2] >= ROOM + 8
+  @test colour(spot(ROOM / 2, laid().tall / 2)) == colour(spot(wide() / 2, ROOM / 2)) == PAPER
+  # An email that says it has no room has it too, and is no wider for it. The room has the colour of the box round the email.
+  show(boxed_email)
+  @test first_word()[1] == ROOM && laid().wide == wide()
+  @test colour(spot(ROOM / 2, laid().tall / 2)) == colour(spot(wide() - ROOM / 2, ROOM / 2)) == (0xe9, 0xee, 0xf5)
+  shot("sent-1-in-a-box.png")
+  # Any other email with no colour is on white
+  show(logo_email)
+  @test sent().shown.paper == K.sent_paper(laid()) && colour(spot(ROOM / 2, ROOM / 2)) == (255, 255, 255)
+  show(quote_email)
 end
 
 @testset "a link of the email opens, and the mouse over it says where it goes" begin
@@ -321,7 +340,7 @@ end
   click(middle(rect(button)))
   frames()
   @test sent().pictures && sent().shown.want[3] && laid().tall == tall + 30
-  @test colour(spot(8 + 30, laid().tall - 8 - 15)) == (40, 120, 220)
+  @test colour(spot(ROOM + 8 + 30, laid().tall - ROOM - 8 - 15)) == (40, 120, 220)
   # The button has gone, so the email is where the button was
   @test page().top < top && isfile(K.sent_mark(logo_email))
   shot("sent-5-pictures.png")
@@ -346,7 +365,7 @@ end
   @test shows() && sent().sender == "sam@example.com" && sent().pictures && sent().shown.want[3]
   @test !isfile(K.sent_mark(path))
   # It has no button, so the email is at the top of where the button would be
-  @test until(() -> colour(spot(8 + 20, laid().tall - 8 - 10)) == (220, 120, 40))
+  @test until(() -> colour(spot(ROOM + 8 + 20, laid().tall - ROOM - 8 - 10)) == (220, 120, 40))
   # An email from someone else still asks first
   other = email("Hello", """<p>Hello</p><img src="$url" style="display:block">""", from="Kim Ng <kim@example.org>")
   show(other)
@@ -378,19 +397,19 @@ end
   touch(K.sent_mark(path))   # you asked for this email's pictures once
   K.fetches[url] = joinpath(@__DIR__, "web_moving.gif")   # and the picture is kept already, as it is once Ladder has fetched it
   show(path)
-  @test shows() && sent().pictures && laid().tall == 20 && time() - sent().since < 5
+  @test shows() && sent().pictures && laid().tall == 20 + 2ROOM && time() - sent().since < 5
   laid_out = sent().shown.page
   red((r, g, b)) = r > 200 && g < 60
   # The email is drawn as it is now, this long after it first showed: the test says how long that is
   sent().since = time() - 0.1
   frames(1)
-  @test red(colour(spot(5, 10))) && !red(colour(spot(20, 10)))
+  @test red(colour(spot(ROOM + 5, ROOM + 10))) && !red(colour(spot(ROOM + 20, ROOM + 10)))
   sent().since = time() - 0.6
   frames(1)
-  @test red(colour(spot(20, 10))) && !red(colour(spot(5, 10)))
+  @test red(colour(spot(ROOM + 20, ROOM + 10))) && !red(colour(spot(ROOM + 5, ROOM + 10)))
   sent().since = time() - 1.1
   frames(1)
-  @test red(colour(spot(35, 10))) && !red(colour(spot(20, 10)))
+  @test red(colour(spot(ROOM + 35, ROOM + 10))) && !red(colour(spot(ROOM + 20, ROOM + 10)))
   shot("sent-11-gif.png")
   # The email is laid out once: only the window is drawn again
   @test sent().shown.page === laid_out
@@ -438,7 +457,7 @@ end
 
 @testset "a tall email goes on down the page" begin
   show(tall_email)
-  @test shows() && laid().tall == 1800 && K.num(page().height) == 1802 && item().tall >= 1800px
+  @test shows() && laid().tall == 1800 + 2ROOM && K.num(page().height) == laid().tall + 2 && item().tall >= px(laid().tall)
   @test colour(spot(300, 200)) == (204, 0, 0)
   e.scroll.offset = item().top + 1400px; frames()
   @test colour(spot(300, 1600)) == (0, 0, 204)

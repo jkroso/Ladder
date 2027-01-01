@@ -124,18 +124,18 @@ whole_header(h::EmailHead) = begin
   keyface = Face(SANS, "Semibold", s, colours.dim, false)
   face = Face(SANS, "", s, colours.ink, false)
   gap = s * 0.9
-  inner = h.wide - 2s - 2px   # inside the card's line and the room at its sides
+  inner = h.wide - 2s * EMAIL_HEAD_SIDES - 2px   # inside the card's line and the room at its sides
   folded = something(h.folded, ((), nothing))
   fields = header_fields!(h)
   if folded[2] != (h.wide, s, fields)
-    keys = min(maximum(f -> measure(keyface, f[1]), fields, init=0px), inner / 3)
+    keys = min(maximum(f -> measure(keyface, f[1]), fields, init=0px), h.wide / 3)
     room = max(inner - keys - gap, 40px) * 0.98   # a little room for the letters' widths that `fold` adds up
     rows = [(fold(k, keyface, keys), fold(v, face, room)) for (k, v) in fields]
     folded = h.folded = ((keys, rows), (h.wide, s, fields))
   end
   keys, rows = folded[1]
   lines(words, sub, colour) = Text(words, size=s, family=SANS, subfamily=sub, color=colour, wrap=WrapMode.newlines)
-  Column(width(grow=grow), Alignment.Start, padding(s, s * 0.7), child_gap=s * 0.4, radius(6px),
+  Column(width(grow=grow), Alignment.Start, padding(s * EMAIL_HEAD_SIDES, s * 1.5), child_gap=s * 0.4, radius(6px),
          border(1px, :solid, colours.line), background(colours.block), name="Email header",
     # The heading has a little more room under it than the rows have between them
     Box(padding(0px, 0px, s * 0.2, 0px), label("HEADER", s * 0.72, color=colours.dim, weight="Bold")),

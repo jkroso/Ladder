@@ -67,6 +67,8 @@ has(word) = any(t -> occursin(word, t), words())
   # Until the top has the keyboard, ⌘E is the page's
   @test K.level_part(e) isa K.Document
   low = rect(head()).height
+  # Its words have room between them and the line round the top, as the words of an email below it have
+  @test all(t -> t.left - rect(head()).left >= 20px && rect(head()).left + rect(head()).width - t.left - t.width >= 20px, texts())
   click(middle(rect(head())))
   @test w.focus === head() && K.level_part(e) === head()
   @test K.levels(head()) == K.HEAD_LEVELS && K.level(head()) == 2
@@ -82,7 +84,8 @@ end
   @test head().full && K.level(head()) == 1 && K.level(e) == 3 && e.plain == page   # the page stays at its own level
   @test w.focus === head()   # and the top keeps the keyboard
   @test has("Received") && has("Message-ID") && has("<abc123@example.com>") && has("DKIM-Signature")
-  @test has("from mail.example.com (mail.example.com. [203.0.113.7]) by mx.example.com")   # a field on two lines is one
+  # A field on two lines is one, which breaks only where the card has no more room
+  @test any(t -> occursin("from mail.example.com (mail.example.com. [203.0.113.7]) by mx.example.com", replace(t, '\n' => ' ')), words())
   # The page's layout has room for every field
   item = e.layout[1]
   @test item.content.node === head() && item.tall >= rect(head()).height
