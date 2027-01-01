@@ -67,10 +67,11 @@ const CUTS = (".cut",)       # the files that keep a non-destructive video edit 
 
 const ARTS = (".art",)       # the files that keep a non-destructive layered image composition
 
-# The sound and the video files that macOS plays
-const SOUNDS = (".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".flac", ".caf")
+# The sound and the video files that macOS plays, and the others that FFmpeg plays on Windows and Linux.
+# GNOME records the screen into a .webm file, and OBS into an .mkv.
+const SOUNDS = (".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".flac", ".caf", (Sys.isapple() ? () : (".ogg", ".opus"))...)
 
-const VIDEOS = (".mp4", ".mov", ".m4v")
+const VIDEOS = (".mp4", ".mov", ".m4v", (Sys.isapple() ? () : (".webm", ".mkv"))...)
 
 const ZIPS = (".zip", ".jar")
 

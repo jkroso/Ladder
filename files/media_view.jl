@@ -567,7 +567,7 @@ on the Mac: that Ladder is downloading it, or that it couldn't. It's nothing
 once the copy is there, and when `src` is anything else.
 """
 media_note(e, i, src) = begin
-  (Sys.isapple() && web_media(src)) || return nothing
+  web_media(src) || return nothing
   state = download!(e, src)
   state == :there && return nothing
   what = lowercase(splitext(web_file(src))[2]) in VIDEOS ? "video" : "sound"
@@ -935,7 +935,6 @@ end
 
 "What a line shows when it holds only the video file `src`: a player of the file, or of the part of it that `src` names. It's nothing if the file isn't there."
 video_item(e, src) = begin
-  Sys.isapple() || return nothing
   file, from, to = media_part(src)
   file = local_media(file)   # a video on the web plays from the copy of it on the Mac
   (startswith(file, r"https?://") || !(lowercase(splitext(file)[2]) in VIDEOS)) && return nothing
@@ -1166,7 +1165,6 @@ sound_line(e, path) = findfirst(text -> sound_file(docdir(e), text) == path, e.b
 
 "What a line that holds only the sound file at `path` shows, or nothing if there's no file and no recorder for it to show"
 sound_item(e, path) = begin
-  Sys.isapple() || return nothing
   r = recorder(path)
   (plays(r) || recording(r) || r.waiting || !isempty(r.problem)) || return nothing
   node = node!(() -> SoundLine(path=path), e, (:sound, path))
@@ -1196,6 +1194,7 @@ under it never moves. The button shows while the mouse is over the player or
 the button, or between them, and while macOS works.
 """
 sound_over(e) = begin
+  Sys.isapple() || return ()   # macOS is what writes down what's said
   (isempty(recorders) && isempty(transcriptions)) && return ()
   (zooming(e) === nothing && full_block(e) === nothing && e.popup == :none) || return ()
   win = window_of(e)

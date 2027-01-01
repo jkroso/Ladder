@@ -19,6 +19,7 @@
 @use "github.com/jkroso/UI.jl/Interface/Web/svg" => WebSvg
 @use "../shared" working! STARTUP_WAKE
 @use "../pdf/pdfium" => Pdfium
+@use "./video_picture" video_picture pictures_video
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"
@@ -242,8 +243,8 @@ end
 
 """
 The picture that the Finder shows for the file at `path`, no more than `side`
-pixels wide or tall. Windows and Linux aren't asked: there it's a picture's own
-file made small, and no other file has one.
+pixels wide or tall. Windows and Linux aren't asked: there Ladder makes it, as
+`has_small` says.
 """
 thumbnail(path::AbstractString, side::Integer=1000) = begin
   key = stamp("thumbnail", path, side)
@@ -254,11 +255,27 @@ thumbnail(path::AbstractString, side::Integer=1000) = begin
   end
 end
 
-"The picture in the file at `path`, no more than `side` pixels wide or tall, kept under `key`. It's nothing for a file that Skia can't read."
+"Can Ladder itself make a small picture of the file at `path`? It can of a picture, of a video and of a PDF file, by the end of the file's name."
+has_small(path::AbstractString) = begin
+  ending = lowercase(splitext(path)[2])
+  ending in RASTER_EXTS || pictures_video(path) || ending == ".pdf" && Pdfium.used()
+end
+
+"The pixels of that picture, no more than `side` wide or tall, how wide and how tall they are, and how big the whole is"
+small_pixels(path::AbstractString, side::Integer) = begin
+  pictures_video(path) && return video_picture(path, side)
+  lowercase(splitext(path)[2]) == ".pdf" || return decode_skia_bgra(path, side)
+  room = Pdfium.size(path, 1)
+  room === nothing && return nothing
+  made = pdfium_page(path, 1, max(1, round(Int, side * min(1, room[1] / room[2]))), false; patient=true)
+  made === nothing ? nothing : (made..., room)
+end
+
+"The picture that `small_pixels` makes of the file at `path`, kept under `key`. It's nothing for a file that Ladder can't read."
 small_picture(path::AbstractString, side::Integer, key::String) = begin
   has_image(key) && (touch_picture!(key); return key)
-  (key in none || !(lowercase(splitext(path)[2]) in RASTER_EXTS)) && return nothing
-  found = try decode_skia_bgra(path, side) catch; nothing end
+  (key in none || !has_small(path)) && return nothing
+  found = try small_pixels(path, side) catch; nothing end
   made = found === nothing ? nothing : register_bgra!(key, found[1], found[2], found[3])
   made === nothing && (length(none) >= 10_000 && empty!(none); push!(none, key))
   made
@@ -823,6 +840,7 @@ or Skia on Windows and Linux. Returns `(pixels, w, h, nat)` or `nothing` on fail
 """
 decode_imageio_bgra(path::AbstractString, side::Integer=1600; is_mac::Bool=false)::PicDecodeResult = begin
   isfile(path) || return nothing
+  (pictures_video(path) || Pdfium.used() && endswith(lowercase(path), ".pdf")) && return (try small_pixels(path, side) catch; nothing end)
   Sys.isapple() || return (try decode_skia_bgra(path, is_mac ? side : 0) catch; nothing end)
   try
     with_pool() do
@@ -1039,7 +1057,7 @@ but no size while the picture is on its way.
 """
 thumbnail_async(path::AbstractString, side::Integer) = begin
   p = String(abspath(path))
-  (isfile(p) && lowercase(splitext(p)[2]) in RASTER_EXTS) || return (:none, "")
+  (isfile(p) && has_small(p)) || return (:none, "")
   key = stamp("thumbnail", p, side)
   has_image(key) && (touch_picture!(key); return (:ready, key))
   key in none && return (:none, "")

@@ -7,6 +7,7 @@
 @use "./cut" => Cuts
 @use "./media" => Media
 @use "./compose" => Compose
+@use "./programs" tool mp4_encoder encoder_options about_encoder
 
 # --- presets & data types ------------------------------------------------------------
 
@@ -58,6 +59,7 @@ end
   ok::Bool = false
   problem::String = ""
   fallback_args::Union{Nothing,Vector{String}} = nothing
+  note::String = ""          # what a person should know of the file, such as a codec that some players don't play
 end
 
 # --- small pure helpers --------------------------------------------------------------
@@ -641,7 +643,7 @@ function build_ffmpeg_args(cut::Cuts.Cut, out_path::AbstractString;
     elseif vcodec == "libx264"
       append!(args, ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast"])
     else
-      append!(args, ["-c:v", vcodec])
+      append!(args, encoder_options(vcodec; w=cut.width, h=cut.height, fps=(isfinite(cut.fps) && cut.fps > 0 ? cut.fps : 30)))
     end
 
     if has_aout
@@ -798,28 +800,33 @@ function start_export(cut::Cuts.Cut, out_path::AbstractString;
       end
     end
 
+    ffmpeg = tool("ffmpeg")
+    # A Mac's own encoder is chosen with the arguments. Elsewhere it's the best that this ffmpeg has.
+    codec = p_norm == "mp4" && !Sys.isapple() ? mp4_encoder(ffmpeg) : nothing
+
     prefix = String["-y", "-v", "error", "-progress", progress_file]
     core_args = build_ffmpeg_args(cut, target; base_dir=base_dir, overlays=overlays,
-                                  preset=p_norm, work_only=work_only, has_audio_fn=cached_has_audio)
+                                  preset=p_norm, work_only=work_only, video_codec=codec, has_audio_fn=cached_has_audio)
     full_args = vcat(prefix, core_args)
 
     fallback_args::Union{Nothing,Vector{String}} = nothing
-    if p_norm == "mp4" && Sys.isapple()
+    # Windows has no encoder of its own in the editions with an N in their name
+    second = p_norm != "mp4" ? nothing : Sys.isapple() ? "libx264" : codec == "h264_mf" ? "libvpx-vp9" : nothing
+    if second !== nothing
       fb_core = build_ffmpeg_args(cut, target; base_dir=base_dir, overlays=overlays,
-                                  preset=p_norm, work_only=work_only, video_codec="libx264",
+                                  preset=p_norm, work_only=work_only, video_codec=second,
                                   has_audio_fn=cached_has_audio)
       fallback_args = vcat(prefix, fb_core)
     end
 
-    ffmpeg = Media.find_bin("ffmpeg")
-    cmd = ignorestatus(Cmd([ffmpeg; full_args]))
+    cmd = ignorestatus(`$ffmpeg $full_args`)
     proc = run(pipeline(cmd; stdin=devnull, stdout=devnull, stderr=err_file); wait=false)
 
     return ExportJob(
       out_path=target, preset=p_norm, process=proc,
       progress_file=progress_file, err_file=err_file, temp_dir=temp_dir,
       total_dur=total_dur, progress=0.0, done=false, ok=false, problem="",
-      fallback_args=fallback_args,
+      fallback_args=fallback_args, note=codec === nothing ? "" : about_encoder(codec),
     )
   catch
     _cleanup_temp_dir(temp_dir)
@@ -829,7 +836,7 @@ end
 
 """
 Poll an in-flight `ExportJob`, updating `job.progress` and handling completion,
-automatic `h264_videotoolbox` -> `libx264` fallback retry, or error cleanup.
+a second try with another encoder when the system's own fails, or error cleanup.
 Returns `true` once `job.done` is `true`.
 """
 function poll!(job::ExportJob)::Bool
@@ -859,8 +866,8 @@ function poll!(job::ExportJob)::Bool
       isfile(job.progress_file) && try rm(job.progress_file; force=true) catch end
       job.progress = 0.0
       try
-        ffmpeg = Media.find_bin("ffmpeg")
-        cmd = ignorestatus(Cmd([ffmpeg; fb]))
+        cmd = ignorestatus(`$(tool("ffmpeg")) $fb`)
+        "libvpx-vp9" in fb && (job.note = about_encoder("libvpx-vp9"))
         job.process = run(pipeline(cmd; stdin=devnull, stdout=devnull, stderr=job.err_file); wait=false)
         return false
       catch e

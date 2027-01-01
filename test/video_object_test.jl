@@ -20,6 +20,7 @@
 @use "../video/plane" => Planes
 @use "../video/video_show" => VideoShow
 @use "./drive" drive middle
+@use "../video/programs" tool
 
 # Every run has come back when a frame ends
 K.RUN_WAIT[] = Inf
@@ -148,14 +149,15 @@ end
   @test filesize(still) > 100 && read(still, 4) == UInt8[0x89, 0x50, 0x4e, 0x47]
   @test_throws ErrorException write(joinpath(dir, "still.jpg"), v[1s])
   @test_throws ErrorException write(joinpath(dir, "film.avi"), v)
-  if Sys.which("ffmpeg") !== nothing && Sys.which("ffprobe") !== nothing
+  ffprobe = try tool("ffprobe") catch; nothing end
+  if ffprobe !== nothing
     told = Float64[]
     film = write(joinpath(dir, "film.mp4"), v[0s:2s], fps=10, scale=1, told=x -> push!(told, x))
-    about = read(`ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=width,height,nb_read_frames -of csv=p=0 $film`, String)
+    about = read(`$ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=width,height,nb_read_frames -of csv=p=0 $film`, String)
     @test strip(about) == "320,180,20" && length(told) == 20 && told[end] == 1
     # A video with its frames at steps is written at its own rate
     film = write(joinpath(dir, "steps.mp4"), v[0s:0.5s:1.5s], scale=1, preserve_grain=true)
-    about = read(`ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames,r_frame_rate -of csv=p=0 $film`, String)
+    about = read(`$ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames,r_frame_rate -of csv=p=0 $film`, String)
     @test strip(about) == "2/1,4"
   end
 end

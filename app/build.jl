@@ -35,6 +35,7 @@ using Kip
 @use "../pdf/bridge" => PDFBridge
 @use "./pdfium" => PdfiumFiles
 @use "./linux_curl" => LinuxCurl
+@use "./ffmpeg" => FfmpegFiles
 @use "../video/build_metal" => MetalBuild
 @use "github.com/jkroso/MiniFB.jl/build_metal" => MiniFBMetalBuild
 
@@ -98,7 +99,7 @@ function build_ladder(; install::Bool=false,
     icon=Facts.ICON_FILE,
     helpers=helpers,
     # A Mac has a PDF engine of its own. The mark of a release says to update.jl that this copy updates itself: on a Mac, Info.plist does.
-    parts=Sys.isapple() ? Pair{String,String}[] : [PdfiumFiles.app_files(); Sys.islinux() ? LinuxCurl.app_files() : []; releasing ? [release_mark(version)] : Pair{String,String}[]],
+    parts=Sys.isapple() ? Pair{String,String}[] : [PdfiumFiles.app_files(); FfmpegFiles.app_files(); Sys.islinux() ? LinuxCurl.app_files() : []; releasing ? [release_mark(version)] : Pair{String,String}[]],
     releasing=releasing,
     signer=signer,
     packages=packages,

@@ -2,7 +2,7 @@
 # that fills the window, the top bar that goes, and the video's controls over
 # its picture. See `screen!` in fill_view.jl. Run them with
 # `julia -O0 --project=. test/video_screen_test.jl`. They need ffmpeg to make
-# the video, and macOS to play it. The window isn't on the screen, so it never
+# the video. The window isn't on the screen, so it never
 # fills a screen itself: the tests look at what the window would show.
 
 @use Test: @test, @testset
@@ -12,13 +12,14 @@
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Player" parts
 @use "../main" => K
 
-const ffmpeg = something(Sys.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg")
-if Sys.isapple() && isfile(ffmpeg)
+@use "./media_tools" ffmpeg H264 loop
+
+if ffmpeg !== nothing
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
 const video = joinpath(dir, "walk.mp4")
-run(pipeline(`$ffmpeg -nostdin -v error -y -f lavfi -i testsrc=d=8:s=320x180:r=24 -f lavfi -i sine=d=8 -c:v libx264 -g 24 -pix_fmt yuv420p -c:a aac $video`, stdout=devnull))
+run(pipeline(`$ffmpeg -nostdin -v error -y -f lavfi -i testsrc=d=8:s=320x180:r=24 -f lavfi -i sine=d=8 $H264 -g 24 -pix_fmt yuv420p -c:a aac $video`, stdout=devnull))
 
 # The video is in a page, where a button makes it fill the window. A video's own file covers its page's space
 # with no button: see "a video's own file covers the page's space" in zoom_test.jl.
@@ -27,10 +28,6 @@ write(page, "# A walk\n\n![The walk](walk.mp4)\n\nThe end.\n")
 
 const e = K.build_editor(page)
 const w = Window(e, size=(1000px, 700px))
-# macOS reads a file while the app's event loop runs, so each frame runs the loop for a moment
-const CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-loop(seconds) = ccall((:CFRunLoopRunInMode, CoreFoundation), Int32, (Ptr{Cvoid}, Float64, UInt8),
-                      unsafe_load(cglobal((:kCFRunLoopDefaultMode, CoreFoundation), Ptr{Cvoid})), seconds, 0)
 frames(n=3) = foreach(_ -> (frame(w); loop(0.02)), 1:n)
 until(f, most=10) = (stop = time() + most; while !f() && time() < stop; frames(1); end; f())
 key!(key) = (onkey(w, KeyPress{key}(0, w)); onkey(w, KeyRelease{key}(0, w)); frames())

@@ -10,6 +10,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/URI.jl/FSPath" FSPath
 @use "./drive" drive
+@use "./media_tools" H264
 
 const Videos = K.Videos
 const Cuts = Videos.Cuts
@@ -303,7 +304,7 @@ end
 end
 
 @testset "the sidebar of a video's folder is its media pane" begin
-  ffmpeg = Videos.Media.find_bin("ffmpeg")
+  ffmpeg = Videos.Media.tool("ffmpeg")
   dir = joinpath(root, "media_video")
   mkpath(joinpath(dir, "clips"))
   write(joinpath(dir, ".ladder"), "```julia\nLadder.VideoDirectory\n```\n")
@@ -318,7 +319,7 @@ end
     cut: 0:00..0:02
   """)
   walk = joinpath(dir, "clips", "walk.mp4")
-  run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=2:s=160x90:r=24 -c:v libx264 -pix_fmt yuv420p $walk`, stdout=devnull, stderr=devnull))
+  run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=2:s=160x90:r=24 $H264 -pix_fmt yuv420p $walk`, stdout=devnull, stderr=devnull))
   hum = joinpath(dir, "hum.wav")
   run(pipeline(`$ffmpeg -v error -y -f lavfi -i sine=f=330:r=16000:d=1.5 $hum`, stdout=devnull, stderr=devnull))
   K.folder_pages!(dir)
@@ -418,14 +419,14 @@ bg: #102030
 """)
 
   # Synthetic 2.0s 320x180 30fps MP4 with tone + silence + tone
-  ffmpeg = Videos.Media.find_bin("ffmpeg")
+  ffmpeg = Videos.Media.tool("ffmpeg")
   sample_mp4 = joinpath(agent_dir, "sample.mp4")
   audio_graph = "sine=f=440:r=44100:d=0.6[a1];anullsrc=r=44100:cl=mono,atrim=0:0.8[a2];sine=f=880:r=44100:d=0.6[a3];[a1][a2][a3]concat=n=3:v=0:a=1[aout]"
   run(pipeline(`$ffmpeg -v error -y
     -f lavfi -i testsrc=size=320x180:rate=30:duration=2
     -filter_complex $audio_graph
     -map 0:v -map "[aout]"
-    -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $sample_mp4`,
+    $H264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $sample_mp4`,
     stdout=devnull, stderr=devnull))
   @test isfile(sample_mp4)
 

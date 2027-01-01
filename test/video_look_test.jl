@@ -14,13 +14,14 @@
 @use "github.com/jkroso/UI.jl" scene
 @use GeometryBasics: Vec2
 @use "./drive" drive
+@use "./media_tools" H264
 @use "../video/cut" => Cuts
 @use "../video/media" => Media
 @use "../video/compose" => Compose
 @use "../video/export" => Export
 @use "../video/view" => VideoViews
 
-const ffmpeg = Media.find_bin("ffmpeg")
+const ffmpeg = Media.tool("ffmpeg")
 const dir = realpath(mktempdir())
 num(l) = Float64(hasproperty(l, :value) ? l.value : l)
 
@@ -40,7 +41,7 @@ const green = joinpath(dir, "green.png")
 run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0x00ff00:s=320x180:d=0.1 -frames:v 1 $green`, stdout=devnull, stderr=devnull))
 # A video of 2 seconds with a silent sound
 const walk = joinpath(dir, "walk.mp4")
-run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=2:s=160x90:r=24 -f lavfi -i anullsrc=d=2 -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac $walk`, stdout=devnull, stderr=devnull))
+run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=2:s=160x90:r=24 -f lavfi -i anullsrc=d=2 -shortest $H264 -pix_fmt yuv420p -c:a aac $walk`, stdout=devnull, stderr=devnull))
 
 "Green enough: the picture, not the black ground"
 isgreen(p) = p[2] > 150 && p[1] < 100 && p[3] < 100
@@ -607,7 +608,7 @@ end
 
 @testset "a right-click on a video or a sound clip offers to transcribe it" begin
   silent = joinpath(dir, "silent.mp4")
-  run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=1:s=160x90:r=24 -c:v libx264 -pix_fmt yuv420p $silent`, stdout=devnull, stderr=devnull))
+  run(pipeline(`$ffmpeg -v error -y -f lavfi -i testsrc=d=1:s=160x90:r=24 $H264 -pix_fmt yuv420p $silent`, stdout=devnull, stderr=devnull))
   v = VideoViews.VideoView(path=cut_path)
   w = Window(v, size=(1000px, 640px))
   (; frames, at) = drive(w)

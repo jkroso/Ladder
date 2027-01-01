@@ -22,6 +22,7 @@
 @use "./media" => Media
 @use "./compose" => Compose
 @use "./export" => Export
+@use "./programs" mp4_note
 @use "./playback" => Playback
 @use "../look" key_tip
 @use "../menu" => Menus
@@ -649,7 +650,7 @@ function tick!(v::VideoView)::Bool
   bg_active = poll_background!(v)
 
   playing = v.clock.playing
-  buffering = any(cp -> !Playback.failed(cp) && !Playback.ready(cp), values(v.pool.players))
+  buffering = any(Playback.busy, values(v.pool.players))
   pending_wf = _has_pending_waveforms(v)
   pending_pr = _has_pending_probes(v)
 
@@ -3841,7 +3842,7 @@ const FADE_PRESETS = (0.0, 0.3, 0.5, 1.0, 2.0)
 const OPACITY_PRESETS = (0.25, 0.5, 0.75, 1.0)
 
 const EXPORT_PRESET_UI = (
-  ("mp4", "MP4 (H.264)"),
+  ("mp4", Sys.isapple() || Sys.iswindows() ? "MP4 (H.264)" : "MP4"),
   ("prores", "ProRes (.mov)"),
   ("webm", "WebM"),
   ("audio", "Audio (.m4a)"),
@@ -4907,6 +4908,15 @@ end
 
 # --- Full Export Sheet Overlay -------------------------------------------------------
 
+"What the Export sheet says under the formats, when the .mp4 file won't be H.264"
+format_note(v::VideoView) = begin
+  v.export_preset == "mp4" || return ()
+  note = mp4_note()
+  # Another thread asks ffmpeg what it can write
+  note === nothing && redraw_in!(v, 0.1)
+  (note === nothing || isempty(note)) ? () : (Text(note, size=11px, color=theme(v).dim, wrap=WrapMode.words),)
+end
+
 "Render the floating Export sheet overlay when `v.export_open == true`."
 function describe_export_sheet(v::VideoView)
   v.export_open || return nothing
@@ -4985,6 +4995,7 @@ function describe_export_sheet(v::VideoView)
       Column(width(grow=grow), child_gap=4px, Alignment.Start,
         Row(width(grow=grow), child_gap=4px, (preset_btn(p, l) for (p, l) in EXPORT_PRESET_UI[1:3])...),
         Row(width(grow=grow), child_gap=4px, (preset_btn(p, l) for (p, l) in EXPORT_PRESET_UI[4:6])...)),
+      format_note(v)...,
       words("RANGE", 10px; color=t.dim, weight="Semibold"),
       Row(width(grow=grow), child_gap=5px, Alignment.Center,
         _pill_btn(v, :exp_scope_full, "Full timeline"; h=25px, grow_w=true,

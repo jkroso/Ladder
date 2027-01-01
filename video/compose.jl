@@ -279,7 +279,7 @@ function ffmpeg_frame_image(path::AbstractString, src_t::Real)::Ptr{Skia.sk_imag
   p = abspath(String(path))
   isfile(p) || return Ptr{Skia.sk_image_t}(C_NULL)
   t = isfinite(Float64(src_t)) ? max(0.0, Float64(src_t)) : 0.0
-  ffmpeg = Media.find_bin("ffmpeg")
+  ffmpeg = Media.tool("ffmpeg")
 
   out = IOBuffer()
   proc = run(pipeline(

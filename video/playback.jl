@@ -1,5 +1,6 @@
 # Master timeline clock and macOS AVFoundation multi-track `ClipPlayer` pool
-# for Ladder's video editor.
+# for Ladder's video editor. On Windows and Linux the pool has the `FilmPlayer`s
+# of film_player.jl in place of `ClipPlayer`s.
 #
 # Drives `AVPlayer` and `AVPlayerItemVideoOutput` directly via Objective-C FFI
 # (without UI.jl's global single-sounding-file mutex) so multiple audio/video
@@ -11,6 +12,8 @@
 @use "./cut" => Cuts
 @use "./media" => Media
 @use "./compose" => Compose
+@use "./film_player" FilmPlayer ready failed duration busy waiting sounds close! pause! volume! seek! rate! grab_frame! follow! get_ready!
+@use "github.com/jkroso/UI.jl/Interface/media" by_ffmpeg
 
 import Base: position
 
@@ -392,6 +395,9 @@ ready(cp::ClipPlayer)::Bool = Sys.isapple() && status(cp) == 1
 "True when the clip cannot be played on this platform or AVFoundation reported failure."
 failed(cp::ClipPlayer)::Bool = !Sys.isapple() || cp.player == C_NULL || status(cp) == 2
 
+"True while the editor should draw frames for the clip, since its file is still being opened."
+busy(cp::ClipPlayer)::Bool = !failed(cp) && !ready(cp)
+
 "Known source duration in seconds, or 0.0 before `ready(cp)`."
 function duration(cp::ClipPlayer)::Float64
   (!Sys.isapple() || cp.item == C_NULL) && return 0.0
@@ -582,12 +588,22 @@ const POOL_DRIFT_TOL = 0.08
 const POOL_SEEK_THROTTLE = 0.08
 const POOL_SEEK_COOLDOWN = 0.30
 
-"Pool of per-clip `ClipPlayer`s synced against a `Cut` and `TimelineClock`."
+const AnyPlayer = Union{ClipPlayer,FilmPlayer}
+
+"The player of a clip's file: macOS plays it on a Mac, and FFmpeg's libraries on Windows and Linux"
+new_player(path; options...)::AnyPlayer = by_ffmpeg() ? FilmPlayer(path; options...) : ClipPlayer(path; options...)
+
+"Pool of per-clip players synced against a `Cut` and `TimelineClock`."
 @def mutable struct ClipPool
-  players::Dict{String,ClipPlayer} = Dict{String,ClipPlayer}()
+  players::Dict{String,AnyPlayer} = Dict{String,AnyPlayer}()
   preview_w::Int = 1280
   preview_h::Int = 720
   sync_seq::Int = 0
+  # For `FilmPlayer`s, whose timeline waits for the first sound
+  was_going::Bool = false
+  hold::Bool = false
+  start::Float64 = 0.0       # where the timeline was when it began to play
+  since::Float64 = 0.0       # and when that was
 end
 
 _clip_key(clip::Cuts.Clip)::String = isempty(clip.id) ? "__obj_$(objectid(clip))" : clip.id
@@ -646,19 +662,30 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
     end
   end
 
+  going = clock.playing && !clock.scrubbing
+  going && !pool.was_going && ((pool.start, pool.since) = (t, time()))
+  pool.hold = going && by_ffmpeg() && (pool.hold || !pool.was_going) && holds_up(pool, needed_clips, t)
+  pool.was_going = going
+
   # Ensure and synchronize each needed clip
   for (key, clip, resolved) in needed_clips
     has_video = clip.kind == :video
     cp = get(pool.players, key, nothing)
     if cp === nothing || cp.path != resolved || cp.has_video != has_video
       cp !== nothing && close!(cp)
-      cp = ClipPlayer(resolved; has_video=has_video, preview_w=pool.preview_w, preview_h=pool.preview_h)
+      cp = new_player(resolved; has_video=has_video, preview_w=pool.preview_w, preview_h=pool.preview_h)
       pool.players[key] = cp
     end
     cp.last_used = now_f
 
     if failed(cp)
       cp.playing && pause!(cp)
+      continue
+    end
+
+    if cp isa FilmPlayer
+      play_clip!(cp, clip, t, going ? rate : 0.0; dragged=clock.scrubbing, hold=pool.hold)
+      cp.grabbed_seq = seq
       continue
     end
 
@@ -735,6 +762,13 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
     end
   end
 
+  # The playhead waits where it began, for a moment at the most
+  if pool.hold && time() - pool.since < LONGEST_HOLD && holds_up(pool, needed_clips, t)
+    clock.playhead, clock.last_wall = pool.start, now_f
+  else
+    pool.hold = false
+  end
+
   # Evict least-recently-used inactive players when pool exceeds POOL_MAX_PLAYERS
   if length(pool.players) > POOL_MAX_PLAYERS
     inactive = Tuple{Float64,String}[]
@@ -750,6 +784,30 @@ function sync!(pool::ClipPool, cut::Cuts.Cut, clock::TimelineClock;
   end
 
   pool
+end
+
+const LONGEST_HOLD = 0.6
+
+"Is a clip at the time `t` still being opened, or about to make its first sound?"
+holds_up(pool::ClipPool, needed, t) = any(needed) do (key, clip, _)
+  source_time(clip, t) === nothing && return false
+  cp = get(pool.players, key, nothing)
+  cp === nothing || cp isa FilmPlayer && !failed(cp) && (!ready(cp) || sounds(cp) && (!cp.playing || waiting(cp)))
+end
+
+"Keep the player of `clip` with the timeline, which is at `t` and goes `rate` times as fast as a clock, or stands still when that's 0"
+play_clip!(cp::FilmPlayer, clip::Cuts.Clip, t, rate; dragged=false, hold=false) = begin
+  speed = (isfinite(clip.speed) && clip.speed > 0.0) ? clip.speed : 1.0
+  at = source_time(clip, t)
+  volume!(cp, effective_volume(clip, at === nothing ? clip.at : t))
+  if at !== nothing
+    follow!(cp, at, rate * speed; dragged, hold)
+  elseif clip.at >= t
+    get_ready!(cp, max(0.0, isfinite(clip.in_pt) ? clip.in_pt : 0.0), rate > 0 ? (clip.at - t) / rate : Inf, rate * speed)
+  else
+    cp.playing && pause!(cp)
+  end
+  nothing
 end
 
 struct PoolFrameProvider

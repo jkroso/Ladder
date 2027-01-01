@@ -343,7 +343,7 @@ end
   shot("10-pdf")
 end
 
-Sys.isapple() && @testset "a video's own file covers the page's space" begin
+@testset "a video's own file covers the page's space" begin
   cp(joinpath(@__DIR__, "..", "pages", "knot.mp4"), joinpath(dir, "knot.mp4"))
   K.open!(e, joinpath(dir, "knot.mp4"))
   frames(3)

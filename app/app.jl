@@ -96,6 +96,11 @@ include("extensions.jl")
 @use "../pdf/pdfium" => PdfiumMod
 @use "../window/developer" => DeveloperMod
 @use "github.com/jkroso/MiniFB.jl/harfbuzz" => HarfBuzzMod
+@use "./check_media" check_media
+@use "github.com/jkroso/UI.jl/Interface/media_libs" => MediaLibsMod
+@use "github.com/jkroso/UI.jl/Interface/media_ffmpeg" => FfmpegMod
+@use "github.com/jkroso/UI.jl/Interface/media_recorder" => MediaRecorderMod
+@use "../video/programs" => VideoProgramsMod
 @use "../term/view" => TermViewMod
 @use "../strokes" => StrokesMod
 @use "../spelling" => SpellingMod
@@ -1972,6 +1977,7 @@ scrub_for_image!() = begin
   scrub_names!(MathsMod, (:set_formulas,))
   scrub_names!(VideoViewMod, (:FILMSTRIPS, :THUMBNAILS, :TOASTS))
   VideoPlaybackMod.__init__()
+  foreach(m -> m.__init__(), (MediaLibsMod, FfmpegMod, MediaRecorderMod, VideoProgramsMod))
   VideoMetalSurfaceMod.reset!()
   lock(VideoSceneMod.drawing) do
     if VideoSceneMod.previous_shot[] !== nothing
@@ -2056,6 +2062,7 @@ try
   warm_up_features()
   check_pages(PAGES)
   check_terminal()
+  check_media(get(ENV, "APP_FFMPEG", ""))   # build.jl says where the libraries are until the app has them
 finally
   CadViewMod.KEEP_OPEN[] = was_keep_open
 end
@@ -2261,6 +2268,7 @@ self_test() = begin
   warm_up()
   check_pdf()
   check_letters()
+  check_media()
   check_terminal(shell=true)
   Engines.stop_all!()
   # Last, since a startup page would use the caches of the person's own Ladder from here on

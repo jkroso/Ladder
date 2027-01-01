@@ -20,15 +20,7 @@
 @use Colors: RGBA
 @use "./video" Video Frame part seconds frame_count looked reach
 @use "./metal_surface" => MetalSurface
-
-"Where ffmpeg is: on the PATH, or where Homebrew puts it, which an app that the Finder started doesn't have on its PATH"
-ffmpeg() = begin
-  found = Sys.which("ffmpeg")
-  found === nothing || return found
-  i = findfirst(dir -> isfile(joinpath(dir, "ffmpeg")), ("/opt/homebrew/bin", "/usr/local/bin"))
-  i === nothing && error("Writing a video needs ffmpeg, and this Mac has none. Install it with: brew install ffmpeg")
-  joinpath(("/opt/homebrew/bin", "/usr/local/bin")[i], "ffmpeg")
-end
+@use "./programs" tool mp4_encoder encoder_options
 
 export paint, pixels, colour_at
 
@@ -222,6 +214,8 @@ h264_output(path) = lowercase(splitext(path)[2]) in (".mp4", ".m4v", ".mov")
 encoding(path; preserve_grain=false) = begin
   ext = lowercase(splitext(path)[2])
   if h264_output(path)
+    codec = Sys.isapple() ? "libx264" : mp4_encoder()
+    codec == "libx264" || return `$(encoder_options(codec; fine=preserve_grain)) -pix_fmt yuv420p -movflags +faststart`
     quality = preserve_grain ? `-crf 11 -tune grain` : `-crf 18`
     return `-c:v libx264 -preset medium $quality -pix_fmt yuv420p -movflags +faststart`
   end
@@ -269,7 +263,7 @@ end
 
 function write_ffmpeg(path,frame,w,h,fps,count,options,target,told)
   errors = IOBuffer()
-  command = pipeline(`$(ffmpeg()) -loglevel error -y -f rawvideo -pix_fmt rgba -s $(w)x$(h) -r $fps -i - $options $(abspath(path))`, stderr=errors)
+  command = pipeline(`$(tool("ffmpeg")) -loglevel error -y -f rawvideo -pix_fmt rgba -s $(w)x$(h) -r $fps -i - $options $(abspath(path))`, stderr=errors)
   MetalSurface.with_surface(with_surface, w, h, target) do surface
     feed = open(command, "w")
     try

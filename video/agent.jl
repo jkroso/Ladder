@@ -762,6 +762,9 @@ function save!(v::VideoView)::String
   end
 end
 
+"What an agent is told of a file that some players don't play"
+file_note(job) = isempty(job.note) ? () : ("note" => String(job.note),)
+
 "Export the project using `preset` (`\"mp4\"`, `\"prores\"`, `\"webm\"`, `\"audio\"`, `\"png\"`, or `\"srt\"`)."
 function export_video!(v::VideoView, out::AbstractString="";
                        preset::AbstractString="mp4", work_only::Bool=false,
@@ -795,7 +798,7 @@ function export_video!(v::VideoView, out::AbstractString="";
         "done" => Bool(job.done),
         "path" => String(job.out_path),
         "preset" => String(job.preset),
-        "problem" => String(job.problem),
+        "problem" => String(job.problem), file_note(job)...,
       )
     end
   end
@@ -806,7 +809,7 @@ function export_video!(v::VideoView, out::AbstractString="";
     "done" => Bool(job.done),
     "path" => String(job.out_path),
     "preset" => String(job.preset),
-    "problem" => String(job.problem),
+    "problem" => String(job.problem), file_note(job)...,
   )
   on_main() do
     if res["ok"]

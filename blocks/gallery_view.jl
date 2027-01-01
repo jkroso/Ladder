@@ -288,7 +288,7 @@ fills_window(v::GalleryView, p) = begin
   ext = lowercase(splitext(p.path)[2])
   p.kind == :picture ? (s = small(v, p); ismissing(s) || s isa NamedTuple && s.fills) :
   # A STEP or IGES file fills it once its page has had SolidCraft make its model
-  p.kind == :file && (ext in MODELS || ext in SOLIDS && solid_made(p.path) || ext == ".pdf" && reads_pdfs() || Sys.isapple() && ext in VIDEOS)
+  p.kind == :file && (ext in MODELS || ext in SOLIDS && solid_made(p.path) || ext == ".pdf" && reads_pdfs() || ext in VIDEOS)
 end
 
 """

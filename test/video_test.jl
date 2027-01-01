@@ -1,7 +1,7 @@
 # Tests for a line that holds only a video file. See "video in the text" and
 # "what was said in a video" in media_view.jl. Run them with
-# `julia -O0 --project=. test/video_test.jl`. They need ffmpeg to make the video, and
-# macOS to play it. They click in a window that isn't on the screen.
+# `julia -O0 --project=. test/video_test.jl`. They need ffmpeg to make the video. macOS
+# writes down what's said in one, so the tests of that are for a Mac. They click in a window that isn't on the screen.
 
 @use Test: @test, @testset
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
@@ -13,6 +13,7 @@
 
 @use "../main" => K
 @use "./drive" drive
+@use "./media_tools" ffmpeg H264 loop
 
 @testset "a link names part of a file" begin
   @test K.media_part("walk.mov") == ("walk.mov", 0.0, Inf)
@@ -42,9 +43,9 @@ end
   @test K.phrases(t) == [(0.5, 2.0, "One."), (2.5, 3.0, "Two, three.")]
 end
 
-if Sys.isapple() && Sys.which("ffmpeg") !== nothing
+if ffmpeg !== nothing
   const dir = mktempdir()
-  run(pipeline(`ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=2:size=90x160:rate=10 -pix_fmt yuv420p $(joinpath(dir, "walk.mp4"))`, devnull))
+  run(pipeline(`$ffmpeg -loglevel error -y -f lavfi -i testsrc=duration=2:size=90x160:rate=10 $H264 -pix_fmt yuv420p $(joinpath(dir, "walk.mp4"))`, devnull))
   const page = joinpath(dir, "walk.md")
   write(page, """
   # A walk through
@@ -90,12 +91,6 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     K.transcript_of(t.player)
   end
 
-  # macOS reads a file while the app's event loop runs. A test has no window
-  # open, so it runs the loop itself for a moment at a time.
-  const CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-  loop(seconds) = ccall((:CFRunLoopRunInMode, CoreFoundation), Int32, (Ptr{Cvoid}, Float64, UInt8),
-                        unsafe_load(cglobal((:kCFRunLoopDefaultMode, CoreFoundation), Ptr{Cvoid})), seconds, 0)
-
   "The video player that line `i` shows, or nothing"
   player(i) = begin
     it = K.item(e, i)
@@ -106,7 +101,7 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     lounge, rest = player(3), player(8)
     @test lounge !== nothing && rest !== nothing
     @test (lounge.from, lounge.to) == (0.5, 1.2) && (rest.from, rest.to) == (1.2, Inf)
-    # Once macOS has read the file, each player is at the start of its part
+    # Once the file is read, each player is at the start of its part
     stop = time() + 5
     while time() < stop && !(ready(lounge.media) && abs(position(lounge.media) - 0.5) < 0.05)
       frames(1); loop(0.02)
@@ -158,6 +153,14 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     @test all(==(0px), card.border_widths) && K.own_line(card.from.from) === nothing   # it has no line to make sharper
   end
 
+  Sys.isapple() || @testset "only a Mac has the button that shows what was said" begin
+    f = fillable(e, 3)
+    at(middle(rect(f)))
+    @test rect(f.button) !== nothing && f.transcript === nothing
+    at((5, 5))
+  end
+
+  if Sys.isapple()
   @testset "while the mouse is over a video, a button under the fill button shows what was said" begin
     f = fillable(e, 3)
     at((5, 5))
@@ -249,6 +252,7 @@ if Sys.isapple() && Sys.which("ffmpeg") !== nothing
     _, whole = words_of(7)
     @test occursin("windows", lowercase(whole.words)) && occursin("carpet", lowercase(whole.words))
     @test K.video_words[joinpath(dir, "talk.mp4")][2] === made
+  end
   end
 
   @testset "the page of HTML has a player for each video" begin

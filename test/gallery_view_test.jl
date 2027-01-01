@@ -174,11 +174,11 @@ said(r) = r === nothing ? String[] : hasproperty(r, :lines) ? [join(r.lines, " "
   # The grid takes all the room that the block has
   g = G.grid(5, K.num(e.width) - 2 - 2K.num(K.GALLERY_PAD), :medium)
   @test K.num(v.side) ≈ g.side && g.columns == 5
-  # Each picture that can be read has a small picture that fills its square. The file that can't has the Finder's icon.
+  # Each picture that can be read has a small picture that fills its square. The file that can't has the Finder's icon,
+  # or off a Mac the icon that Ladder has for its kind, which is drawn and no picture.
   smalls = [K.small(v, p) for p in K.found!(v).items]
-  @test all(s -> s isa NamedTuple, smalls) && [s.fills for s in smalls] == [true, true, true, false, true]
-  # macOS made them, as it does for the Finder
-  @test startswith(smalls[1].key, "thumbnail:") && startswith(smalls[4].key, "icon:")
+  @test all(i -> smalls[i] isa NamedTuple && smalls[i].fills && startswith(smalls[i].key, "thumbnail:"), (1, 2, 3, 5))
+  @test Sys.isapple() ? !smalls[4].fills && startswith(smalls[4].key, "icon:") : smalls[4] === nothing
   # Only the square whose picture doesn't fill it has its name
   @test said(rect(thumb(4))) == ["photo 4 broken.png"] && isempty(said(rect(thumb(1))))
   shot("gallery.png")
@@ -347,8 +347,12 @@ end
   @test all(i -> K.num(rect(thumb(i, x)).top + rect(thumb(i, x)).height) < 900, 1:7)
   # A picture and a video fill their squares. The rest show the whole of their picture, with their name under it.
   smalls = [K.small(x, p) for p in K.found!(x).items]
-  @test all(s -> s isa NamedTuple, smalls)
-  @test [s.fills for s in smalls] == [true, false, true, false, false, false, false]
+  if Sys.isapple()
+    @test all(s -> s isa NamedTuple, smalls) && [s.fills for s in smalls] == [true, false, true, false, false, false, false]
+  else
+    # The model, the page, the code and the folder have the icon that Ladder has for their kind
+    @test [s === nothing ? :icon : s.fills ? :fills : :whole for s in smalls] == [:fills, :whole, :fills, :icon, :icon, :icon, :icon]
+  end
   @test isempty(said(rect(thumb(1, x)))) && isempty(said(rect(thumb(3, x))))
   @test said(rect(thumb(2, x))) == ["b plan.pdf"] && said(rect(thumb(6, x))) == ["f code.jl"] && said(rect(thumb(7, x))) == ["inner"]
   # The picture is in the square, above the name

@@ -408,7 +408,7 @@ onkey(b::OpenButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); han
 onkey(b::OpenButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (open_url(b.path); handled), b, ev)
 
 "What the kind of file with the ending `ext` is called, when macOS draws or plays it for Ladder and nothing does here yet. It's nothing on a Mac."
-only_on_a_mac(ext) = Sys.isapple() ? nothing : ext == ".pdf" ? (reads_pdfs() ? nothing : "PDF files") : ext in VIDEOS ? "videos" : ext in SOUNDS ? "sounds" : nothing
+only_on_a_mac(ext) = Sys.isapple() ? nothing : ext == ".pdf" ? (reads_pdfs() ? nothing : "PDF files") : nothing
 
 cursor(::FileView) = :arrow
 
@@ -502,7 +502,7 @@ sheet_size_key!(e, command) = nothing
 "The player that covers the page's space with the video in the file that shows, or nothing if the page shows no video"
 video_part(e) = begin
   b = e.buf
-  (b.view == :file && hosted(e) === nothing && Sys.isapple() && lowercase(splitext(b.path)[2]) in VIDEOS && isfile(b.path)) || return nothing
+  (b.view == :file && hosted(e) === nothing && lowercase(splitext(b.path)[2]) in VIDEOS && isfile(b.path)) || return nothing
   p = node!(() -> VideoPlayer(path=b.path), e, (:video_page, b.path))
   b.about = file_about(b.path)
   p
@@ -571,7 +571,6 @@ What shows the file of `v`, or nothing if Ladder has nothing that shows it.
 viewer(v::FileView, e, note) = begin
   path = v.path
   ext = lowercase(splitext(path)[2])
-  mac = Sys.isapple()
   _, h = window_size(e)
   room = clamp(h - above_page(e) - PAGE_TOP - 150px, 240px, 800px)   # how tall a model or a video shows
   # What's made for the file is kept, so the model stays as it was turned and the file plays on
@@ -596,9 +595,9 @@ viewer(v::FileView, e, note) = begin
     s = solid_state(path)
     isempty(s.problem) && redraw_in!(v, 1)
     return solid_wait(s, basename(path))
-  elseif mac && ext in SOUNDS
+  elseif ext in SOUNDS
     return made(() -> AudioPlayer(path=path), AudioPlayer)
-  elseif mac && ext in VIDEOS
+  elseif ext in VIDEOS
     p = made(() -> VideoPlayer(path=path), VideoPlayer)
     zoomed_node(e, p) || (p.height = room)
     return fillable(v, (:node, p), p, wide=video_wide(p))

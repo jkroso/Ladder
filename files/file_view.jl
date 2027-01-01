@@ -318,7 +318,6 @@ peek(l::Breadcrumb, path, ext, note) = begin
     custom = Base.invokelatest(file_preview, l, o, note)
     custom === nothing || return custom
   end
-  mac = Sys.isapple()
   # A picture, a model and a video have a button that makes them fill the window
   pic(key, more...; kw...) = fillable(l, (:picture, key), framed(key, more...; kw...))
   if ext in PICTURES
@@ -346,9 +345,9 @@ peek(l::Breadcrumb, path, ext, note) = begin
     return fillable(l, (:node, viewer), viewer, wide=:grow)
   elseif ext in TERMINALS
     return terminal(l, path)
-  elseif mac && ext in SOUNDS
+  elseif ext in SOUNDS
     return player(l, path, AudioPlayer)
-  elseif mac && ext in VIDEOS
+  elseif ext in VIDEOS
     p = player(l, path, VideoPlayer)
     return fillable(l, (:node, p), p, wide=video_wide(p))
   elseif ext == ".pdf" && reads_pdfs()

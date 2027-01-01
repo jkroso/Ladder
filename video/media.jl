@@ -6,6 +6,7 @@
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "./cut" => Cuts
 @use "../files/transcribe" => Transcribe
+@use "./programs" tool
 
 # --- constants & path helpers --------------------------------------------------------
 
@@ -14,23 +15,8 @@ const AUDIO_EXTS = (".mp3", ".m4a", ".wav", ".aif", ".aiff", ".aac", ".flac", ".
 const IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
 const SKIP_MEDIA_DIRS = Set([".cut-cache", ".git", "exports"])
 
-const FALLBACK_BIN_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
-
-"""
-Locate an external CLI binary (such as `ffmpeg` or `ffprobe`), checking `PATH`
-first and falling back to Homebrew / `/usr/local/bin` for bundled app launches.
-"""
-function find_bin(name::AbstractString)::String
-  n = strip(String(name))
-  isempty(n) && error("Binary name cannot be empty")
-  found = Sys.which(n)
-  found !== nothing && return found
-  for dir in FALLBACK_BIN_DIRS
-    cand = joinpath(dir, n)
-    isfile(cand) && return cand
-  end
-  error("Required tool '$n' not found in PATH, /opt/homebrew/bin, or /usr/local/bin. Please install it (e.g. `brew install ffmpeg`).")
-end
+"Where the program `name` is, such as `ffmpeg` or `ffprobe`. `tool` gives the command that runs it."
+find_bin(name::AbstractString)::String = tool(name).exec[1]
 
 "Cache folder sitting alongside a `.cut` file"
 cache_dir(cut_path::AbstractString)::String = joinpath(dirname(abspath(cut_path)), ".cut-cache")
@@ -232,7 +218,7 @@ function probe(path::AbstractString; cache_dir=nothing)::MediaInfo
     end
   end
 
-  ffprobe = find_bin("ffprobe")
+  ffprobe = tool("ffprobe")
   out = IOBuffer()
   err = IOBuffer()
   proc = run(pipeline(ignorestatus(`$ffprobe -v error -print_format json -show_format -show_streams $p`),
@@ -337,7 +323,7 @@ function waveform(path::AbstractString; bins::Int=200, cache_dir=nothing)::Vecto
     end
   end
 
-  ffmpeg = find_bin("ffmpeg")
+  ffmpeg = tool("ffmpeg")
   err = IOBuffer()
   cmd = pipeline(ignorestatus(`$ffmpeg -v error -i $p -vn -ac 1 -ar 8000 -f f32le pipe:1`), stderr=err)
   peaks = zeros(Float32, bins)
@@ -462,7 +448,7 @@ function detect_silences(path::AbstractString; threshold_db::Real=-35.0, min_dur
   p = abspath(String(path))
   isfile(p) || error("Media file not found: $p")
 
-  ffmpeg = find_bin("ffmpeg")
+  ffmpeg = tool("ffmpeg")
   err = IOBuffer()
   filter = "silencedetect=noise=$(tdb)dB:d=$(md)"
   proc = run(pipeline(ignorestatus(`$ffmpeg -hide_banner -nostats -i $p -vn -af $filter -f null -`),
@@ -525,7 +511,7 @@ function contact_sheet(path::AbstractString, out_png::AbstractString;
   info = probe(p)
   n = cols * rows
   rate = n / max(info.dur, 0.1)
-  ffmpeg = find_bin("ffmpeg")
+  ffmpeg = tool("ffmpeg")
 
   vf = "fps=$(rate),scale=$(thumb_w):-1,tile=$(cols)x$(rows)"
   err = IOBuffer()
@@ -573,7 +559,7 @@ function filmstrip(path::AbstractString; height::Int=72, most::Int=300, cols::In
   target = joinpath(dir, "$(source_key(p)).strip-$(height)-$(count).png")
   isfile(target) && filesize(target) > 0 && return (target, every, count, cols)
 
-  ffmpeg = find_bin("ffmpeg")
+  ffmpeg = tool("ffmpeg")
   part = target * ".part.png"
   vf = "fps=1/$(every),scale=-2:$(height),tile=$(cols)x$(rows)"
   err = IOBuffer()
@@ -606,7 +592,7 @@ function thumbnail(path::AbstractString; w::Int=128, h::Int=72, cache_dir=nothin
   isfile(target) && filesize(target) > 0 && return target
 
   at = media_kind(p) == :video ? round(min(2.0, probe(p; cache_dir=cache_dir).dur / 10), digits=3) : 0.0
-  ffmpeg = find_bin("ffmpeg")
+  ffmpeg = tool("ffmpeg")
   part = target * ".part.png"
   vf = "scale=$(w):$(h):force_original_aspect_ratio=increase,crop=$(w):$(h)"
   err = IOBuffer()

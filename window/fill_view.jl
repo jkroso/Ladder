@@ -314,7 +314,7 @@ fill_buttons(f::Fillable) = begin
   end
   wide = wide_button(f)
   wide === nothing || push!(buttons, wide)
-  if video_of(f) !== nothing
+  if Sys.isapple() && video_of(f) !== nothing   # macOS is what writes down what's said in it
     f.transcript === nothing && (f.transcript = own!(f, TranscriptButton()))
     push!(buttons, f.transcript)
   end

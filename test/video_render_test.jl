@@ -10,6 +10,7 @@
 @use "github.com/jkroso/UI.jl" rect frame MouseScroll focus
 @use GeometryBasics: Vec2
 @use "./drive" drive
+@use "./media_tools" H264
 @use "../video/cut" => Cuts
 @use "../video/commands" => Commands
 @use "../video/media" => Media
@@ -27,7 +28,7 @@
 end
 
 @testset "Media: probe, waveform, detect_silences, contact_sheet, list_project_media" begin
-  ffmpeg = Media.find_bin("ffmpeg")
+  ffmpeg = Media.tool("ffmpeg")
 
   mktempdir() do dir
     cache = joinpath(dir, ".cut-cache")
@@ -39,7 +40,7 @@ end
       -f lavfi -i testsrc=size=320x180:rate=30:duration=2
       -filter_complex $audio_graph
       -map 0:v -map "[aout]"
-      -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $mp4`, stdout=devnull, stderr=devnull))
+      $H264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $mp4`, stdout=devnull, stderr=devnull))
     @test isfile(mp4)
 
     # 2. Synthetic audio-only WAV (0.5s tone + 0.7s trailing silence = 1.2s)
@@ -50,7 +51,7 @@ end
 
     # 3. Synthetic video-only MP4 (no audio stream, 0.2s short clip)
     short_mp4 = joinpath(dir, "silent_short.mp4")
-    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=red:s=160x90:r=30:d=0.2 -c:v libx264 -pix_fmt yuv420p -an $short_mp4`, stdout=devnull, stderr=devnull))
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=red:s=160x90:r=30:d=0.2 $H264 -pix_fmt yuv420p -an $short_mp4`, stdout=devnull, stderr=devnull))
     @test isfile(short_mp4)
 
     # 4. Synthetic PNG image (160x90)
@@ -317,7 +318,7 @@ end
 Compose.frame_turn(p::TestTurnedProvider, ::Cuts.Clip) = p.turn
 
 @testset "Compose: Skia offscreen rendering and overlays" begin
-  ffmpeg = Media.find_bin("ffmpeg")
+  ffmpeg = Media.tool("ffmpeg")
 
   mktempdir() do dir
     # Solid red 100x100 PNG image
@@ -327,7 +328,7 @@ Compose.frame_turn(p::TestTurnedProvider, ::Cuts.Clip) = p.turn
 
     # Synthetic blue 160x90 MP4 video
     blue_mp4 = joinpath(dir, "blue.mp4")
-    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0x0040ff:s=160x90:r=30:d=1.0 -c:v libx264 -pix_fmt yuv420p -an $blue_mp4`, stdout=devnull, stderr=devnull))
+    run(pipeline(`$ffmpeg -v error -y -f lavfi -i color=c=0x0040ff:s=160x90:r=30:d=1.0 $H264 -pix_fmt yuv420p -an $blue_mp4`, stdout=devnull, stderr=devnull))
     @test isfile(blue_mp4)
 
     cut = Cuts.Cut(width=320, height=180, fps=30.0, bg="#102030", clips=[
@@ -653,7 +654,7 @@ Compose.frame_turn(p::TestTurnedProvider, ::Cuts.Clip) = p.turn
 end
 
 @testset "Export: end-to-end MP4, Audio M4A, SRT, Still PNG, work range, and error cleanup" begin
-  ffmpeg = Media.find_bin("ffmpeg")
+  ffmpeg = Media.tool("ffmpeg")
 
   mktempdir() do dir
     # 1. Synthetic 2.0s 320x180 30fps blue MP4 with 440Hz sine audio
@@ -661,7 +662,7 @@ end
     run(pipeline(`$ffmpeg -v error -y
       -f lavfi -i color=c=0x1040d0:s=320x180:r=30:d=2.0
       -f lavfi -i sine=f=440:r=44100:d=2.0
-      -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $src_mp4`,
+      $H264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $src_mp4`,
       stdout=devnull, stderr=devnull))
     @test isfile(src_mp4)
 
@@ -856,7 +857,7 @@ end
       mjob = Export.start_export(mix_cut, mix_m4a; base_dir=dir, preset="audio")
       Export.wait_export!(mjob; timeout=60.0)
       @test mjob.done && mjob.ok && isfile(mix_m4a)
-      ffprobe = Media.find_bin("ffprobe")
+      ffprobe = Media.tool("ffprobe")
       a_meta = read(`$ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,channels -of default=nw=1 $mix_m4a`, String)
       @test occursin("sample_rate=48000", a_meta)
       @test occursin("channels=2", a_meta)
@@ -1065,13 +1066,13 @@ end
 
   if Sys.isapple()
     @testset "macOS AVFoundation ClipPool lifecycle" begin
-      ffmpeg = Media.find_bin("ffmpeg")
+      ffmpeg = Media.tool("ffmpeg")
       mktempdir() do dir
         mp4 = joinpath(dir, "sample.mp4")
         run(pipeline(`$ffmpeg -v error -y
           -f lavfi -i color=c=0x2080ff:s=160x90:r=30:d=2.0
           -f lavfi -i sine=f=440:r=44100:d=2.0
-          -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $mp4`,
+          $H264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $mp4`,
           stdout=devnull, stderr=devnull))
         wav = joinpath(dir, "bed.wav")
         run(pipeline(`$ffmpeg -v error -y -f lavfi -i sine=f=660:r=16000:d=1.5 $wav`,
@@ -1243,7 +1244,7 @@ end
 end
 
 @testset "VideoView core: layout helpers, headless Window render, shortcuts, drag & drop" begin
-  ffmpeg = Media.find_bin("ffmpeg")
+  ffmpeg = Media.tool("ffmpeg")
 
   mktempdir() do root
     dir = joinpath(root, "project")
@@ -1756,7 +1757,7 @@ end
 end
 
 @testset "VideoView panels: Media, Transcript, Inspector & Export sheet" begin
-  ffmpeg = Media.find_bin("ffmpeg")
+  ffmpeg = Media.tool("ffmpeg")
 
   mktempdir() do dir
     # Empty project folder test for Media Bin empty state
@@ -1778,7 +1779,7 @@ end
     run(pipeline(`$ffmpeg -v error -y
       -f lavfi -i color=c=0x1e5aa8:s=320x180:r=30:d=4.0
       -f lavfi -i sine=f=440:r=44100:d=4.0
-      -c:v libx264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $sample_mp4`,
+      $H264 -pix_fmt yuv420p -c:a aac -b:a 128k -shortest $sample_mp4`,
       stdout=devnull, stderr=devnull))
 
     sample_wav = joinpath(proj, "voice.wav")
