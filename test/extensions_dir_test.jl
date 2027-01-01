@@ -762,6 +762,7 @@ end
     const SOURCE_FILES = Dict{String,String}()
     const code_files = Dict{String,String}()
     const pages_dir = Ref("")
+    const PdfPageMod = (profile_page! = path -> (mkpath(dirname(path)); write(path, "# PDF Profile\n")),)
     bundle_dir() = nothing
     read_welcome_file(_) = Vector{UInt8}("# Welcome\n")
   end)
@@ -783,6 +784,7 @@ end
     # 1. Fresh unpack creates builtin-env with Kip and clean env without Kip
     welcome = Base.invokelatest(sandbox.unpack, dir)
     @test welcome == joinpath(dir, "Welcome", "welcome.md")
+    @test isfile(joinpath(dir, "Welcome", "settings", "pdf-profile.md"))   # the welcome page links to it
     @test sandbox.BUILTIN_PACKAGE_VERSIONS[] == sandbox.BUILTIN_VERSIONS
     builtin_proj_path = joinpath(dir, "builtin-env", "Project.toml")
     user_proj_path = joinpath(dir, "env", "Project.toml")
