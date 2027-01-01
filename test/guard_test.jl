@@ -21,6 +21,8 @@ Sys.iswindows() && @testset "a path to another computer isn't looked at before y
   # Windows would look for that computer for some seconds, and sign in to it
   took = @elapsed path = Guard.full_path("//192.0.2.1/files/a.txt")
   @test path == "\\\\192.0.2.1\\files\\a.txt" && took < 0.5
+  took = @elapsed path = Guard.full_path("\\??\\UNC\\192.0.2.1\\files\\a.txt")
+  @test path == "\\??\\UNC\\192.0.2.1\\files\\a.txt" && took < 0.5
 end
 
 "A module for a page's code, with the `eval` and `include` that Ladder gives each one"

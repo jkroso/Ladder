@@ -98,6 +98,7 @@ cover_key(e, rows) = begin
   src = String(strip(rows[k][3], ['"', '\'', ' ']))
   isempty(src) && return nothing
   in_browser(e.buf.path) && (src = something(remote_src(e, src), ""); isempty(src) && return nothing)
+  may_read(e, src) || return nothing
   path = startswith(src, r"https?://") ? fetched(e, src) : abspath(docdir(e), expanduser(src))
   path === nothing ? nothing : picture_key(path)
 end

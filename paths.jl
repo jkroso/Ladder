@@ -11,7 +11,7 @@
 #     kept_name("localhost:3000")                                # the same, or "localhost%3A3000" on Windows
 #     has_scheme("https://julialang.org")                        # true, and false for "C:\\notes\\a.md"
 
-export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme
+export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme, on_computer
 
 "What's between the names of a path on this system"
 const BETWEEN = Base.Filesystem.path_separator
@@ -24,6 +24,18 @@ from_top(path::AbstractString) = startswith(path, Sys.iswindows() ? r"~?[/\\]|[A
 
 "True when the path `p` goes on from `at` to something in that folder, for two paths that are written the same way"
 goes_on(p, at) = (n = ncodeunits(at); ncodeunits(p) > n && startswith(p, at) && (codeunit(p, n + 1) == UInt8('/') || codeunit(p, n) == UInt8('/')))
+
+"""
+The name of the computer that shares the file at `path` on Windows, like
+server for \\\\server\\plans\\a.png, or "" for a file of this one. Windows signs in
+to that computer as soon as a program looks at the file. Windows takes
+\\\\?\\UNC\\server\\plans and \\??\\UNC\\server\\plans for it too. The computer of those
+is ? and ??, as no page of yours is on a computer with that name.
+"""
+on_computer(path::AbstractString; windows::Bool=Sys.iswindows()) = begin
+  m = windows ? match(r"^\s*(?:file:[\\/]{2}(?:[\\/]{2,})?|[\\/]{2,}|[\\/](?=\?\?[\\/]))([^\\/]+)"i, path) : nothing
+  m === nothing ? "" : lowercase(m[1])
+end
 
 "True when `p` is the path `at`, or the path of something in the folder at `at`"
 inside_path(p, at) = p == at || (Sys.iswindows() ? goes_on(slashed(p), slashed(at)) : goes_on(p, at))

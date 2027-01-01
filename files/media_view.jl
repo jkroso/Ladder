@@ -54,7 +54,7 @@ export Picture, own_width, pictures_dir, picture_item, image_header_size, decode
        transcript_of, transcript_w, said_text, show_transcript!, SoundLine, TranscribeButton, TRANSCRIBE_GAP,
        transcribe_note, recorders, transcriptions, transcribed, recorder, sound_file, sound_line,
        sound_item, sound_over, transcribing, add_recording!, new_recording, add_words!, sound_tick!,
-       chart_file, file_table, istable, table_rows, chart_path, table_file, table_html
+       chart_file, file_table, named_table_file, istable, table_rows, chart_path, table_file, table_html
 
 """
 A picture that a line of the document shows. Two clicks on it open its file in
@@ -141,6 +141,7 @@ picture_item(e, i) = begin
   # A page from a web server names its pictures from its own address, and shows no file of the Mac
   far = in_browser(e.buf.path)
   far && (src = something(remote_src(e, String(m[2])), ""); isempty(src) && return nothing)
+  may_read(e, src) || return nothing
   (note = media_note(e, i, src)) === nothing || return note   # a video or a sound that's on its way from the web
   if !far
     (made = table_item(e, i)) === nothing || return made        # a CSV file shows as a table
@@ -206,6 +207,7 @@ picture_piece(e, i::Int, p, base::Face, most) = begin
   src = unescaped(p.src)
   # A page from a web server names its pictures from its own address, and shows no file of the Mac
   in_browser(e.buf.path) && (src = something(remote_src(e, p.src), ""); isempty(src) && return nothing)
+  may_read(e, src) || return nothing
   path = startswith(src, r"https?://") ? fetched(e, src) : abspath(docdir(e), expanduser(src))
   path === nothing && return nothing
   key = if page_async(e)
@@ -343,7 +345,7 @@ end
 "The file of Ladder's own at the address `src`, or nothing. A page from a web server reads no other file."
 html_file(e, src) = begin
   path = something(file_path(src), Remote.unescaped(src))
-  (path in LADDER_FONT_FILES || isempty(web_address(e.buf.path))) ? path : nothing
+  (path in LADDER_FONT_FILES || isempty(web_address(e.buf.path)) && may_read(e, path)) ? path : nothing
 end
 
 """
@@ -858,15 +860,19 @@ end
 table_rows(e, i) = begin
   found = table_file(docdir(e), e.buf.lines[i])
   found === nothing && return nothing
-  t = file_table(found[1])
+  t = named_table_file(e, found[1])
   isempty(t.problem) ? t.rows : nothing
 end
+
+"The table in the file at `path` that the page of `e` names, or why the page can't have it"
+named_table_file(e, path) =
+  may_read(e, path) ? file_table(path) : Csvs.Table(Vector{String}[], Bool[], false, "A page from the web can't read a file of the computer $(on_computer(path)).")
 
 "The CSV file that the `from` of a chart names, or nothing when it names a heading or several tables"
 chart_path(e, c::Charts.Chart) = begin
   istable(c.from) || return nothing
   path = abspath(docdir(e), expanduser(c.from))
-  length(chart_sources(c)) > 1 && !isfile(path) ? nothing : path   # a file's name can have a comma in it
+  length(chart_sources(c)) > 1 && !(may_read(e, path) && isfile(path)) ? nothing : path   # a file's name can have a comma in it
 end
 
 "Each CSV file that the chart `c` draws"
@@ -879,12 +885,12 @@ end
 chart_file(e, c::Charts.Chart; most=Charts.MOST) = begin
   path = chart_path(e, c)
   path === nothing && return nothing
-  t = file_table(path)
+  t = named_table_file(e, path)
   isempty(t.problem) ? Charts.data(c, t.rows, headed=true, most=most) : Charts.nothing_to_draw(t.problem)
 end
 
 # A chart whose `from` names a CSV file looks at the file in each frame, so it draws the new numbers when the file changes
-block_tick!(v::ChartView) = (foreach(file_table, chart_files(editor(v), v.spec)); sources_tick!(v); from_pick_tick!(v); v)
+block_tick!(v::ChartView) = (foreach(path -> named_table_file(editor(v), path), chart_files(editor(v), v.spec)); sources_tick!(v); from_pick_tick!(v); v)
 
 "The line `text` as HTML when it holds only a CSV file: the file's table, or the words that say why it has none. It's nothing for any other line."
 table_html(e, text) = begin

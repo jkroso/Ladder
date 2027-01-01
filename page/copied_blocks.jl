@@ -13,6 +13,7 @@
 @use "../blocks/schedule_view" exports...
 @use "../blocks/sheet_view" exports...
 @use "../blocks/check_view" exports...
+@use "../blocks/linkcard_view" BROWSER
 @use "../blocks/canvas_view" exports...
 @use "./page_extras" exports...
 @use "../agent/pane" exports...
@@ -216,8 +217,10 @@ follow!(e, url) = begin
   to !== nothing && (ispath(to[1]) || web_link(to[1]) !== nothing) && return show_path!(e, to[1])
   # The address of a page of Markdown on a web server shows in the window: see "a page from a web server"
   reads_here(e, url) && return get_page!(e, url, else_browser=true)
+  # An email's link opens an address. It starts no program, and opens no file of another computer.
+  foreign(e.buf.path) && (!has_scheme(url) || startswith(url, r"\s*file:"i)) && return e
   # A site with a viewer of its own shows in the window too, unless the viewer leaves links to your browser: see "a site with a viewer of its own"
-  link_shows!(e, url) ? e : open_url(url)
+  link_shows!(e, url) ? e : BROWSER[](url)
 end
 
 """

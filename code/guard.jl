@@ -48,7 +48,7 @@
 @use "github.com/jkroso/Prospects.jl" Field
 @use "github.com/jkroso/UI.jl/Interface/abstract" UITree SiblingIterator Memo
 @use "github.com/jkroso/MiniFB.jl/types" AbstractWindow
-@use "../paths" inside_path slashed
+@use "../paths" inside_path slashed on_computer
 @use "../file_panel" COMPUTER
 
 "Something that the code of a page wanted to do. `key` is what your answer is kept by, and `words` finish the words \"… wants to\"."
@@ -813,8 +813,8 @@ free_type(c::Context, @nospecialize(T)) = T isa Union ? free_type(c, T.a) && fre
   N in LINKS && !reaches(c.site.answer) ? permit(c, LINK_ACTION) : nothing
 # Windows signs in to the computer that a path like \\computer\picture.png names, to show the picture
 Sys.iswindows() && @eval @inline passed(c::Context, a::Union{String,SubString{String}}) =
-  ncodeunits(a) > 3 && codeunit(a, 1) in (UInt8('\\'), UInt8('/')) && codeunit(a, 2) in (UInt8('\\'), UInt8('/')) ? far!(c, a) : nothing
-@noinline far!(c::Context, a) = (m = match(r"^[\\/]{2}([^\\/\s]+)[\\/]", a);
+  ncodeunits(a) > 3 && codeunit(a, 1) in (UInt8('\\'), UInt8('/')) && codeunit(a, 2) in (UInt8('\\'), UInt8('/'), UInt8('?')) ? far!(c, a) : nothing
+@noinline far!(c::Context, a) = (m = match(r"^(?:[\\/]{2,}|[\\/](?=\?\?[\\/]))([^\\/\s]+)[\\/]", a);
   m === nothing || permit(c, Action("read files in \\\\$(m[1])", "read files of the computer $(m[1])")); nothing)
 @noinline passed(c::Context, a::Ptr) = permit(c, Action("pointer", "use a pointer to memory, which can reach anything in Ladder"))
 @noinline passed(c::Context, a::Base.EnvDict) = permit(c, ENV_ACTION)
@@ -1102,7 +1102,7 @@ full_path(p) = begin
   path = normpath(isabspath(raw) ? raw : joinpath(try pwd() catch; homedir() end, raw))
   # To look at a path like \\computer\files, Windows signs in to that computer. You haven't allowed that yet, and no site's folder is on one.
   # It takes //computer/files too, and `normpath` leaves that as it is.
-  Sys.iswindows() && startswith(slashed(path), "//") && return replace(path, '/' => '\\')
+  isempty(on_computer(path)) || return replace(path, '/' => '\\')
   ispath(path) ? (try realpath(path) catch; path end) : path
 end
 

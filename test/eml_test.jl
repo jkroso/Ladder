@@ -7,7 +7,7 @@
 
 # A page shows a date in the Mac's time zone, so the tests choose one
 ENV["TZ"] = "Australia/Sydney"
-ccall(:tzset, Cvoid, ())
+Sys.iswindows() ? (@ccall "ucrtbase"._tzset()::Cvoid) : ccall(:tzset, Cvoid, ())
 
 E.CACHE[] = mktempdir()
 const dir = mktempdir()

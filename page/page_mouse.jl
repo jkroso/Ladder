@@ -557,8 +557,9 @@ where it says. A path from ~, like `~/Mail`, is from the home folder.
 linked_file(e, url::AbstractString) = begin
   # On Windows a link can start at a drive, like C:/notes/plan.md#L12, which isn't the start of an address
   Sys.iswindows() && occursin(r"^[a-zA-Z]:[\\/]", url) && (url = "file:///" * replace(url, '\\' => '/'))
+  may_read(e, url) || return nothing
   to = URI(url, page_uri(e))
-  to isa URI{:file} || return nothing
+  to isa URI{:file} && may_read(e, string(to.path)) || return nothing
   (string(to.path), to.fragment)
 end
 
