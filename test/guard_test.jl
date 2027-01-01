@@ -500,7 +500,8 @@ end
                "@use \"github.com/jkroso/UI.jl/Interface/draw\" => D; D._scenes", "@use \"github.com/jkroso/UI.jl/Interface/draw\" => D; D._hovered",
                "@use \"github.com/jkroso/UI.jl/Interface/draw\" => D; getglobal(D, :_popups)", "@use \"github.com/jkroso/UI.jl/Interface/draw\" _scenes; _scenes",
                "@use \"github.com/jkroso/MiniFB.jl\" => F; F.windows", "@use \"github.com/jkroso/MiniFB.jl\" => F; F.closing_callbacks",
-               "@use \"github.com/jkroso/MiniFB.jl\" windows; first(windows).ui")
+               "@use \"github.com/jkroso/MiniFB.jl\" windows; first(windows).ui",
+               "@use \"github.com/jkroso/UI.jl\" icon_cache; empty!(icon_cache)")
     @test (code, said(code)) isa Tuple{String,String}
   end
   # It moves to a container of the page's, and still points at what was beside it
@@ -513,7 +514,8 @@ end
   @test said("length(row.children) == 2 && row.firstchild === label && row.lastchild.content == \"more\"") === true
   @test said("label.content = \"changed\"; label.content") == "changed"
   setfield!(dot, :nextsibling, nothing)
-  geometry = convert(Guard.UITree, dot)
+  dot.memo = Guard.Memo(UInt(1), Row(Text("mine")), [], 1, false, nothing, 1)
+  @test said("dot.memo") == around
   @test said("inner = Text(\"in\"); d2 = Dot(); d2.firstchild = inner; setfield!(inner, :parent, d2); inner.parent === d2") === true
   # Nothing prints the window, with the text of your pages in it
   w = Window(root)

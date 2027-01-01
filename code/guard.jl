@@ -46,7 +46,7 @@
 # it is. That's why loading a package that isn't on this Mac needs your yes.
 
 @use "github.com/jkroso/Prospects.jl" Field
-@use "github.com/jkroso/UI.jl/Interface/abstract" UITree SiblingIterator
+@use "github.com/jkroso/UI.jl/Interface/abstract" UITree SiblingIterator Memo
 @use "github.com/jkroso/MiniFB.jl/types" AbstractWindow
 @use "../paths" inside_path slashed
 @use "../file_panel" COMPUTER
@@ -194,8 +194,8 @@ const WINDOW_FIELDS = (:mouse, :keys, :size)
 "The names of the fields that can lead from a component of the page to what's around it"
 const LINKS = (:parent, :ui, :window, :nextsibling, :prevsibling, :firstchild, :lastchild, :newest, :from)
 
-"What the packages keep for all of Ladder that a page may read, beside what they export. The rest leads to what each window shows."
-const STATE_OPEN = (:light, :dark, :THEME, :icon_cache)
+"What the packages keep for all of Ladder that a page may read, beside the constants that they export. The rest leads to what each window shows, or changes it."
+const STATE_OPEN = (:light, :dark, :THEME)
 
 "The fields of a path of URI.jl that only say its name. The others look at the disk."
 const PATH_FIELDS = (:path, :name, :extension, :parent)
@@ -956,7 +956,7 @@ higher than the page's own component that it's in.
 """
 @noinline linked(c::Context, a::UITree, @nospecialize(v), strict::Bool) = begin
   v isa Union{Function,Type,Module} && value!(c, nothing, :_, v, strict)
-  v isa Union{UITree,SiblingIterator,AbstractWindow} || return v
+  v isa Union{UITree,SiblingIterator,AbstractWindow,Memo} || return v   # a memo is UI.jl's own note of how the component looked
   reaches(c.site.answer) && return v
   if v isa SiblingIterator
     # The children, as a list of their own: a component can move to another place while the code still has this
@@ -1010,8 +1010,8 @@ holds(c::Context, @nospecialize(mod), name::Symbol, @nospecialize(v), strict::Bo
   elseif v isa Union{Symbol,String}
     return true
   elseif mod isa Module && !isbits(v) && shared(c, Base.binding_module(mod, name))
-    return state_open(Base.binding_module(mod, name), name)
-  elseif mod isa Module && !isbits(v) && owned(c, Base.binding_module(mod, name)) && is_state(v)
+    return state_open(Base.binding_module(mod, name), name, v) || reaches(c.site.answer)
+  elseif mod isa Module && !isbits(v) && owned(c, Base.binding_module(mod, name)) && is_state(v) && !reaches(c.site.answer)
     return false   # `@use "…/draw" name` gave it a name of the page's
   elseif mod isa Module && ismutable(v)
     # A list or a table of Julia's own state, like LOAD_PATH, or of Ladder's or of a package's that's shut
@@ -1030,8 +1030,8 @@ end
 "True when the module `m` is of a package of Kip's that all of Ladder uses, so what it keeps isn't the page's"
 shared(c::Context, m::Module) = !owned(c, m) && open_module(m) && !isempty(repo_of(m)[1])
 
-"True when a page may read the name `n`, which holds something that the module `m` of a package keeps"
-state_open(m::Module, n::Symbol) = n in STATE_OPEN || Base.isexported(m, n)
+"True when a page may read the name `n`, which holds `v`, something that the module `m` of a package keeps"
+state_open(m::Module, n::Symbol, @nospecialize(v)) = n in STATE_OPEN || Base.isexported(m, n) && !ismutable(v)
 
 "True when `v` is something that a package keeps for all of Ladder and that a page may not read, like the list of the windows"
 is_state(@nospecialize(v)) = begin
@@ -1043,7 +1043,7 @@ is_state(@nospecialize(v)) = begin
       open_module(m) && !isempty(repo_of(m)[1]) || continue
       for name in names(m, all=true)
         x = named(m, name)
-        x isa Union{Function,Type,Module,Symbol,String} || isbits(x) || state_open(m, name) || Base.binding_module(m, name) !== m || (kept[x] = nothing)
+        x isa Union{Function,Type,Module,Symbol,String} || isbits(x) || state_open(m, name, x) || Base.binding_module(m, name) !== m || (kept[x] = nothing)
       end
     end
     STATE[] = (length(Kip.modules), kept)
