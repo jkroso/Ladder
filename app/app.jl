@@ -98,6 +98,7 @@ include("extensions.jl")
 @use "github.com/jkroso/MiniFB.jl/harfbuzz" => HarfBuzzMod
 @use "./check_media" check_media
 @use "./check_system" check_system
+@use "./find_task" find_task
 @use "../system/com" => ComMod
 @use "../system/dbus" => DBusMod
 @use "../system/dictionary" => DictionaryMod
@@ -2090,6 +2091,9 @@ if building
   # Cleanly shut down the active windowing backend before saving the image.
   MiniFB.terminate!()
   scrub_for_image!()
+  # Julia's own modules have the task that runs this, which it leaves out of the image
+  held = find_task([collect(values(Kip.modules)); filter(m -> !(m in (Base, Core, Main)), collect(values(Base.loaded_modules)))])
+  held === nothing || error("The image of the app can't have a task in it, and this leads to one: ", held)
 end
 
 """
