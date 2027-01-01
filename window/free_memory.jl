@@ -16,7 +16,8 @@
 #      one comes. `free_soon!` asks for one after a page closes.
 #   3. macOS keeps the memory of a big array that Julia lets go of, to give it
 #      out again, and it counts as Ladder's until the Mac runs short.
-#      `give_back!` hands it over at once. Skia does the same with the memory
+#      `give_back!` hands it over at once. Linux keeps what was in smaller
+#      pieces in the same way, and Windows keeps nothing. Skia does the same with the memory
 #      on the graphics card that a big picture took, and `free_memory!`
 #      empties that too.
 #
@@ -153,9 +154,16 @@ Hand the memory that Julia has let go of back to macOS, and give how many
 bytes that was. The allocator of macOS queues it, and the kernel takes it from
 the queue only when the Mac runs short. It then counts as Ladder's, and macOS
 writes it to the disk before it takes it. This asks the kernel to take it all
-now. It's 0 on a macOS that has no such queue, and on Windows.
+now. On Linux the C library keeps the memory of smaller arrays, and this has it
+give back each page that's empty. It's 0 on a macOS that has no such queue, and
+on Windows.
 """
 give_back!() = begin
+  if Sys.islinux()
+    before = in_memory()
+    @ccall gc_safe=true malloc_trim(0::Csize_t)::Cint
+    return max(0, before - in_memory())
+  end
   Sys.isapple() || return 0
   got, due = Ref{UInt64}(0), Ref{UInt64}(0)
   try
@@ -166,6 +174,9 @@ give_back!() = begin
     0
   end
 end
+
+"How many bytes of memory this process has now, on Linux"
+in_memory() = parse(Int, split(read("/proc/self/statm", String))[2]) * Int(ccall(:getpagesize, Cint, ()))
 
 const FREE_LOCK = ReentrantLock()
 const LAST_FREED = Ref(0.0)

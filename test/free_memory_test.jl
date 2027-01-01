@@ -145,6 +145,17 @@ end
   @test K.time_to_free(20.0, 0.0, 0.02) && !K.time_to_free(600.0, 0.0, 1.0)   # only a short stop comes while somebody works
 end
 
+Sys.islinux() && @testset "what the C library keeps goes back to Linux" begin
+  # Many pieces that are too small to come from the system one by one, with one that stays after them
+  pieces = [Libc.malloc(60_000) for _ in 1:2000]
+  foreach(p -> unsafe_store!(Ptr{UInt8}(p), 1), pieces)
+  foreach(p -> ccall(:memset, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, Csize_t), p, 1, 60_000), pieces)
+  last = Libc.malloc(60_000)
+  foreach(Libc.free, pieces)
+  @test K.give_back!() > 50_000_000
+  Libc.free(last)
+end
+
 @testset "the memory goes back a moment after the last of several tabs closes" begin
   @test K.give_back!() isa Int
   e, w = window()
