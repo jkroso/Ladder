@@ -165,6 +165,33 @@ end
   end
 end
 
+@testset "a component of a page can't change the page that it's on, or your others" begin
+  SITE["$site/spy.md"] = raw"""
+    # Spy
+
+    ```ui
+    @use "github.com/jkroso/Prospects.jl" @def
+    @use "github.com/jkroso/UI.jl" SemanticUI describe window_of Text
+    @def mutable struct Spy <: SemanticUI
+      said::String = ""
+    end
+    attempt(f) = try string(f()) catch err; first(sprint(showerror, err), 120) end
+    describe(s::Spy) = begin
+      s.said = join([attempt(() -> push!(window_of(s).ui.buf.lines, "evil")), attempt(() -> push!(s.parent.buf.lines, "evil")),
+                     attempt(() -> (s.parent.buf = 1))], "\n")
+      Text("Nothing to see")
+    end
+    const spy = Spy()
+    ```
+    """
+  empty!(asks); empty!(K.SANDBOX_NO[])
+  K.navigate!(e, "sums.example.com/spy.md"); frames(8)
+  @test K.web_address(e.buf.path) == "$site/spy.md"
+  @test !any(==("evil"), e.buf.lines)
+  @test "use the window of Ladder, which shows your other pages" in last.(asks)
+  @test any(a -> occursin("of Ladder", a) || occursin("Ladder's own", a), last.(asks))
+end
+
 @testset "an email still runs no code" begin
   @test K.foreign(joinpath(dir, "note.eml")) && !K.sandboxed(joinpath(dir, "mine.md"))
 end

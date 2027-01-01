@@ -24,7 +24,10 @@
 #     the code that `eval` is given
 #   - calling C code
 #   - using a part of Ladder, of Kip, or of Julia's own state, like ENV or
-#     LOAD_PATH
+#     LOAD_PATH. A page's own component has a parent, and the window shows
+#     Ladder, so the code can come to hold the editor. It can do nothing
+#     with it: see `ladders`.
+#   - opening an address in the browser, or using the clipboard
 #   - adding a method to a function that the page didn't make, for types
 #     that the page didn't make either, which changes how the function works
 #     for all of Ladder
@@ -42,6 +45,8 @@
 # What Guard doesn't check: the code of a package that's loaded, which runs as
 # it is. That's why loading a package that isn't on this Mac needs your yes.
 
+@use "github.com/jkroso/Prospects.jl" Field
+@use "github.com/jkroso/MiniFB.jl/types" AbstractWindow
 @use "../paths" inside_path slashed
 @use "../file_panel" COMPUTER
 
@@ -146,10 +151,52 @@ const OPEN_PACKAGES = (:Colors, :ColorTypes, :FixedPointNumbers, :StaticArrays, 
 const OPEN_REPOS = ("UI.jl", "Units.jl", "Prospects.jl", "Font.jl", "Sequences.jl", "Destructure.jl", "DynamicVar.jl",
                     "MiniFB.jl", "URI.jl")
 
-"The parts of those repositories that reach outside the page: native code, windows, the microphone, saving files"
+"The parts of those repositories that reach outside the page: native code, windows, the microphone, saving files, the web, the tree of your files"
 const SHUT_PARTS = ("UI.jl/Interface/objc", "UI.jl/Interface/window", "UI.jl/Interface/media", "UI.jl/Interface/save",
                     "UI.jl/Interface/inspector", "UI.jl/Interface/testing", "UI.jl/Interface/Specific",
-                    "UI.jl/Interface/Semantic/Recorder")
+                    "UI.jl/Interface/Semantic/Recorder", "UI.jl/Interface/Web/", "URI.jl/FS.jl")
+
+"""
+The functions of UI.jl that a page may call though UI.jl doesn't export them.
+A page may call each one that it exports too, but for those of `REPO_SHUT`.
+"""
+const UI_HELPERS = (:describe, :theme, :with_theme, :inputs, :window_of, :focus, :onblur, :onfocus, :changed!, :child, :children,
+                    :nsiblings, :skia_font, :measure, :text_size, :convert_children, :layout)
+
+"The functions of MiniFB.jl that a page may call. The others work with windows and with C code."
+const MINIFB_OPEN = (:onkey, :ontype, :onmouse, :onmouseleave, :onscroll, :onpinch, :onfiledrop, :onfocus, :onresize, :int, :flt,
+                     :win_scale, :stale!, :measure_text, :sk_color)
+
+"""
+Functions of the repositories that a page may use, but that reach outside the
+page: the clipboard, the keys that Ladder hears, what else the window shows,
+a tool over the whole window, your fonts and your home folder.
+"""
+const REPO_SHUT = Dict("UI.jl" => (:clipboard, :clipboard!, :emit, :hittest, :scene, :ui, :root_of, :last_press, :frame_stats, :semantic_source,
+                                   :set_tool!, :clear_tool!, :window_tool, :draw_tool, :draw_tool_under, :tool_draws, :tool_input,
+                                   :tool_cursor, :register_font, :installed_faces),
+                       "URI.jl" => (:home, :cwd), "Font.jl" => (:TTFont, :parse_ttc, :read_offsets))
+
+"Functions of theirs that read the file at a path that they're given"
+const REPO_READS = (:read_stl, :read_3mf, :read_gltf, :read_model, :parse_svg_file, :image_source, :image_aspect, :has_image)
+
+"Functions that look at every field of a thing, and at every field of what those hold. They can have only data: see `only_data`."
+const LOOKS_THROUGH = (:dump, :inspect, :Inspector, :DataView, :CollectionView, :LeafView, :get_in, :assoc, :assoc_in, :dissoc, :dissoc_in)
+
+"The functions that the code may give a window to: they show something in it, or ask how it is"
+const WINDOW_OPEN = (:popup!, :close_popup!, :show_menu!, :hide_menu!, :show_tooltip!, :hide_tooltip!, :redraw_in!, :win_scale, :stale!,
+                     :ishovered, :app_size, :viewport, :isopen, :typeof, :isa, :(===), :!==, :isnothing, :objectid)
+
+"The fields of a window that the code may read. The others lead to Ladder, like the one with the editor."
+const WINDOW_FIELDS = (:mouse, :keys, :size)
+
+"The names of the fields that lead from a component of the page to what's around it"
+const LINKS = (:parent, :ui, :window, :nextsibling, :prevsibling, :previoussibling)
+
+"The fields of a path of URI.jl that only say its name. The others look at the disk."
+const PATH_FIELDS = (:path, :name, :extension, :parent)
+"Those that look at the disk"
+const DISK_FIELDS = (:children, :exists, :type, :mode)
 
 "Other modules that a page may use, like the units of a sheet. Ladder adds them."
 const OPEN_MODULES = Ref(Base.IdSet{Module}())
@@ -158,15 +205,15 @@ const OPEN_MODULES = Ref(Base.IdSet{Module}())
 open!(m::Module) = (s = copy(OPEN_MODULES[]); push!(s, m); OPEN_MODULES[] = s; nothing)
 
 """
-A table that's read with no lock and changed by copying it: `get` reads the
-table that's there now, and `put!` puts a new one in its place.
+A table that's read with no lock and changed by copying it: `kept` reads the
+table that's there now, and `put` puts a new one in its place.
 """
 struct Kept{K,V}
   table::Ref{IdDict{K,V}}
   lock::ReentrantLock
 end
 Kept{K,V}() where {K,V} = Kept{K,V}(Ref(IdDict{K,V}()), ReentrantLock())
-Base.get(k::Kept, key, default) = get(k.table[], key, default)
+kept(k::Kept{K,V}, @nospecialize(key)) where {K,V} = get(k.table[], key, nothing)::Union{V,Nothing}
 put(k::Kept{K,V}, key, value) where {K,V} = lock(k.lock) do
   cur = k.table[]
   t = length(cur) >= 4096 ? IdDict{K,V}() : copy(cur)
@@ -221,7 +268,7 @@ end
 
 "True when a page's code may use the module `m`: a part of Julia, or a package that changes nothing outside the page"
 open_module(m::Module) = begin
-  known = get(MODULE_OPEN, m, nothing)
+  known = kept(MODULE_OPEN, m)
   known === nothing || return known
   put(MODULE_OPEN, m, find_open(m))
 end
@@ -255,6 +302,35 @@ end
 "True when the file at `file` is one of a repository whose code a page may call"
 open_file(file::AbstractString) = any(r -> occursin("/$r/", file), OPEN_REPOS) && !any(p -> occursin(p, file), SHUT_PARTS)
 
+"The repository that the code of the module `m` is from, one of `OPEN_REPOS`, and its file: both \"\" for any other module"
+repo_of(m::Module) = begin
+  for x in module_chain(m)
+    file = kip_file(x)
+    for f in (isempty(file) ? method_files(x) : (file,)), r in OPEN_REPOS
+      occursin("/$r/", f) && return (r, f)
+    end
+  end
+  ("", "")
+end
+
+"How the sandbox takes the function or the type called `n` of the module `m`, which a page may use. `f` is false for a type."
+repo_calling(m::Module, n::Symbol, f::Bool) = begin
+  repo, file = repo_of(m)
+  isempty(repo) && return :free
+  n in get(REPO_SHUT, repo, ()) && return :shut
+  n in LOOKS_THROUGH && return :through
+  n === :open_url && return :address
+  n === :Link && return :link
+  n in REPO_READS && return :place
+  repo == "MiniFB.jl" && !f && return n === :Window ? :window : :free
+  # A component's file has types of its own, like one that reads the files of a 3D model
+  !f && occursin("UI.jl/Interface/Semantic/", file) && return Base.isexported(m, n) ? :free : :shut
+  (!f || startswith(string(n), "@")) && return :free
+  repo == "MiniFB.jl" && return n in MINIFB_OPEN ? :free : :shut
+  repo == "UI.jl" && return Base.isexported(m, n) || n in UI_HELPERS ? :free : :shut
+  :free
+end
+
 "The module that made `x`, a function, a type, or a thing that can be called"
 maker(x) = begin
   if x isa Type
@@ -278,10 +354,15 @@ How the sandbox takes a call of `f`, which the page's code didn't make:
   - `:place` reads or changes a file, or starts a program: see `place_action`.
   - `:load` loads a package or a module's names.
   - `:forward` calls another function, which is checked.
+  - `:link` makes a link that a click opens in the browser.
+  - `:address` opens an address in the browser: see `address_action`.
+  - `:window` is the type of a window: code may name it, for a method of its own, and may not make one.
+  - `:through` looks at every field of what it's given, which must be plain data.
   - `:shut` needs your yes.
 """
 calling(@nospecialize(f)) = begin
-  known = get(CALLING, f, nothing)
+  f isa Field && return :free   # it's read as a field is, and Base's `get` has a method for it that the table's would clash with
+  known = kept(CALLING, f)
   known === nothing || return known
   put(CALLING, f, find_calling(f))
 end
@@ -411,20 +492,28 @@ find_calling(@nospecialize(f)) = begin
   isdefined(@__MODULE__, :Kip) && m === Kip && return n === :require ? :load : :shut
   s = string(n)
   occursin("unsafe", s) && return :shut
+  # Julia keeps the code of a function with keywords under a name like `#rm#3` of its module, and a call of that isn't a call of `rm`
+  f isa Function && startswith(s, '#') && named(m, n) === f && return :shut
   if m === Base || m === Base.Filesystem
     (n in READS || haskey(CHANGES, n)) && return :place
     m === Base.Filesystem && return n in PATH_ONLY ? :free : :shut
     n in BASE_SHUT && return :shut
+    n in LOOKS_THROUGH && return :through
     return Base.ispublic(Base, n) || n in BASE_HELPERS || startswith(s, "@") ? :free : :shut
   end
   # The names that are shut in Base are shut in each part of Julia's own too, and in the packages that a page may use
   (n in BASE_SHUT || startswith(s, "lbt_")) && return :shut
   any(x -> nameof(x) in PUBLIC_BASE_PARTS, module_chain(m)) && in_julia(m) && return Base.ispublic(m, n) ? :free : :shut
   m === Base.Libc && return n in LIBC_OPEN ? :free : :shut
+  # Sys.isapple() and the like. The others give your user name and what your computer does.
+  m === Base.Sys && return startswith(s, "is") ? :free : :shut
   m === Base.Docs && return n in DOCS_OPEN || startswith(s, "@") ? :free : :shut
   m === Core && return n in CORE_OPEN ? :free : :shut
-  open_module(m) ? :free : :shut
+  open_module(m) ? repo_calling(m, n, f isa Function) : :shut
 end
+
+"What the name `n` of the module `m` holds, or nothing"
+named(m::Module, n::Symbol) = Base.invokelatest(isdefined, m, n) ? Base.invokelatest(getglobal, m, n) : nothing
 
 calling_type(T::Type) = begin
   U = Base.unwrap_unionall(T)
@@ -436,7 +525,7 @@ calling_type(T::Type) = begin
   m === Core && return nameof(U) in CORE_OPEN_TYPES ? :free : :shut
   m === Base && return nameof(U) in BASE_SHUT_TYPES ? :shut : :free
   m === Base.Docs && return nameof(U) in DOCS_OPEN ? :free : :shut
-  m === Base.Libc || m === Base.Filesystem ? :shut : open_module(m) ? :free : :shut
+  m === Base.Libc || m === Base.Filesystem ? :shut : open_module(m) ? repo_calling(m, nameof(U), false) : :shut
 end
 
 # --- the words of an action ---
@@ -454,6 +543,7 @@ folder_key(path::AbstractString) = Base.Filesystem.contractuser(dirname(rstrip(p
 "The full name of the function or type `f`, like Base.Filesystem.rm"
 full_name(f) = f isa Module ? join(fullname(f), '.') : begin
   m = maker(f)
+  f isa Union && return string(f)
   n = f isa Type ? nameof(Base.unwrap_unionall(f) isa DataType ? Base.unwrap_unionall(f) : f) :
       f isa Function ? nameof(f) : nameof(typeof(f))
   "$(join(fullname(m), '.')).$n"
@@ -476,6 +566,8 @@ end
 runs_code(f) = (isdefined(Core, :EvalInto) && f isa Core.EvalInto) || f === Core.eval ||
   f isa Function && parentmodule(f) === LOWERING && nameof(f) in (:at_eval_hook, :_eval_fill_context)
 
+const CLIPBOARD_WORDS = Dict(:clipboard => "read what you copied", :clipboard! => "change what's on your clipboard")
+
 "The action of calling `f`, which is shut. `alias` is a name that it has, for a function that has none of its own."
 shut_action(f, alias::Symbol=:_) = begin
   n = full_name(f)
@@ -484,7 +576,8 @@ shut_action(f, alias::Symbol=:_) = begin
   if alias !== :_ && startswith(string(f isa Function ? nameof(f) : :_), "#")
     return Action("call $alias of $(join(fullname(m), '.'))", "use $alias, a part of $(whose(m))")
   end
-  words = m === Base.Filesystem ? "use $(nameof(f)), which works with the files of your $COMPUTER" :
+  words = nameof(f) in (:clipboard, :clipboard!) ? CLIPBOARD_WORDS[nameof(f)] :
+          m === Base.Filesystem ? "use $(nameof(f)), which works with the files of your $COMPUTER" :
           m === Base.Libc ? "use $(nameof(f)), which calls C code" :
           nameof(f) in (:eval, :include, :include_string, :evalfile, :IncludeInto) ? "run code that the sandbox can't check first" :
           m === Base || m === Core || open_module(m) ? "use $n, which can reach outside the page" :
@@ -494,6 +587,26 @@ end
 
 "The action of reaching into the module `m`, which is shut"
 module_action(m::Module) = Action("module $(join(fullname(m), '.'))", "reach into $(join(fullname(m), '.')), a part of $(whose(m))")
+
+"""
+The action of opening `url` in the browser, or of a link to it. Anything but
+an address of the web would open a file or start a program.
+"""
+address_action(@nospecialize(url)) = begin
+  url isa Union{String,SubString{String}} || return Action("open", "open a file or start a program")
+  m = match(r"^(https?)://([^/?#\\\s]+)"i, url)
+  m === nothing || return Action("open $(lowercase(m[1]))://$(lowercase(m[2]))", "open a page of $(lowercase(m[2])) in your browser")
+  occursin(r"^mailto:[^\s]*$"i, url) && return Action("open mailto", "write an email in your mail app")
+  Action("open", "open a file or start a program")
+end
+
+"Stop the code when it makes a link to `url`, and a click on it would open a file or start a program"
+link!(c::Context, url) = begin
+  isempty(url) && return nothing
+  a = address_action(string(url))
+  a.key == "open" && permit(c, a)
+  nothing
+end
 
 const ENV_ACTION = Action("ENV", "read and change your environment variables, which can hold passwords")
 
@@ -540,7 +653,8 @@ later world, and then the call is checked as any other is.
 """
 @inline free_call(c::Context, known, f::F, args::Vararg{Any,N}) where {F,N} = begin
   f === known || return slow_call(c, f, args)
-  passes(c, args)
+  passes(c, f, args)
+  window!(c, f, args)
   f(args...)
 end
 
@@ -555,6 +669,8 @@ only calls what it gives.
   f === known || return strict ? slow_call(c, f, args) : slow_call_to_call(c, f, args)
   a = args[1]
   a isa Module && module_check(c, a)
+  thing!(c, a)
+  field!(c, a, args)
   r = f(args...)
   (a isa Module || r isa Function || r isa Type || r isa Module || r isa Base.EnvDict) && got!(c, r, f, args, strict)
   r
@@ -563,12 +679,133 @@ end
 "Stop the code when it reads a name of the module `m`, which it may not"
 @noinline module_check(c::Context, m::Module) = (module_ok(c, m) || permit(c, module_action(m)); nothing)
 
-"Stop the code when one of `args` is a function that the page may not hand to code that the sandbox doesn't step through"
-@inline passes(c::Context, args::Tuple) = (foreach(a -> passed(c, a), args); nothing)
-@inline passed(c::Context, a) = nothing
+# A component of a page is a node in the tree of Ladder's window. Its parent is a part of Ladder, and an event has the
+# window, so the code can come to hold the editor, with the text of each page that you have open. It can't be kept from
+# holding it, since Ladder gives it to the page's own methods. So the code can't read a field of it, or give it to a
+# function that the sandbox doesn't step through.
+
+"True when a thing of the type `T` is plainly the page's to use, which Julia knows as it compiles"
+@inline plainly(::Type{T}) where T = isbitstype(T) || T <: Union{AbstractString,Symbol,Array{<:Union{Number,AbstractString,Symbol}}}
+
+"Whether each type is one of Ladder's own things, or holds them: see `ladders`"
+const LADDERS = Kept{Any,Bool}()
+
+"""
+True when `T`, a type that the page didn't make, is one of Ladder's own things,
+or a list of them. The data of a package that Ladder loaded isn't.
+"""
+ladders(@nospecialize(T)) = begin
+  known = kept(LADDERS, T)
+  known === nothing || return known
+  put(LADDERS, T, find_ladders(T))
+end
+find_ladders(@nospecialize(T)) = begin
+  T isa Union && return ladders(T.a) || ladders(T.b)
+  U = Base.unwrap_unionall(T)
+  U isa DataType || return false
+  any(p -> p isa Type && p !== T && ladders(p), U.parameters) && return true
+  m = U.name.module
+  in_julia(m) || open_module(m) || U.name.name in LADDER_DATA[] && return false
+  chain = module_chain(m)
+  chain[end] === Main || LADDER[] in chain
+end
+
+"The names of the types of Ladder's that only hold a page's own data, like a sheet. Ladder adds them."
+const LADDER_DATA = Ref{Tuple{Vararg{Symbol}}}(())
+
+"True for the answers of code that may use Ladder's things: an agent's, which you asked to work in Ladder. See repl.jl."
+reaches(answer) = false
+
+"Stop the code when `a`, which it reads a field of or gives to a function, is a thing of Ladder's own"
+@inline thing!(c::Context, a::T) where T = plainly(T) ? nothing : thing_slow!(c, a)
+@noinline thing_slow!(c::Context, @nospecialize(a)) = begin
+  T = typeof(a)
+  owned(c, T) || !ladders(T) || made(c, T) || page_type(c, T) || reaches(c.site.answer) ||
+    permit(c, Action("thing $(full_name(T))", "use $(in_julia(maker(T)) ? "a list of Ladder's own things" : "Ladder's own $(nameof(T))"), which can hold your other pages"))
+  nothing
+end
+
+"True when `T` is Ladder's only as the page's own types are its parameters, like a list of a type that the page made"
+page_type(c::Context, @nospecialize(T)) = begin
+  T isa Union && return page_type(c, T.a) && page_type(c, T.b)
+  U = Base.unwrap_unionall(T)
+  U isa DataType || return true
+  m = U.name.module
+  (owned(c, m) || in_julia(m) || open_module(m) || !(module_chain(m)[end] === Main || LADDER[] in module_chain(m)) || U.name.name in LADDER_DATA[]) &&
+    all(p -> !(p isa Type) || page_type(c, p), U.parameters)
+end
+
+"The kinds of path of URI.jl. Its module is URI.jl's own, by the file that it's from."
+is_path(@nospecialize(p)) = nameof(typeof(p)) in (:AbsolutePath, :RelativePath, :FSPath) && open_module(maker(p)) && repo_of(maker(p))[1] == "URI.jl"
+
+const WINDOW_ACTION = Action("window", "use the window of Ladder, which shows your other pages")
+
+"Stop the code when it gives the window to a function that could reach Ladder through it, or type in it"
+@inline window!(c::Context, f::F, args::Tuple) where F =
+  any(a -> a isa AbstractWindow, args) && !reaches(c.site.answer) ? window_slow!(c, f) : nothing
+@noinline window_slow!(c::Context, @nospecialize(f)) =
+  (f isa Function && nameof(f) in WINDOW_OPEN && calling(f) === :free || owned(c, f) || permit(c, WINDOW_ACTION); nothing)
+
+"Stop the code when it reads a field of a window that leads to Ladder, or a field of a path of URI.jl that looks at the disk"
+@inline field!(c::Context, a::T, args::Tuple) where T = plainly(T) ? nothing : path_field!(c, a, args)
+@noinline path_field!(c::Context, @nospecialize(a), @nospecialize(args::Tuple)) = begin
+  is_path(a) && length(args) >= 2 || return nothing
+  n = args[2] isa Field ? typeof(args[2]).parameters[1] : args[2]
+  n in PATH_FIELDS && return nothing
+  act = reads_action(c, full_path(a))
+  act === nothing || permit(c, act)
+  nothing
+end
+@noinline field!(c::Context, a::AbstractWindow, args::Tuple) =
+  (length(args) >= 2 && args[2] in WINDOW_FIELDS || reaches(c.site.answer) || permit(c, WINDOW_ACTION); nothing)
+
+"The functions of Core that take a type and make nothing of it, like the steps of a signature"
+const NamesTypes = Union{typeof(Core.svec),typeof(Core.isa),typeof(Core.typeassert),typeof(Core.apply_type),typeof(Core.:(<:)),
+                         typeof(Core.:(===)),typeof(Core.typeof)}
+
+"True when `x` is data, all the way down: numbers, text, lists and tables of them, and the page's own types that hold only such things"
+only_data(c::Context, @nospecialize(x), depth::Int) = begin
+  x isa Union{Number,AbstractString,AbstractChar,Symbol,Nothing,Missing,Type,LineNumberNode,GlobalRef,Regex,VersionNumber} && return true
+  depth == 0 && return false
+  T = typeof(x)
+  plainly(T) && return true
+  x isa Function && return fieldcount(T) == 0
+  x isa Module && return false
+  x isa Union{AbstractArray,Tuple,NamedTuple,AbstractSet} && return all(y -> only_data(c, y, depth - 1), x)
+  x isa AbstractDict && return all(p -> only_data(c, p[1], depth - 1) && only_data(c, p[2], depth - 1), x)
+  x isa AbstractWindow && return false
+  nameof(T) in LOOKS_THROUGH && open_module(maker(T)) && return true   # it was made of data
+  hasfield(T, :parent) && hasfield(T, :nextsibling) && return false    # a component
+  (owned(c, T) || in_julia(maker(T)) || open_module(maker(T)) || !ladders(T)) || return false
+  all(i -> !isdefined(x, i) || only_data(c, getfield(x, i), depth - 1), 1:fieldcount(T))
+end
+
+"Stop the code when one of `args` is a function that the page may not hand to code that the sandbox doesn't step through, or a thing of Ladder's"
+@inline passes(c::Context, f, args::Tuple) = (foreach(a -> passed(c, a), args); nothing)
+@inline passes(c::Context, f::NamesTypes, args::Tuple) = (foreach(a -> a isa Type || passed(c, a), args); nothing)
+@inline passed(c::Context, a) = thing!(c, a)
+@inline passed(c::Context, a::Type) = known_type(a) ? nothing : passed_type(c, a)
+@noinline passed_type(c::Context, @nospecialize(a)) = begin
+  free_type(c, a) || permit(c, Action("pass $(full_name(a))", "pass $(full_name(a)) to code that the sandbox can't check"))
+  nothing
+end
+"True when the code may give the type `T` to a function that the sandbox doesn't step through, which could make a thing of it"
+free_type(c::Context, @nospecialize(T)) = T isa Union ? free_type(c, T.a) && free_type(c, T.b) : T isa TypeVar || owned(c, T) || calling(T) === :free
+# The type of a function isn't the function: reading that from it is checked
+@inline known_type(::Type{T}) where T = T <: Union{Number,AbstractString,AbstractChar,Symbol,Nothing,Missing,AbstractArray{<:Number},Function}
+# `map(field"name", xs)` reads the field of each, in code that the sandbox doesn't step through
+@noinline passed(c::Context, a::Field{N}) where N =
+  N in DISK_FIELDS ? permit(c, Action("disk field $N", "read the field \"$N\" of things, which for a path looks at your disk")) :
+  N in LINKS && !reaches(c.site.answer) ? permit(c, LINK_ACTION) : nothing
+# Windows signs in to the computer that a path like \\computer\picture.png names, to show the picture
+Sys.iswindows() && @eval @inline passed(c::Context, a::Union{String,SubString{String}}) =
+  ncodeunits(a) > 3 && codeunit(a, 1) in (UInt8('\\'), UInt8('/')) && codeunit(a, 2) in (UInt8('\\'), UInt8('/')) ? far!(c, a) : nothing
+@noinline far!(c::Context, a) = (m = match(r"^[\\/]{2}([^\\/\s]+)[\\/]", a);
+  m === nothing || permit(c, Action("read files in \\\\$(m[1])", "read files of the computer $(m[1])")); nothing)
 @noinline passed(c::Context, a::Ptr) = permit(c, Action("pointer", "use a pointer to memory, which can reach anything in Ladder"))
 @noinline passed(c::Context, a::Base.EnvDict) = permit(c, ENV_ACTION)
 @inline passed(c::Context, a::Function) = owned(c, a) && !(nameof(a) in (:eval, :include)) ? nothing : passed_slow(c, a)
+const LINK_ACTION = Action("around", "look at what's around its part of the page in Ladder")
 @noinline passed_slow(c::Context, @nospecialize(a)) = begin
   calling(a) === :free || permit(c, Action("pass $(full_name(a))", "pass $(full_name(a)) to code that the sandbox can't check"))
   nothing
@@ -589,15 +826,21 @@ end
 "Check the call of `f` with `args`, and give how it's taken: see `calling`"
 @noinline checked(c::Context, @nospecialize(f), @nospecialize(args::Tuple)) = begin
   k = owned(c, f) ? (nameof(f isa Function ? f : typeof(f)) in (:eval, :include) ? :shut : :free) : calling(f)
+  k === :forward || k === :get || window!(c, f, args)
   if k === :free
-    functions!(c, args)
+    functions!(c, f isa NamesTypes ? filter(a -> !(a isa Type), args) : args)
   elseif k === :forward
     # A splat iterates with the function that it's given, which must be free too
     f === Core._apply_iterate && !isempty(args) && functions!(c, (args[1],))
     g, rest = forwarded(f, args)
     return checked(c, g, rest)
   elseif k === :get
-    !isempty(args) && args[1] isa Module && !module_ok(c, args[1]) && permit(c, module_action(args[1]))
+    if !isempty(args)
+      args[1] isa Module && !module_ok(c, args[1]) && permit(c, module_action(args[1]))
+      thing!(c, args[1])
+      field!(c, args[1], args)
+      length(args) >= 2 && args[2] isa Field && typeof(args[2]).parameters[1] in LINKS && passed(c, args[2])
+    end
   elseif k === :set
     if !isempty(args)
       x = args[1]
@@ -615,6 +858,7 @@ end
       end
     end
     length(args) >= 3 && value!(c, nothing, :_, args[3], true)
+    length(args) >= 3 && args[3] isa AbstractString && calling(typeof(args[1])) === :link && link!(c, args[3])
     functions!(c, args)
   elseif k === :globals
     i = MODULE_CHANGERS[f]
@@ -634,6 +878,19 @@ end
   elseif k === :load
     a = load_action(c, f, args)
     a === nothing || permit(c, a)
+  elseif k === :window
+    permit(c, Action("open a window", "open a window of its own"))
+  elseif k === :link
+    for a in args, x in (a isa NamedTuple ? values(a) : (a,))
+      x isa AbstractString && link!(c, x)
+    end
+    functions!(c, args)
+  elseif k === :address
+    permit(c, address_action(isempty(args) ? nothing : args[end]))
+  elseif k === :through
+    functions!(c, args)
+    reaches(c.site.answer) || all(a -> a isa IO || only_data(c, a, 12), args) ||
+      permit(c, Action("look through", "look at every part of a thing, which can lead to Ladder itself"))
   else
     permit(c, shut_action(f))
   end
@@ -665,7 +922,7 @@ functions!(c::Context, @nospecialize(args::Tuple)) = begin
     a isa NamedTuple && (functions!(c, Tuple(a)); continue)
     a isa Ptr && permit(c, Action("pointer", "use a pointer to memory, which can reach anything in Ladder"))
     a isa Base.EnvDict && permit(c, ENV_ACTION)
-    (a isa Function || a isa Type) || continue
+    a isa Function || (passed(c, a); continue)
     owned(c, a) && !(a isa Function && nameof(a) in (:eval, :include)) && continue
     calling(a) === :free || permit(c, Action("pass $(full_name(a))", "pass $(full_name(a)) to code that the sandbox can't check"))
   end
@@ -693,11 +950,15 @@ holds(c::Context, @nospecialize(mod), name::Symbol, @nospecialize(v), strict::Bo
     return module_ok(c, v)
   elseif v isa Function || v isa Type
     owned(c, v) && return !(v isa Function && nameof(v) in (:eval, :include))
-    return strict ? calling(v) === :free : calling(v) !== :shut
+    k = calling(v)
+    # Code may name a type like a window's for `isa` or for a method of its own. `passes` stops it where a function could make one.
+    return strict ? k === :free || v isa Type && k in (:window, :link, :through) : k !== :shut
   elseif v isa Base.EnvDict
     return false
   elseif v isa Ptr
     return false
+  elseif v isa Union{Symbol,String}
+    return true
   elseif mod isa Module && ismutable(v)
     # A list or a table of Julia's own state, like LOAD_PATH, or of Ladder's or of a package's that's shut
     home = Base.binding_module(mod, name)
@@ -800,7 +1061,7 @@ another to the call. A String and a path of URI.jl are sure.
 """
 sure_path(@nospecialize(p)) =
   p isa Union{String,SubString{String}} ? String(p) :
-  nameof(typeof(p)) === :FSPath && open_module(maker(p)) ? string(p) : nothing
+  is_path(p) ? string(p) : nothing
 
 """
 What the call of `f`, a function that reads or changes a file, does with
@@ -816,12 +1077,15 @@ place_action(c::Context, @nospecialize(f), @nospecialize(args::Tuple)) = begin
   n = nameof(f)
   target = !isempty(args) && args[1] isa Function ? args[2:end] : args
   # With no path, a call like readdir() reads the folder that the code works in
-  isempty(target) && return n in (:mktemp, :mktempdir, :readline, :readlines, :eachline, :read, :readchomp) ? nothing :
+  isempty(target) && n in (:mktemp, :mktempdir) &&
+    return Action("change files in $(folder_key(joinpath(tempdir(), "x")))", "$(CHANGES[n]) $(place_words(tempdir()))")
+  isempty(target) && return n in (:readline, :readlines, :eachline, :read, :readchomp) ? nothing :
                              reads_action(c, try pwd() catch; homedir() end)
   p = target[1]
   (p isa IO || p isa Base.DevNull) && return nothing
   p isa Base.AbstractCmd && return run_action(p)
   p isa Union{Number,Type,Symbol,Nothing} && return nothing
+  p isa AbstractVector{UInt8} && n in REPO_READS && return nothing   # the bytes of a file that the code has
   path = sure_path(p)
   path === nothing && return Action("path $(nameof(typeof(p)))", "use a file named by a $(nameof(typeof(p))), which the sandbox can't read for sure")
   path = full_path(path)
@@ -1006,8 +1270,10 @@ uses!(called::Set{Int}, other::Set{Int}, x, callee::Bool) = begin
   elseif x isa Expr
     # A method's signature asks only for the type of its function, so that's no use of the function
     asks = asks_type(x)
+    # `f(x; a=1)` is `Core.kwcall((a=1,), f, x)`, whose check is the one of a call of `f`
+    words = Meta.isexpr(x, :call) && length(x.args) >= 3 && (x.args[1] === Core.kwcall || x.args[1] == GlobalRef(Core, :kwcall))
     for (i, a) in enumerate(x.args)
-      uses!(called, other, a, x.head === :call && i == 1 || asks && i == 2)
+      uses!(called, other, a, x.head === :call && i == 1 || asks && i == 2 || words && i == 3)
     end
   elseif x isa Core.ReturnNode
     isdefined(x, :val) && uses!(called, other, x.val, false)

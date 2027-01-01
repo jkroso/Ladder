@@ -28,6 +28,7 @@ page_module() = begin
   m = Module(:Page)
   isdefined(m, :eval) || Core.eval(m, :(eval(x) = Core.eval($m, x)))
   isdefined(m, :include) || Core.eval(m, :(include(f) = Base.include($m, f)))
+  Core.eval(m, :(const $(Symbol("@use")) = $(getglobal(Kip, Symbol("@use")))))
   m
 end
 
@@ -346,6 +347,135 @@ end
     @test (code, got isa Guard.Stopped || got isa UndefVarError || got isa Exception && occursin("sandbox", sprint(showerror, got))) == (code, true)
     @test (code, isfile(victim) && read(victim, String)) == (code, "keep")
   end
+end
+
+# --- what a page could reach through the packages that it may use -------------------------
+
+"The lines at the top of a page with a component of its own"
+const WITH_UI = """
+  @use "github.com/jkroso/UI.jl" Text Box Link Image Inspector inspect padding px read_stl parse_svg_file SemanticUI describe window_of draw open_url clipboard clipboard! emit register_font
+  @use "github.com/jkroso/Prospects.jl" Field get_in assoc @def
+  @use "github.com/jkroso/Prospects.jl" @field_str
+  @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys MouseMove Typed onkey onmouse ontype
+  @use "github.com/jkroso/URI.jl" URI
+  @use "github.com/jkroso/URI.jl/FSPath" FSPath home @fs_str
+  @def mutable struct Dot <: SemanticUI
+    n::Int = 1
+  end
+  """
+ui(code) = run(WITH_UI * code)
+"The words of what the sandbox says that `code` wants to do, or the value that it gave"
+wants(code) = (got = ui(code); got isa Guard.Stopped ? got.action.words : got)
+
+@testset "a page uses the packages that it may, as their apps do" begin
+  @test ui("Box(padding(8px), Text(\"Hi\")) isa Box") === true
+  @test ui("describe(d::Dot) = Text(\"a\"); describe(Dot()) isa Text") === true
+  @test ui("onkey(d::Dot, e::KeyPress{Keys.mouse_left}) = (d.n += 1; nothing); d = Dot(); onkey(d, KeyPress{Keys.mouse_left}(0, nothing)); d.n") == 2
+  @test ui("onmouse(d::Dot, e::MouseMove) = e.position; 2") == 2
+  @test ui("draw(d::Dot, w::Window, x, y) = nothing; 3") == 3
+  @test ui("map(field\"n\", [Dot(), Dot(n=4)])") == [1, 4]
+  @test ui("get_in(Dict(:a => Dict(:b => 3)), (:a, :b))") == 3
+  @test ui("Inspector(inspect(Dict(:a => 1), label=\"a\")) isa Inspector") === true
+  @test ui("Link(h -> Text(\"a\"), \"https://example.com\").url") == "https://example.com"
+  @test ui("Image(\"photo.png\") isa Image") === true
+  @test ui("URI(\"https://example.com/b/c.txt\").path.name") == "c.txt"
+  @test ui("fs\"/etc/hosts\".name") == "hosts"
+  @test ui("read(fs\"data.txt\", String)") == "hello"
+  @test ui("fs\"data.txt\".exists") === true
+  @test run("struct P; a::Int; b::String; end; dump(devnull, P(1, \"x\")); 1") == 1
+  @test run("Sys.isapple() isa Bool && Sys.KERNEL isa Symbol && Sys.CPU_THREADS > 0") === true
+end
+
+@testset "a page reaches no file, program or clipboard through them" begin
+  @test wants("open_url(\"https://Example.com/a?b\")") == "open a page of example.com in your browser"
+  @test wants("open_url(\"mailto:sam@example.com\")") == "write an email in your mail app"
+  for url in ("file:///etc/hosts", "/System/Applications/Calculator.app", "//computer/files/a.exe", "C:\\\\a.exe", "-a", "https:/a", "")
+    @test wants("open_url(\"$url\")") == "open a file or start a program"
+  end
+  @test wants("map(open_url, [\"https://example.com\"])") isa String
+  @test wants("Link(h -> Text(\"a\"), \"/System/Applications/Calculator.app\")") == "open a file or start a program"
+  @test wants("Link(url=\"file:///etc/hosts\")") == "open a file or start a program"
+  @test wants("l = Link(url=\"https://example.com\"); l.url = \"/bin/ls\"") == "open a file or start a program"
+  @test ui("map(Link, [h -> Text(\"a\")], [\"/bin/ls\"])") isa Guard.Stopped
+  @test ui("assoc(Link(url=\"https://example.com\"), :url, \"/bin/ls\")") isa Guard.Stopped
+  @test wants("clipboard(nothing)") == "read what you copied"
+  @test wants("clipboard!(nothing, \"x\")") == "change what's on your clipboard"
+  @test ui("register_font(\"/etc/hosts\")") isa Guard.Stopped
+  @test wants("read_stl(\"/etc/hosts\")") == "read hosts in etc"
+  @test wants("parse_svg_file(\"/etc/hosts\")") == "read hosts in etc"
+  @test wants("fs\"/etc/hosts\".exists") == "read hosts in etc"
+  @test wants("getproperty(fs\"/etc/hosts\", Field{:mode}())") == "read hosts in etc"
+  @test wants("read(fs\"/etc/hosts\", String)") == "read hosts in etc"
+  @test ui("fs\"/etc\".children") isa Guard.Stopped && ui("map(x -> x.children, [FSPath(\"/etc\")])") isa Guard.Stopped
+  @test ui("map(field\"children\", [FSPath(\"/etc\")])") isa Guard.Stopped
+  @test ui("home()") isa Guard.Stopped
+  # A type that UI.jl keeps to itself reads the JSON of any file
+  @test ui("@use \"github.com/jkroso/UI.jl/Interface/Semantic/GLTF\" => G; G.File(\"/etc/hosts\")") isa Guard.Stopped
+  # Julia keeps the code of `rm(path; …)` under a name of its own
+  bodies = "@use \"github.com/jkroso/URI.jl/FSPath\" => P; [getglobal(P, n) for n in names(P, all=true) if startswith(string(n), '#') && isdefined(P, n)]"
+  @test ui(bodies) isa Guard.Stopped
+  @test ui("@use \"github.com/jkroso/URI.jl/FS\" File; File(\"/etc/hosts\").size") isa Guard.Stopped
+  @test ui("@use \"github.com/jkroso/UI.jl/Interface/Web/fetch\" => F; F.start(\"https://example.com\", \"a\")") isa Guard.Stopped
+  @test ui("@use \"github.com/jkroso/MiniFB.jl\" terminate!; terminate!()") isa Guard.Stopped
+  @test ui("@use \"github.com/jkroso/MiniFB.jl\" choose_path; choose_path()") isa Guard.Stopped
+  @test stops("mktemp()") && stops("mktempdir()") && stops("mktemp(identity)")
+  @test stops("Sys.username()") && stops("Sys.cpu_info()") && stops("Sys.get_process_title()") && stops("Sys.which(\"ls\")")
+  @test stops("map(Ptr{Cvoid}, [1])")
+end
+
+# The editor of Ladder, as a page's component can come to hold it: its parent, or what the window of an event shows
+struct Editor; lines::Vector{String}; end
+const editor = Editor(["my own page"])
+@use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys
+@use "github.com/jkroso/UI.jl" SemanticUI
+
+"Run `code`, and then the function `f` that it made with `args`, as Ladder calls the methods of a page"
+called(code, args...) = begin
+  m = page_module()
+  got = try
+    Guard.run_code(Guard.Context(site, m), WITH_UI * code, joinpath(site_dir, "page.md"))
+    Base.invokelatest(Base.invokelatest(getglobal, m, :f), args...)
+  catch err
+    err
+  end
+  got isa Guard.Stopped ? got.action.words : got
+end
+
+@testset "a page that comes to hold the editor can do nothing with it" begin
+  ours = "use Ladder's own Editor, which can hold your other pages"
+  @test called("f(x) = x.lines", editor) == ours
+  @test called("f(x) = push!(getfield(x, :lines), \"evil\")", editor) == ours
+  @test called("f(x) = getfield(x, 1)", editor) == ours
+  @test called("f(x) = string(x)", editor) == ours
+  @test called("f(x) = repr([x])", editor) == ours
+  @test called("f(xs) = repr(xs)", [editor]) == "use a list of Ladder's own things, which can hold your other pages"
+  @test called("f(xs) = xs[1].lines", Any[editor]) == ours
+  @test called("f(x) = sprint(show, x)", editor) == ours
+  @test called("f(x) = [y.lines for y in (x,)]", editor) == ours
+  @test called("struct Keeps; x::Any; end; f(x) = dump(Keeps(x))", editor) == ours
+  @test called("f(x) = map(field\"lines\", [x])", editor) == ours
+  @test editor.lines == ["my own page"]
+  # Its own things are its own
+  @test called("struct Own; a::Int; end; f(x) = [Own(x), Own(2)][1].a", 5) == 5
+  @test called("struct Own; a::Int; end; f(x) = repr([Own(x)])", 5) isa String
+end
+
+@testset "a page reads the mouse and the keys from its window, and nothing else" begin
+  w = Window()
+  window = "use the window of Ladder, which shows your other pages"
+  @test called("f(e) = e.window.size", KeyPress{Keys.a}(0, w)) == w.size
+  @test called("f(e) = Keys.mouse_left in e.window.keys", KeyPress{Keys.a}(0, w)) === false
+  @test called("f(w) = w isa Window && w !== nothing", w) === true
+  for code in ("w.ui", "getfield(w, :ui)", "getfield(w, 1)", "w.focus", "getproperty(w, Field{:ui}())", "(w.ui = 1)", "ontype(w, Typed('a', w))",
+               "onkey(w, KeyPress{Keys.a}(0, w))", "string(w)", "[w]", "open(w)", "close(w)", "deepcopy(w)", "get(w, field\"ui\")", "field\"ui\"(w)")
+    @test called("f(w) = $code", w) in (window, "look at what's around its part of the page in Ladder")
+  end
+  @test called("f(w) = emit(Dot(), KeyPress{Keys.a}(0, nothing))", w) isa String
+  @test called("f(w) = Window(Dot())", w) == "open a window of its own"
+  # What's around its own part of the page
+  @test called("f(w) = (field\"n\" ∘ field\"parent\")(Dot())", w) == "look at what's around its part of the page in Ladder"
+  @test called("f(w) = get_in(Dot(), (:parent, :n))", w) == "look at every part of a thing, which can lead to Ladder itself"
+  @test called("f(w) = map(Field{:window}(), [w])", w) isa String
 end
 
 @testset "the macros of StaticArrays run only plain code as Julia expands them" begin

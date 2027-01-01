@@ -88,6 +88,8 @@ struct Asker
   of::Repl
 end
 (a::Asker)(key::AbstractString) = key in a.of.yes ? true : nothing
+# An agent works on the page that you asked it about, so its code may use Ladder's own things
+Guard.reaches(::Asker) = true
 Guard.answer_now(a::Asker, action::Guard.Action) = begin
   r = a.of
   action.key in r.yes && return true
