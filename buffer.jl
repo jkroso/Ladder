@@ -34,7 +34,7 @@ export look, table_text, editable_text, text_source, cut_source, art_source, pdf
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, lines_of_file, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
        MOST_TEXT, MOST_PAGE, reading, HEX, HEX_BYTES, HEX_CHARS, BITS, BITS_ROW, BITS_CHARS, same_text,
-       unchanged, change_since, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
+       unchanged, change_since, write_over, line_end, FOLDER_PAGE, working_dir, in_folder, page_key, unescaped, bytes_page, byte_grid, byte_col, row_bytes, byte_edits, STEP, FILE_VIEWS, JULIA, LIVE,
        TEXT_READ, text_file, SCHEDULE, FILTER, CODE_RUNS, LOAD, QUERY, FOLDER_PAGES, TIMELOG, HTMLS, TERM_CARETS,
        TERM_PASTS, VIEW_BLOCK, PAGE_MODULES, table_reads, CHART, SAVE, RUN_WAIT, LAST_RUN, work_ended, fetches,
        MATTER_TITLES, MATTER_CARDS, PAGE_MEDIA, page_media
@@ -972,12 +972,20 @@ lines_of_file(b::Buffer) = !(isempty(b.path) || readonly(b) || pdf_text(b) || Em
 "True when the lines of `b` can be written to its file: they're what it holds, and nothing locks the page"
 writes(b::Buffer) = lines_of_file(b) && !b.fixed
 
+"""
+Write `text` over all that the file at `path` holds. On Windows, a file that's
+opened to be written anew loses what the disk keeps beside its text, such as
+the address of a page from the web. So there the new text goes over the old.
+"""
+write_over(path, text) =
+  Sys.iswindows() && isfile(path) ? open(io -> (write(io, text); truncate(io, position(io))), path, "r+") : write(path, text)
+
 save!(b::Buffer) = begin
   bytes_page(b) && return save_bytes!(b)
   writes(b) || return
   refresh!(b)   # a change that something else made to the file a moment ago is kept
   # A file whose lines end as Windows ends them keeps them that way, so a change to one line changes no others
-  write(b.path, join(b.lines, crlf(b.path) ? "\r\n" : "\n"))
+  write_over(b.path, join(b.lines, crlf(b.path) ? "\r\n" : "\n"))
   b.disk_at = mtime(b.path)
   b.disk = copy(b.lines)
   b.saved = b.version

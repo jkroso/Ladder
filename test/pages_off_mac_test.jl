@@ -54,6 +54,11 @@ end
   @test String(MacFiles.extra(path, "software.ladder.test")) == "short"
   # The file itself is as it was
   @test read(path, String) == "# Words\n" && abs(mtime(path) - was) < 0.01
+  # A page keeps it when Ladder writes the page again, longer and shorter
+  for words in ("# Many more words\n", "# W\n")
+    K.write_over(path, words)
+    @test read(path, String) == words && String(MacFiles.extra(path, "software.ladder.test")) == "short"
+  end
   @test Sys.isapple() || MacFiles.finder_kind(path) == "MD file"
   @test MacFiles.finder_kind(dir) == "Folder"
 end
