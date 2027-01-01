@@ -76,8 +76,43 @@ static int join(const char *path) {
   return 0;
 }
 
+// Give this program a console that has no window. The programs that Ladder starts, such as git, use it.
+// Without it, Windows opens a terminal's window for each of them. Windows 11 can make such a console since
+// 2024. Before that, a hidden program makes one, and this program joins it and then ends the other.
+static void quiet_console(void) {
+  if (GetConsoleWindow()) return;
+  DWORD names[3] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+  HANDLE were[3];
+  for (int i = 0; i < 3; i++) were[i] = GetStdHandle(names[i]);
+  struct { int mode; BOOL has_show; WORD show; } no_window = {2, FALSE, 0};
+  int made = 0;
+  HRESULT (WINAPI *make)(void *, int *) = (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "AllocConsoleWithOptions");
+  if (!make || make(&no_window, &made) != 0 || made == 0) {
+    STARTUPINFOA how = {sizeof how};
+    SECURITY_ATTRIBUTES given = {sizeof given, NULL, TRUE};
+    PROCESS_INFORMATION other;
+    HANDLE from, to;   // the hidden program waits for words on this pipe, and none come
+    char line[] = "cmd.exe /d /q /k";
+    if (!CreatePipe(&from, &to, &given, 0)) return;
+    SetHandleInformation(to, HANDLE_FLAG_INHERIT, 0);
+    how.dwFlags = STARTF_USESTDHANDLES;
+    how.hStdInput = from;
+    if (CreateProcessA(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &how, &other)) {
+      for (int i = 0; i < 200 && !AttachConsole(other.dwProcessId); i++) Sleep(5);
+      TerminateProcess(other.hProcess, 0);
+      CloseHandle(other.hProcess);
+      CloseHandle(other.hThread);
+    }
+    CloseHandle(from);
+    CloseHandle(to);
+  }
+  // What the app writes still goes where it went, not to a console that nobody sees
+  for (int i = 0; i < 3; i++) SetStdHandle(names[i], were[i]);
+}
+
 int main(int argc, char *argv[]) {
   if (argc == 3 && strcmp(argv[1], "--join") == 0) return join(argv[2]);
+  quiet_console();
   char exe[MAX_PATH], image[MAX_PATH];
   DWORD len = GetModuleFileNameA(NULL, exe, MAX_PATH);
   if (len == 0 || len >= MAX_PATH) {

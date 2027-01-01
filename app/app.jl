@@ -2234,7 +2234,16 @@ open_ladder(args) = begin
   open_editor(args)
 end
 
+"""
+True when the app's own starter started this process. It gives Julia an empty
+program to run (starter.c). Julia also starts itself with the app's image, to
+run code of its own. On Windows, a Julia that ends does so when it couldn't
+delete a temporary file, and each of those would open a window of Ladder.
+"""
+is_app() = isempty(PROGRAM_FILE) && all(c -> isempty(c[2]), Base.unsafe_load_commands(Base.JLOptions().commands))
+
 function (@main)(args::Vector{String})
+  is_app() || return 0
   run_app(open_ladder, args, self_test;
           on_crash=(e, bt, a) -> log_crash!(e, bt; path=crash_log_path(support()),
                                             version=APP_VERSION, args=a,
