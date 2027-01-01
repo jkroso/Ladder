@@ -20,6 +20,10 @@ ENV["HISTFILE"] = joinpath(mktempdir(), "history")
 # What programs say of how to start them again is kept here, and not with your own Ladder's files
 Terms.Resumes.STORE[] = joinpath(realpath(mktempdir()), "resume")
 
+# The key that's ⌘ on a Mac, for the app and for the terminal: there, Ctrl with a letter is the shell's own
+const CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl
+const TERM_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl | Keys.shft
+
 const dir = realpath(mktempdir())
 const fresh = joinpath(dir, "fresh.vt")
 const kept = joinpath(dir, "kept.vt")
@@ -109,7 +113,7 @@ end
   @test ok
   # ⌘V pastes, and ⌘C copies what's selected
   clipboard!(w, "echo pasted-\$((2+2))")
-  key(Keys.v, Keys.cmd)
+  key(Keys.v, TERM_CMD)
   key(Keys.enter)
   ok = until(() -> occursin("pasted-4", words()))
   @test ok
@@ -119,7 +123,7 @@ end
   click(cell(row, 2))   # two clicks select the word
   @test Terms.selected(v) == "pasted-4"
   shot("terminal-selected.png")
-  key(Keys.c, Keys.cmd)
+  key(Keys.c, TERM_CMD)
   @test clipboard(w) == "pasted-4"
   # A drag selects by cells
   press(cell(row, 1))
@@ -170,7 +174,7 @@ end
   @test length(t.past) == t.most && t.gone > 20000
   @test isempty(v.unread)
   # ⌘K forgets the lines above the cursor's
-  key(Keys.k, Keys.cmd)
+  key(Keys.k, TERM_CMD)
   @test isempty(t.past) && t.row == 1 && v.back == 0
 end
 
@@ -295,7 +299,8 @@ end
   frames(1)
 end
 
-@testset "⌘E shows the file's text, and the shell runs on" begin
+# Away from a Mac, Ctrl+E is the shell's
+Sys.isapple() && @testset "⌘E shows the file's text, and the shell runs on" begin
   v = view()
   key(Keys.e, Keys.cmd)
   @test e.buf.view == :text && !K.term_shown(e)
@@ -307,7 +312,7 @@ end
   frames()
   @test w.focus === v
   # What floats over the page has the keys while it shows
-  key(Keys.p, Keys.cmd | Keys.shft)
+  key(Keys.p, CMD | Keys.shft)
   @test e.popup == :commands && w.focus !== v
   key(Keys.escape)
   frames()
@@ -393,14 +398,14 @@ end
 @testset "⌘⇧T makes a terminal in the folder of the file that shows" begin
   # From a terminal, which has the keyboard
   @test w.focus === view()
-  key(Keys.t, Keys.cmd | Keys.shft)
+  key(Keys.t, CMD | Keys.shft)
   frames()
   @test e.buf.path == joinpath(dir, "Terminal 3.vt") && K.term_shown(e) && e.popup == :none
   @test Terms.running(view())
   # From a page
   K.open!(e, notes)
   frames()
-  key(Keys.t, Keys.cmd | Keys.shft)
+  key(Keys.t, CMD | Keys.shft)
   frames()
   @test e.buf.path == joinpath(dir, "Terminal 4.vt") && K.term_shown(e) && e.popup == :none
   @test Terms.running(view())
@@ -447,6 +452,9 @@ end
   ran() = isfile(log) ? readlines(log) : String[]
   odd = "\$(echo no); a  b"   # a word that a shell would run, if the terminal made a command's text of it
 
+  # It types at a prompt, so the shell must be one that lets you edit the line. On many Linux computers `sh` doesn't.
+  usual = Terms.USUAL[]
+  Sys.islinux() && (Terms.USUAL[] = ["/bin/bash", "--norc", "--noprofile"])
   e2, w2, d, v = opened()
   @test Terms.running(v) && length(v.token) >= 22 && isempty(v.records)
   ok = till(d, () -> occursin("\$", Screens.words(v.term)))
@@ -517,7 +525,7 @@ end
   write(joinpath(own, ".zshenv"), "LADDER_TEST_OWN=read\n")
   write(joinpath(own, ".zshrc"), "HISTFILE='$history'\nHISTSIZE=100\nSAVEHIST=100\nsetopt inc_append_history\nPS1='zsh> '\n")
   Terms.USUAL[] = ["/bin/zsh"]
-  withenv("ZDOTDIR" => own) do
+  isfile("/bin/zsh") && withenv("ZDOTDIR" => own) do
     e5, w5, d5, v5 = opened()
     ok = till(d5, () -> Terms.Ptys.reading(v5.shell))
     @test ok
@@ -539,5 +547,5 @@ end
     @test occursin("sleep 30", said) && occursin("echo", said) && !occursin("again", said)
     K.onclose(e6, w6)
   end
-  Terms.USUAL[] = ["/bin/sh"]
+  Terms.USUAL[] = usual
 end

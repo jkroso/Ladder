@@ -33,6 +33,7 @@
 @use Libdl
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "../app/facts" => Facts
+@use "../system/passwords" PLACE password keep_password! forget_password!
 
 "The store's address, as ladder.software or `LADDER_STORE` gives it, without a / at its end"
 base() = String(rstrip(get(ENV, "LADDER_STORE", "https://ladder.software"), '/'))
@@ -103,7 +104,7 @@ trouble(status, said) = begin
   status == 0 && return "Ladder couldn't reach the store at $(base())."
   words = get(said, "error", nothing)
   words isa AbstractString && !isempty(words) && return String(words)
-  status == 401 ? "The store doesn't know this Mac. Run Sign In To Store." :
+  status == 401 ? "The store doesn't know this $COMPUTER. Run Sign In To Store." :
   status == 503 ? "The store can't do that yet." :
   "The store said no ($status)."
 end
@@ -116,6 +117,8 @@ must(status, said) = (200 <= status < 300 || throw(StoreError(status, trouble(st
 "A test puts a Dict here, and the tokens go in it, by email address. The Keychain is left alone."
 const vault = Ref{Union{Nothing,Dict{String,String}}}(nothing)
 const SERVICE = "Ladder Store"   # what the Keychain calls the token
+# Windows and Linux keep the token in their own place for passwords: see system/passwords.jl
+const COMPUTER = Sys.isapple() ? "Mac" : "computer"
 
 const SECURITY = "/System/Library/Frameworks/Security.framework/Security"
 const CORE = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
@@ -148,7 +151,8 @@ end
 "The token that the Keychain has for `address`, or an empty string"
 kept(address) = begin
   vault[] === nothing || return get(vault[], address, "")
-  (Sys.isapple() && !isempty(address)) || return ""
+  Sys.isapple() || return password(SERVICE, address)
+  isempty(address) && return ""
   asking(address, :kSecReturnData => named(CORE, :kCFBooleanTrue), :kSecMatchLimit => named(SECURITY, :kSecMatchLimitOne)) do query
     found = Ref{Ptr{Cvoid}}(C_NULL)
     ccall((:SecItemCopyMatching, SECURITY), Int32, (Ptr{Cvoid}, Ptr{Ptr{Cvoid}}), query, found) == 0 || return ""
@@ -165,7 +169,8 @@ keep!(address, token) = begin
     isempty(token) ? delete!(vault[], address) : (vault[][address] = token)
     return true
   end
-  (Sys.isapple() && !isempty(address)) || return false
+  Sys.isapple() || return elsewhere(() -> isempty(token) ? (forget_password!(SERVICE, address); true) : keep_password!(SERVICE, token, address), 60, false)
+  isempty(address) && return false
   asking(query -> ccall((:SecItemDelete, SECURITY), Int32, (Ptr{Cvoid},), query), address)
   isempty(token) && return true
   asking(address, :kSecValueData => Vector{UInt8}(token)) do item
@@ -180,25 +185,45 @@ frame, and kept until a sign-in or a sign-out changes it.
 """
 const account = Ref{Union{Nothing,Tuple{String,String}}}(nothing)
 const account_read = Ref(false)
-signed() = begin
+signed(; patience=0) = begin
   if !account_read[]
-    address = isfile(account_file()) ? strip(read(account_file(), String)) : ""
-    t = isempty(address) ? "" : kept(address)
-    account[] = isempty(t) ? nothing : (String(address), t)
+    address = isfile(account_file()) ? String(strip(read(account_file(), String))) : ""
+    t = isempty(address) ? "" : Sys.isapple() || vault[] !== nothing ? kept(address) : asked_for(address, patience)
+    t === nothing && return nothing   # Windows or Linux hasn't said yet
+    account[] = isempty(t) ? nothing : (address, t)
     account_read[] = true
   end
   account[]
 end
 
+"Do `f`, which asks Windows or Linux for a password, on another thread, and wait up to `seconds` for it. It gives `none` after that, or when it fails."
+elsewhere(f, seconds, none) = begin
+  job = Threads.@spawn f()
+  timedwait(() -> istaskdone(job), seconds; pollint=0.005)
+  istaskdone(job) && !istaskfailed(job) ? fetch(job) : none
+end
+
+"The task that asks Windows or Linux for the token of an address, while it runs"
+const token_job = Ref{Any}(nothing)
+"The token that Windows or Linux has for `address`. It's nothing until they have said, as a keyring can ask the person first. It waits up to `patience` seconds."
+asked_for(address, patience) = begin
+  token_job[] === nothing && (token_job[] = Threads.@spawn kept(address))
+  job = token_job[]
+  istaskdone(job) || patience == 0 || timedwait(() -> istaskdone(job), patience; pollint=0.005)
+  istaskdone(job) || return nothing
+  token_job[] = nothing
+  istaskfailed(job) ? "" : fetch(job)
+end
+
 "Forget what was read of who's signed in, so that the next look reads it again. A test calls it after it changes `place` or `vault`."
-forget!() = (account_read[] = false; account[] = nothing; listings[] = nothing; looked[] = 0.0; nothing)
+forget!() = (account_read[] = false; account[] = nothing; token_job[] = nothing; listings[] = nothing; looked[] = 0.0; nothing)
 
 "True when this Mac is signed in to the store"
 signed_in() = signed() !== nothing
 "The address that's signed in, or an empty string"
 email() = (a = signed(); a === nothing ? "" : a[1])
 "The token of the address that's signed in, or an empty string"
-token() = (a = signed(); a === nothing ? "" : a[2])
+token() = (a = signed(patience=2); a === nothing ? "" : a[2])
 
 "The address that the store emailed a code to, while you haven't typed it yet, or an empty string"
 const pending = Ref("")
@@ -241,7 +266,7 @@ verify(code) = begin
   t = get(said, "token", nothing)
   (t isa AbstractString && !isempty(t)) || throw(StoreError(status, "The store didn't give Ladder a token."))
   given = String(get(said, "email", address))
-  keep!(given, String(t)) || throw(StoreError(0, "The Keychain didn't take the store's token."))
+  keep!(given, String(t)) || throw(StoreError(0, "$(Sys.isapple() ? "The Keychain" : uppercasefirst(PLACE)) didn't take the store's token."))
   mkpath(home())
   write(account_file(), given * "\n")
   pending[] = ""
@@ -251,7 +276,7 @@ end
 
 "Sign out of the store: the store forgets the token, and Ladder takes it out of the Keychain. Extensions that are installed stay."
 sign_out!() = begin
-  a = signed()
+  a = signed(patience=2)
   a === nothing && return nothing
   try request("POST", "/api/store/signout", key=a[2]) catch end
   keep!(a[1], "")
@@ -507,7 +532,7 @@ clone(owner, repo, dir) = begin
     rm(dir, recursive=true, force=true)
     words = sprint(showerror, err)
     occursin(r"40[13]|authentication", words) &&
-      throw(StoreError(403, "The store didn't let this Mac have $repo. Run Sign In To Store with the address that bought it."))
+      throw(StoreError(403, "The store didn't let this $COMPUTER have $repo. Run Sign In To Store with the address that bought it."))
     rethrow()
   finally
     Base.shred!(c)

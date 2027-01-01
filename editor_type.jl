@@ -940,6 +940,8 @@ end
   said::String = ""                        # what came of the last load, in words
   failed::Bool = false                     # true when that went wrong
   nokey::Bool = false                      # the Keychain had no key with the name that `key` gives
+  keying::Bool = false                     # the field for that key is open, on Windows and Linux
+  keeping::Any = nothing                   # the task that gives the key that was typed there to the system
   choosing::Bool = false                   # the file picker of a load block is open, after a click on Choose
   parts::Dict{Any,Any} = Dict{Any,Any}()   # its chips, headings and buttons, kept between frames
 end
@@ -956,6 +958,8 @@ end
   said::String = ""                        # what happened at the last click, or ""
   failed::Bool = false                     # true when that went wrong
   nokey::Bool = false                      # the Keychain had no key with the name that `key` gives
+  keying::Bool = false                     # the field for that key is open, on Windows and Linux
+  keeping::Any = nothing                   # the task that gives the key that was typed there to the system
   choosing::Bool = false                   # the list of folders is open, after a click on Choose
   sourcing::Bool = false                   # the list of files to save the rows of is open, after Choose a file…
   parts::Dict{Any,Any} = Dict{Any,Any}()   # its buttons, kept between frames

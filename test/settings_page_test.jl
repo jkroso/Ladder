@@ -96,12 +96,14 @@ try
     # The sound of each kind of notification: a Dropdown for each, and the sound plays as you choose it
     played = String[]
     K.Notices.player[] = name -> push!(played, name)
-    sound_dds = [d for d in drops if "Mac default" in d.options]
+    # A sound that this system has a file for, or none when it has no sounds
+    chime = get(K.Notices.sound_choices(), 3, "None")
+    sound_dds = [d for d in drops if K.Notices.USUAL in d.options]
     @test length(sound_dds) == length(K.Notices.KINDS) >= 2
     @test all(d -> d.options == K.Notices.sound_choices() && d.selected == 1, sound_dds)
-    pick!(sound_dds[1], findfirst(==("Glass"), sound_dds[1].options))
+    pick!(sound_dds[1], findfirst(==(chime), sound_dds[1].options))
     pick!(sound_dds[2], findfirst(==("None"), sound_dds[2].options))
-    @test K.Notices.SOUNDS == Dict(first(K.Notices.KINDS[1]) => "Glass", first(K.Notices.KINDS[2]) => "None") && played == ["Glass", "None"]
+    @test K.Notices.SOUNDS == Dict(first(K.Notices.KINDS[1]) => chime, first(K.Notices.KINDS[2]) => "None") && played == [chime, "None"]
     # A box on each kind's line turns it off
     boxes = reduce(vcat, (find_all(Checkbox, n) for n in nodes))
     finished = only(b for b in boxes if b.label == last(K.Notices.KINDS[1]))
@@ -115,7 +117,7 @@ try
     @test !K.Notices.FRONT_SOUNDS[]
     # The block shows what you chose when it runs again
     again = K.evaluate(e, only(c for c in ui_blocks(K.settings_page("settings.md")) if occursin("notice_kinds", c)))
-    @test [d.options[d.selected] for d in find_all(Dropdown, again)][1:2] == ["Glass", "None"]
+    @test [d.options[d.selected] for d in find_all(Dropdown, again)][1:2] == [chime, "None"]
     @test [b.checked for b in find_all(Checkbox, again)][1:2] == [false, true]
     K.Notices.player[] = nothing
   end

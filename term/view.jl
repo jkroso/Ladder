@@ -51,6 +51,7 @@
 @use "./screen" => Screens
 @use "./screen" Terminal Cell Line feed! answers! saved restore! settle!
 @use "./pty" => Ptys
+@use "../system/linux_sounds" => LinuxSounds
 @use "./resume" => Resumes
 
 const PAD = 10.0          # px between the edges of the view and its cells
@@ -66,8 +67,12 @@ const BLINK = 0.5         # seconds that a caret that blinks is lit, and then da
 const SLOW_SHELL = 10.0   # seconds after which a command is typed to a shell that never said it's at its prompt
 const LOOK_AGAIN = 0.25   # seconds between two looks at whether the programs that said how to start again still run
 
-"What makes the Mac's alert sound, for a bell. A test puts its own here."
-const ALERT = Ref{Any}(() -> Sys.isapple() && ccall((:NSBeep, "/System/Library/Frameworks/AppKit.framework/AppKit"), Cvoid, ()))
+"Make the system's alert sound: the Mac's, Windows' own for a plain beep, or the bell of a Linux desktop's sound theme"
+alert() = Sys.isapple() ? ccall((:NSBeep, "/System/Library/Frameworks/AppKit.framework/AppKit"), Cvoid, ()) :
+          Sys.iswindows() ? (@ccall "user32".MessageBeep(0::UInt32)::Cint; nothing) :
+          Sys.islinux() && (Threads.@spawn(LinuxSounds.bell!()); nothing)
+"What makes the alert sound, for a bell. A test puts its own here."
+const ALERT = Ref{Any}(alert)
 
 "The program that a view starts when it names none. While this is empty, that's the person's shell. A test puts a shell here that reads no settings."
 const USUAL = Ref(String[])

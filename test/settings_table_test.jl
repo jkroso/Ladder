@@ -686,16 +686,18 @@ try
     e = windowed(usual)
     call(n, args...) = Base.invokelatest(Base.invokelatest(getglobal, K.sandbox(e), n), args...)
     played = String[]
+    usual_sound = K.Notices.USUAL
+    chime = get(K.Notices.sound_choices(), 3, "None")   # a sound that this system has a file for, or none when it has no sounds
     K.Notices.player[] = name -> push!(played, name)
     was = state(e)
-    @test call(:notice_sound, "agent_done") == "Mac default" && call(:notice_sounds) == K.Notices.sound_choices()
-    call(:notice_sound!, "agent_done", "Glass")
+    @test call(:notice_sound, "agent_done") == usual_sound && call(:notice_sounds) == K.Notices.sound_choices()
+    call(:notice_sound!, "agent_done", chime)
     call(:notice_sound!, :email, "None")
-    @test played == ["Glass", "None"]   # each choice goes to the player. The Mac's own plays nothing for None.
-    @test call(:notice_sound, "agent_done") == "Glass" && call(:notice_sound, :email) == "None"
+    @test played == [chime, "None"]   # each choice goes to the player. The system's own plays nothing for None.
+    @test call(:notice_sound, "agent_done") == chime && call(:notice_sound, :email) == "None"
     call(:front_sounds!, false)
     @test !call(:front_sounds)
-    @test changes(state(e), was) == [:frontsounds => false, :sounds => ["agent_done" => "Glass", "email" => "None"]]
+    @test changes(state(e), was) == [:frontsounds => false, :sounds => ["agent_done" => chime, "email" => "None"]]
     # A kind can be turned off, and on again
     @test call(:notice_on, "email") && call(:notice_on, :agent_done)
     call(:notice_on!, "email", false)
@@ -705,14 +707,14 @@ try
     # A sound that isn't a choice changes nothing
     @test_throws ErrorException call(:notice_sound!, "email", "No Such Sound")
     @test call(:notice_sound, :email) == "None" && length(played) == 2
-    # The Mac's own sound takes the kind's line out of the file
-    call(:notice_sound!, "email", "Mac default")
-    @test K.Notices.SOUNDS == Dict(:agent_done => "Glass")
+    # The system's own sound takes the kind's line out of the file
+    call(:notice_sound!, "email", usual_sound)
+    @test K.Notices.SOUNDS == Dict(:agent_done => chime)
     # The settings file keeps them
     e.remember = true
     call(:front_sounds!, true)
     call(:notice_on!, "agent_asks", false)
-    @test occursin("\nnoticesoff=agent_asks\nfrontsounds=true\nsound.agent_done=Glass\nkeys=", read(K.settings_file(), String))
+    @test occursin("\nnoticesoff=agent_asks\nfrontsounds=true\nsound.agent_done=$chime\nkeys=", read(K.settings_file(), String))
     K.Notices.player[] = nothing
   end
 finally

@@ -1,13 +1,15 @@
 # The spelling of words, checked by macOS. It has a dictionary for each of the
-# Mac's languages, and it keeps the words that you teach it.
+# Mac's languages, and it keeps the words that you teach it. On Windows and on
+# Linux, the system's own dictionaries check it: see system/dictionary.jl.
 #
 #     misspelt("A sentance.")   # [(2, 10)]: the columns where each wrong word starts and ends
 #     guesses("sentance")       # ["sentence", ...]
 #     learn!("Ladder")         # the dictionary has the word from now on
 #
-# Columns count characters from 0, as in markdown.jl. This file only works on macOS.
+# Columns count characters from 0, as in markdown.jl.
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
+@use "./system/dictionary" => Dictionary
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const Object = Ptr{Cvoid}
@@ -40,15 +42,21 @@ end
 const checked = Dict{String,Vector{Tuple{Int,Int}}}()
 
 """
-The words of `text` that macOS's dictionary doesn't have: the columns where
-each one starts and ends.
+True once `misspelt` can answer at once. On Windows and on Linux the
+dictionaries take up to half a second to load, and the first call starts that
+on another thread.
+"""
+dictionary_ready() = Sys.isapple() || Dictionary.ready()
+
+"""
+The words of `text` that the system's dictionary doesn't have: the columns
+where each one starts and ends.
 """
 misspelt(text::AbstractString) = begin
-  Sys.isapple() || return Tuple{Int,Int}[]
   length(checked) > 20_000 && empty!(checked)
   get!(checked, text) do
     try
-      with_pool(() -> columns(text, ranges(nsstring(text))))
+      Sys.isapple() ? with_pool(() -> columns(text, ranges(nsstring(text)))) : Dictionary.wrong_words(text)
     catch
       Tuple{Int,Int}[]
     end
@@ -81,10 +89,10 @@ columns(text::AbstractString, found) = begin
   [(column(lo), column(hi)) for (lo, hi) in found]
 end
 
-"The words that macOS thinks `word` was meant to be, the likeliest first"
+"The words that the system's dictionary thinks `word` was meant to be, the likeliest first"
 guesses(word::AbstractString) = begin
-  Sys.isapple() || return String[]
   try
+    Sys.isapple() || return Dictionary.guesses(word)
     with_pool() do
       spell = checker()
       text = nsstring(word)
@@ -100,12 +108,11 @@ guesses(word::AbstractString) = begin
   end
 end
 
-"Teach macOS's dictionary `word`. Every app on the Mac then takes it as a word."
+"Teach the system's dictionary `word`. Every program that uses it then takes it as a word."
 learn!(word::AbstractString) = begin
-  Sys.isapple() || return
-  with_pool(() -> msg(checker(), "learnWord:", nsstring(word)))
+  Sys.isapple() ? with_pool(() -> msg(checker(), "learnWord:", nsstring(word))) : Dictionary.learn!(word)
   empty!(checked)
   nothing
 end
 
-export misspelt, guesses, learn!
+export misspelt, guesses, learn!, dictionary_ready

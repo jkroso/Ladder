@@ -1,7 +1,8 @@
-# Tests for notices.jl: the notifications of the Mac. Run them with
-# `julia -O0 -t 2 --project=. test/notices_test.jl`.
+# Tests for notices.jl: the notifications of the system, and their sounds. Run
+# them with `julia -O0 -t 2 --project=. test/notices_test.jl`. What's only for
+# Windows or for Linux is in test/system_notices_test.jl.
 #
-# Only an app with a bundle identifier can show a notification, and `julia`
+# On a Mac, only an app with a bundle identifier can show a notification, and `julia`
 # has none. So these tests check the parts that need no bundle: the block
 # that the Mac calls, the object that the Mac tells, the request that holds a
 # notification, and what's kept of a click. test/extend_test.jl has what a
@@ -18,6 +19,8 @@ ran_once(b::Ptr{Cvoid}) = (Threads.atomic_add!(ran, 1); nothing)
 "The options that the Mac's block for `presenting` was given"
 const shown = Ref{UInt}(typemax(UInt))
 took(b::Ptr{Cvoid}, o::UInt) = (shown[] = o; nothing)
+
+if Sys.isapple()
 
 @testset "a block that the Mac runs on a thread of its own" begin
   b = Notices.block(@cfunction(ran_once, Cvoid, (Ptr{Cvoid},)), "v@?")
@@ -74,57 +77,73 @@ end
   end
 end
 
+end
+
+"The system's own sound, and two of the sounds that it has files for"
+const USUAL = Sys.isapple() ? "Mac default" : Sys.iswindows() ? "Windows default" : "System default"
+const NAMES = Sys.isapple() ? ("Glass", "Ping") : Sys.iswindows() ? ("ding", "tada") : ("bell", "complete")
+# A Linux with no sound theme has no sounds but the ones that a person puts there
+const HAS = !isempty(Notices.sound_file(NAMES[1]))
+
 @testset "the sound of each kind of notification" begin
-  # The choices: the Mac's own, none, and each sound of the Mac's Sounds folders, in order
+  # The choices: the system's own, none, and each sound of the system's folders of sounds, in order
   choices = Notices.sound_choices()
-  @test choices[1:2] == ["Mac default", "None"]
-  @test issubset(["Basso", "Glass", "Ping", "Submarine", "Tink"], choices) && allunique(choices)
-  @test issorted(choices[3:end], by=lowercase)
-  @test Notices.sound_file("Glass") == "/System/Library/Sounds/Glass.aiff"
-  @test Notices.sound_file("Mac default") == Notices.sound_file("None") == Notices.sound_file("No Such Sound") == ""
-  # A sound file of your own is a choice too, and comes before the Mac's of the same name
+  @test choices[1:2] == [USUAL, "None"]
+  @test allunique(choices) && issorted(choices[3:end], by=lowercase) && !any(startswith("audio-"), choices)
+  @test !HAS || issubset(NAMES, choices)
+  @test !HAS || isfile(Notices.sound_file(NAMES[1])) && splitext(basename(Notices.sound_file(NAMES[1])))[1] == NAMES[1]
+  @test Notices.sound_file(USUAL) == Notices.sound_file("None") == Notices.sound_file("No Such Sound") == ""
+  Sys.isapple() && @test issubset(["Basso", "Glass", "Ping", "Submarine", "Tink"], choices) && Notices.sound_file("Glass") == "/System/Library/Sounds/Glass.aiff"
+  # A sound file of your own is a choice too, and comes before the system's of the same name
   home = mktempdir()
-  withenv("HOME" => home) do
-    mkpath(joinpath(home, "Library", "Sounds"))
-    write(joinpath(home, "Library", "Sounds", "Chime.wav"), "")
-    write(joinpath(home, "Library", "Sounds", "Glass.caf"), "")
-    write(joinpath(home, "Library", "Sounds", "notes.txt"), "")
-    write(joinpath(home, "Library", "Sounds", ".hidden.wav"), "")
-    write(joinpath(home, "Library", "Sounds", "None.aiff"), "")   # its name is a choice already
-    @test "Chime" in Notices.sound_choices() && count(==("Glass"), Notices.sound_choices()) == 1
+  withenv("HOME" => home, "LOCALAPPDATA" => home, "XDG_DATA_HOME" => home) do
+    mine = first(Notices.sound_dirs())
+    @test startswith(mine, home)
+    mkpath(mine)
+    kind = last(Notices.SOUND_TYPES)
+    foreach(name -> write(joinpath(mine, name), ""), ("Chime.wav", NAMES[1] * kind, "notes.txt", ".hidden.wav", "None" * kind))   # the name None is a choice already
+    @test "Chime" in Notices.sound_choices() && count(==(NAMES[1]), Notices.sound_choices()) == 1
     @test count(==("None"), Notices.sound_choices()) == 1
     @test !("notes" in Notices.sound_choices()) && !(".hidden" in Notices.sound_choices())
-    @test Notices.sound_file("Glass") == joinpath(home, "Library", "Sounds", "Glass.caf")
+    @test Notices.sound_file(NAMES[1]) == joinpath(mine, NAMES[1] * kind)
   end
-  # Each kind plays the Mac's own until you choose
+  # With no sound in the system's folders, a sound of the person's own takes the place of one
+  NAME = HAS ? NAMES[1] : "Chime"
+  HAS || (mkpath(first(Notices.sound_dirs())); write(joinpath(first(Notices.sound_dirs()), "Chime.wav"), ""))
+  # Each kind plays the system's own until you choose
   empty!(Notices.SOUNDS)
-  @test Notices.sound_of(:email) == "Mac default"
-  Notices.choose_sound!(:email, "Glass")
+  @test Notices.sound_of(:email) == USUAL
+  Notices.choose_sound!(:email, NAME)
   Notices.choose_sound!(:agent_done, "None")
-  @test Notices.sound_of(:email) == "Glass" && Notices.sound_of(:agent_done) == "None" && Notices.sound_of(:agent_asks) == "Mac default"
+  @test Notices.sound_of(:email) == NAME && Notices.sound_of(:agent_done) == "None" && Notices.sound_of(:agent_asks) == USUAL
   @test_throws ErrorException Notices.choose_sound!(:email, "No Such Sound")
-  @test Notices.sound_of(:email) == "Glass"
+  @test Notices.sound_of(:email) == NAME
   # The settings file keeps each kind that you chose a sound for
-  @test Notices.file_text() == "noticesoff=\nfrontsounds=true\nsound.agent_done=None\nsound.email=Glass\n"
-  # Choosing the Mac's own again takes the kind's line away
-  Notices.choose_sound!(:email, "Mac default")
+  @test Notices.file_text() == "noticesoff=\nfrontsounds=true\nsound.agent_done=None\nsound.email=$NAME\n"
+  # Choosing the system's own again takes the kind's line away
+  Notices.choose_sound!(:email, USUAL)
   @test Notices.file_text() == "noticesoff=\nfrontsounds=true\nsound.agent_done=None\n"
   # ... and reading the file gives the choices back
   empty!(Notices.SOUNDS)
   @test Notices.read_line!("sound.agent_asks", "Ping") && Notices.read_line!("frontsounds", "false")
-  @test Notices.read_line!("sound.email", "Gone Away")   # a sound whose file is gone stays, and plays the Mac's own
-  @test Notices.read_line!("sound.agent_asks", "Mac default") && !haskey(Notices.SOUNDS, :agent_asks)
+  @test Notices.read_line!("sound.email", "Gone Away")   # a sound whose file is gone stays, and plays the system's own
+  # The system's own by its name on each system, as the file can come from another computer
+  for name in ("Mac default", "Windows default", "System default")
+    Notices.read_line!("sound.agent_asks", "Ping")
+    @test Notices.read_line!("sound.agent_asks", name) && !haskey(Notices.SOUNDS, :agent_asks)
+  end
+  @test Notices.read_line!("sound.agent_asks", USUAL) && !haskey(Notices.SOUNDS, :agent_asks)
   @test Notices.read_line!("sound.agent_done", "") && !haskey(Notices.SOUNDS, :agent_done)
   @test !Notices.read_line!("sound.", "Ping") && !Notices.read_line!("sounds", "Ping") && !Notices.read_line!("theme", "night")
   @test Notices.SOUNDS == Dict(:email => "Gone Away") && !Notices.FRONT_SOUNDS[]
   @test Notices.file_text() == "noticesoff=\nfrontsounds=false\nsound.email=Gone Away\n"
   Notices.read_line!("frontsounds", "true")
   empty!(Notices.SOUNDS)
-  # A sound plays as you choose it. The Mac's own and none play nothing.
+  # A sound plays as you choose it. The system's own and none play nothing.
   played = String[]
   Notices.player[] = name -> push!(played, name)
-  Notices.play!("Glass")
-  @test played == ["Glass"]
+  Notices.play!(NAME)
+  @test played == [NAME]
   Notices.player[] = nothing
   # The settings page lists each kind that code gave a line, once, with the words that it gave last
   was = copy(Notices.KINDS)

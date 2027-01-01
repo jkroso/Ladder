@@ -8,6 +8,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../blocks/key_field" PLACE IN_ITS_PLACE
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
@@ -107,7 +108,7 @@ The end.
 
 const e = K.build_editor(page)
 const w = Window(e, size=(1000px, 1100px))
-const (; frames, at, press, release, click, shot) = drive(w)
+const (; frames, at, press, release, click, typed, key, shot) = drive(w)
 frames()
 
 view(n) = e.nodes[(:block, K.SAVE, page, n)]
@@ -193,7 +194,7 @@ end
   end
   try
     v = show_save(3)
-    @test note(v) == "A click sends the 2 rows to https://api.example.com/orders as JSON, with POST, and the key “shop” from your Keychain."
+    @test note(v) == "A click sends the 2 rows to https://api.example.com/orders as JSON, with POST, and the key “shop” from $(PLACE)."
     @test button(v).words == "Send"
     push!(answers, (nokey=false, code=201, body="", error=""))
     click(middle(button(v).rect))
@@ -212,13 +213,39 @@ end
     # No key in the Keychain: a button asks for it
     push!(answers, (nokey=true, code=0, body="", error=""))
     click(middle(button(v).rect)); frames(3)
-    @test v.nokey && v.said == "Your Keychain has no key called “shop”. Add it, and click Send again."
+    @test v.nokey && v.said == "$(IN_ITS_PLACE) has no key called “shop”. Add it, and click Send again."
     @test haskey(v.parts, (:button, :key)) && button(v, :key).words == "Add Key…"
     shot("save-no-key.png")
     kept = []
     K.KEY_KEEPER[] = (name, key) -> (push!(kept, (name, key)); true)
     K.key_given!(v, "s3cret")
     @test kept == [("shop", "s3cret")] && !v.nokey && !v.failed
+    if !Sys.isapple()
+      # Windows and Linux have no panel to ask with, so the line under the top of the block becomes a field
+      push!(answers, (nokey=true, code=0, body="", error=""))
+      click(middle(button(v).rect)); frames(3)
+      click(middle(button(v, :key).rect)); frames(2)
+      secret = v.parts[:secret]
+      @test v.keying && secret.hidden && w.focus === secret && button(v, :key).words == "Keep" && button(v, :key).off
+      key(Keys.escape); frames(2)
+      @test !v.keying && !haskey(v.parts, :secret) && button(v, :key).words == "Add Key…" && v.nokey
+      click(middle(button(v, :key).rect)); frames(2)
+      typed("s3cret two"); frames(2)
+      shot("save-key-field.png")
+      @test !button(v, :key).off && length(kept) == 1
+      key(Keys.enter)
+      @test !v.keying && occursin(" the key “shop” in $(PLACE)", v.said)
+      timedwait(() -> (frame(w); v.keeping === nothing), 5)
+      @test kept[2] == ("shop", "s3cret two") && !v.nokey && startswith(v.said, "Ladder put the key “shop” in $(PLACE).")
+      @test !haskey(v.parts, :secret)   # what was typed is gone
+      # The system can say no
+      K.KEY_KEEPER[] = (name, key) -> false
+      v.nokey = true; frames(1)
+      click(middle(button(v, :key).rect)); frames(2)
+      typed("x"); click(middle(button(v, :key).rect))
+      timedwait(() -> (frame(w); v.keeping === nothing), 5)
+      @test v.nokey && v.failed && startswith(v.said, "Ladder couldn't put the key “shop” in $(PLACE).")
+    end
     # A new `to` is a new block, so what was said about the old one goes
     K.write_block!(v, K.SAVE, ["to: https://api.example.com/v2/orders", "key: shop"])
     @test v.said == "" && occursin("v2/orders", note(v))

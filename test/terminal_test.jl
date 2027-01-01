@@ -501,7 +501,7 @@ end
   m = match(r"^ (\S+) ([0-9a-f]{8})$", line)
   @test m !== nothing
   # The line says how many lines of the screen it takes after the prompt, so that the shell's side can take them all off
-  @test R.typed(line, 1, 200) == "$line 1\r" && R.typed(line, 150, 200) == "$line 2\r"
+  @test R.typed(line, 1, 200) == "$line 1\r" && R.typed(line, 200 - length(line) ÷ 2, 200) == "$line 2\r"
   @test R.typed(" x 12345678", 9, 20) == " x 12345678 2\r" && R.typed(" x 12345678", 8, 20) == " x 12345678 1\r"
   run_file = joinpath(R.STORE[], m[2] * ".run")
   @test isfile(run_file) && stat(run_file).mode & 0o077 == 0
@@ -532,7 +532,8 @@ end
   wrap = joinpath(dir, "wrap")
   cp(WRAP, wrap)
   token = R.token()
-  s = P.start(["/bin/sh"], dir=dir, rows=10, cols=120, env=(R.TOKEN_NAME => token,))
+  # A shell that lets you edit the line. On a Mac `sh` does, and on many Linux computers it doesn't.
+  s = P.start([isfile("/bin/bash") ? "/bin/bash" : "/bin/sh", "--norc", "--noprofile"], dir=dir, rows=10, cols=120, env=(R.TOKEN_NAME => token, "PS1" => "\$ "))
   t = T.Terminal(10, 120)
   read!() = (T.feed!(t, take!(s)); T.words(t))
   ok = until(() -> occursin("\$", read!()) && P.reading(s))

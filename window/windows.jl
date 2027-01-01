@@ -987,11 +987,16 @@ notices_tick!(e) = begin
   # A click waits for the code of the startup page, which says what a click on its notifications does
   (win === nothing || STARTUP_LOADING[]) && return nothing
   front = window_front(win)
+  # A click that no window has taken waits a moment. macOS brings Ladder to the front for it, which draws a
+  # frame. Windows and Linux leave that to Ladder, so it draws the frame that takes the click by itself.
+  Sys.isapple() || front || !Notices.waiting() || redraw_in!(e, 0.1)
   for (kind, id) in Notices.clicked!(front)
     # :agent is Ladder's own kind: see "a notification when an agent has finished"
     f = kind == :agent ? show_agent_tab! : get(NOTICE_CLICKS, kind, nothing)
     f === nothing && continue
-    front || raise!(win)   # first, so that what the click does can bring another window to the front
+    # First, so that what the click does can bring another window to the front. Windows can tell a window
+    # that opened behind another program's that it has the keyboard, so there it's asked for anyway.
+    front && Sys.isapple() || raise!(win)
     Base.invokelatest(f, e, id)
   end
   nothing

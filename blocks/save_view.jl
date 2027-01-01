@@ -26,6 +26,8 @@
 @use Colors: @colorant_str, RGBA
 @use "../base" exports...
 @use "./load_view" exports...
+@use "./key_field" exports...
+@use "../system/passwords" keep_password!
 @use "./rows_from" exports...
 @use "./filter_view" exports...
 @use "../files/media_view" table_file
@@ -42,7 +44,7 @@ reread!(v::SaveView, lines) = begin
   v.lines = lines
   v.spec = Saves.query(lines)
   # What happened at the last click was about the block as it was
-  v.job === nothing && (v.said = ""; v.failed = false; v.nokey = false)
+  v.job === nothing && (v.said = ""; v.failed = false; v.nokey = false; v.keying = false)
   v
 end
 
@@ -131,7 +133,7 @@ save_plan(v::SaveView, d; to=String(strip(v.spec.to))) = begin
     "A click asks where to save $rows, as a file."
   elseif Saves.isurl(to)
     key = String(strip(v.spec.key))
-    "A click sends $rows to $to as $as, with $(Saves.method(v.spec))$(isempty(key) ? "" : ", and the key “$(key)” from your Keychain")."
+    "A click sends $rows to $to as $as, with $(Saves.method(v.spec))$(isempty(key) ? "" : ", and the key “$(key)” from $PLACE")."
   elseif isfile(abspath(docdir(editor(v)), expanduser(to)))
     "A click replaces $(basename(to)) with $rows, as $as."
   else
@@ -185,6 +187,7 @@ server's answer, or 0 when it couldn't be reached, `body` is what the server
 said, and `error` is why it couldn't be reached. The file `body` goes then.
 """
 send_rows(url, method, type, body, key) = begin
+  Sys.isapple() || return send_elsewhere(url, method, type, body, key)
   out, code, err = tempname(), tempname(), tempname()
   job = run(pipeline(`sh -c $SEND_SCRIPT sh $key $method $type $body $out $url`, stdout=code, stderr=err), wait=false)
   () -> process_exited(job) ? begin
@@ -192,6 +195,19 @@ send_rows(url, method, type, body, key) = begin
     rm.((out, code, err, body), force=true)
     heard
   end : nothing
+end
+
+"`send_rows` on Windows and Linux"
+send_elsewhere(url, method, type, body, key) = begin
+  out = tempname()
+  job = curl_with_key(`--silent --show-error --connect-timeout 15 --max-time 120 --proto =http,https -X $method -H "Content-Type: $type" -H "Expect:" --data-binary @$body --output $out --write-out "%{http_code}" -- $url`, key)
+  () -> begin
+    got = job()
+    got === nothing && return nothing
+    heard = (nokey=got.nokey, code=something(tryparse(Int, strip(got.said)), 0), body=file_start(out), error=got.error)
+    rm.((out, body), force=true)
+    heard
+  end
 end
 
 "What sends a save block's rows to a server. A test puts its own function here, so that it uses no network and no Keychain."
@@ -232,7 +248,7 @@ heard!(v::SaveView, heard) = begin
   n, to, key = v.sending
   server = Saves.host(to)
   if heard.nokey
-    v.said, v.failed, v.nokey = "Your Keychain has no key called “$(key)”. Add it, and click Send again.", true, true
+    v.said, v.failed, v.nokey = "$IN_ITS_PLACE has no key called “$(key)”. Add it, and click Send again.", true, true
   elseif heard.code == 0
     words = Saves.curl_words(heard.error)
     v.said, v.failed = "Ladder couldn't reach $server$(isempty(words) ? "." : ": " * words)", true
@@ -248,6 +264,7 @@ end
 "In each frame while rows are on their way, a save block looks to see if they have gone"
 block_tick!(v::SaveView) = begin
   sources_tick!(v)
+  keeping_tick!(v)
   from_pick_tick!(v)
   v.job === nothing && return v
   heard = v.job()
@@ -259,9 +276,11 @@ end
 """
 Keep `key` in the login Keychain as the password called `name`, in place of
 one that's there. It goes to `security` on its input, as hex, so it's never
-in a command's words. True when the Keychain has it after that.
+in a command's words. True when the Keychain has it after that. Windows and
+Linux have a place of their own for it: see system/passwords.jl.
 """
 keep_key(name, key) = begin
+  Sys.isapple() || return keep_password!(name, key)
   any(c -> c in "\"\\\n", name) && return false
   try
     open(pipeline(`security -i`, stdout=devnull, stderr=devnull), "w") do io
@@ -293,11 +312,12 @@ key_panel(name) = with_pool() do
 end
 
 "Keep `key` as the key that `v` names, and say how that went"
-key_given!(v::SaveView, key) = begin
-  name = String(strip(v.spec.key))
-  kept = KEY_KEEPER[](name, key)
-  v.said, v.failed, v.nokey = kept ? "Ladder put the key “$(name)” in your Keychain. Click Send to send the rows." :
-                                     "Ladder couldn't put the key “$(name)” in your Keychain.", !kept, !kept
+key_given!(v::SaveView, key) = key_kept!(v, KEY_KEEPER[](key_name(v), key))
+key_name(v::SaveView) = String(strip(v.spec.key))
+key_kept!(v::SaveView, kept) = begin
+  name = key_name(v)
+  v.said, v.failed, v.nokey = kept ? "Ladder put the key “$(name)” in $PLACE. Click Send to send the rows." :
+                                     "Ladder couldn't put the key “$(name)” in $PLACE.$(key_trouble())", !kept, !kept
   v
 end
 
@@ -394,6 +414,7 @@ act!(v::SaveView, action, w) = begin
   # A window that isn't on the screen, like one a test makes, has no panel to ask with
   asks = Sys.isapple() && isopen(w)
   if action == :key
+    Sys.isapple() || return (isempty(key_name(v)) || key_action!(v); handled)
     asks && !isempty(strip(v.spec.key)) || return handled
     key = key_panel(String(strip(v.spec.key)))
     # The panel took the keyboard, so the window never heard the keys that opened it come up
@@ -448,7 +469,8 @@ describe(v::SaveView) = begin
     note = Row(width(grow=grow), padding(9px, 12px, 9px, 12px), Alignment.Center, child_gap=6px, clip=true, name="Said",
       (isempty(icon) ? () : (Icon(icon, size=13px, color=colour),))...,
       Box(width(grow=grow), Text(words, size=12px, family=SANS, color=colour, wrap=WrapMode.words)),
-      (v.nokey && Sys.isapple() ? (block_button!(v, :key, :key, icon="key", words="Add Key…", tip="Type the key, and Ladder keeps it in your Keychain"),) : ())...)
+      (v.nokey ? (key_button(v),) : ())...)
+    v.keying && v.nokey && (note = key_row(v, key))
     Column(block_look()..., clip=true, name="Save", bar, (v.sourcing ? from_picker_section(v) : ())..., picker..., note)
   end
 end

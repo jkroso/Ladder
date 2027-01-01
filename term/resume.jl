@@ -45,6 +45,8 @@
 
 @use "../paths" inside_path
 @use "../app/facts" support_dir
+@use "../system/linux_process" => Linux
+@use SHA: sha256
 
 const CODE = "7577"
 const TOKEN_NAME = "OSC7577_TOKEN"
@@ -65,17 +67,23 @@ __init__() = (tidied[] = false; nothing)
 
 const TOKEN_LETTERS = collect("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
-# macOS itself works out the sum and gives the bytes that nothing can guess, so this file needs no library
+# macOS itself works out the sum, and each system gives the bytes that nothing can guess
 
 "The SHA-256 sum of `text`, as 64 digits in hexadecimal"
 sum256(text::String) = begin
+  Sys.isapple() || return bytes2hex(sha256(text))
   out = zeros(UInt8, 32)
   ccall(:CC_SHA256, Ptr{UInt8}, (Ptr{UInt8}, UInt32, Ptr{UInt8}), text, sizeof(text), out)
   bytes2hex(out)
 end
 
 "`n` bytes that nothing can guess"
-unguessed(n) = (out = zeros(UInt8, n); ccall(:arc4random_buf, Cvoid, (Ptr{UInt8}, Csize_t), out, n); out)
+unguessed(n) = begin
+  Sys.isapple() || return read("/dev/urandom", n)
+  out = zeros(UInt8, n)
+  ccall(:arc4random_buf, Cvoid, (Ptr{UInt8}, Csize_t), out, n)
+  out
+end
 
 "A new token: 32 characters that nothing can guess"
 token() = String([TOKEN_LETTERS[b & 0x3f + 1] for b in unguessed(32)])
@@ -83,8 +91,12 @@ token() = String([TOKEN_LETTERS[b & 0x3f + 1] for b in unguessed(32)])
 "The person that this app runs as"
 me() = ccall(:getuid, UInt32, ())
 
-"True where the terminal takes reports: on a Mac, and never as root, whose commands nothing should start by itself"
-supported() = Sys.isapple() && ccall(:geteuid, UInt32, ()) != 0
+"""
+True where the terminal takes reports: on a Mac and on Linux, and never as
+root, whose commands nothing should start by itself. Windows can't say which
+terminal a program is in, so a program there could speak for another.
+"""
+supported() = (Sys.isapple() || Sys.islinux()) && ccall(:geteuid, UInt32, ()) != 0
 
 # --- what a report says ---------------------------------------------------------------------
 
@@ -212,9 +224,9 @@ read_report(body::AbstractString, token::AbstractString; now=time(), heard=Dict{
   Report(pid, at, argv, cwd, clear)
 end
 
-# --- the programs of this Mac ---------------------------------------------------------------
+# --- the programs of this computer ---------------------------------------------------------------
 
-"A program that runs: its number, its parent's, the person who runs it, the terminal that controls it, and when it started"
+"A program that runs: its number, its parent's, the person who runs it, the terminal that controls it, and when it started. On Linux that's from when the computer did."
 struct Process
   pid::Int
   parent::Int
@@ -229,7 +241,9 @@ const ZOMBIE = 5           # a program that ended and whose parent hasn't asked 
 
 "The program with the number `pid`, or nothing when none runs with it"
 process(pid::Integer) = begin
-  (Sys.isapple() && 0 < pid <= MOST_PID) || return nothing
+  0 < pid <= MOST_PID || return nothing
+  Sys.islinux() && return (p = Linux.process(pid); p === nothing ? nothing : Process(p...))
+  Sys.isapple() || return nothing
   buf = zeros(UInt8, ABOUT_SIZE)
   n = ccall(:proc_pidinfo, Cint, (Cint, Cint, UInt64, Ptr{UInt8}, Cint), pid, 3, 0, buf, ABOUT_SIZE)
   n == ABOUT_SIZE || return nothing
@@ -240,12 +254,14 @@ end
 
 "The folder that the program `pid` is in, or nothing"
 folder(pid::Integer) = begin
-  (Sys.isapple() && 0 < pid <= MOST_PID) || return nothing
+  0 < pid <= MOST_PID || return nothing
+  path = Sys.islinux() ? Linux.folder(pid) : Sys.isapple() ? mac_folder(pid) : nothing
+  path !== nothing && isvalid(path) && startswith(path, '/') && !any(control, path) ? path : nothing
+end
+mac_folder(pid) = begin
   buf = zeros(UInt8, PATHS_SIZE)
   n = ccall(:proc_pidinfo, Cint, (Cint, Cint, UInt64, Ptr{UInt8}, Cint), pid, 9, 0, buf, PATHS_SIZE)
-  n == PATHS_SIZE || return nothing
-  path = GC.@preserve buf unsafe_string(pointer(buf, 153))
-  isvalid(path) && startswith(path, '/') && !any(control, path) ? path : nothing
+  n == PATHS_SIZE ? GC.@preserve(buf, unsafe_string(pointer(buf, 153))) : nothing
 end
 
 "The programs that started `p`, from its parent up to `top`, the first program of the terminal"

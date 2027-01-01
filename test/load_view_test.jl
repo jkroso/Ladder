@@ -7,6 +7,7 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../blocks/key_field" PLACE IN_ITS_PLACE
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
@@ -80,7 +81,7 @@ The end.
 
 const e = K.build_editor(page)
 const w = Window(e, size=(1000px, 1100px))
-const (; frames, at, press, release, click, shot) = drive(w)
+const (; frames, at, press, release, click, typed, key, shot) = drive(w)
 frames()
 
 view(lang, n) = e.nodes[(:block, lang, page, n)]
@@ -163,7 +164,7 @@ end
   v.changed = time() - 2K.LOAD_WAIT
   frames(3)
   @test length(asks) == n + 1 && asks[end].key == "shop"
-  @test v.nokey && v.said == "Your Keychain has no key called “shop”. Add it, and Ladder loads the rows."
+  @test v.nokey && v.said == "$(IN_ITS_PLACE) has no key called “shop”. Add it, and Ladder loads the rows."
   @test button(v, :key).words == "Add Key…"
   shot("load-no-key.png")
   # A key that's given goes into the Keychain, and the block asks again
@@ -208,7 +209,9 @@ end
   r = e2.nodes[(:block, K.LOAD, again, 2)]
   @test K.load_every(r) == 3600 && !K.load_due(r, kept)
   kept = K.load_copy("https://api.example.com/orders")
-  run(`touch -t $(Libc.strftime("%Y%m%d%H%M.%S", time() - 3700)) $kept`)
+  file = Base.Filesystem.open(kept, Base.Filesystem.JL_O_RDWR)   # an hour ago, and Windows has no `touch`
+  Base.Filesystem.futime(file, time() - 3700, time() - 3700)
+  close(file)
   @test K.load_due(r, kept)
   r.since = 0.0
   answer(200, "application/json", """[{"id": "R2", "total": 3}]""")

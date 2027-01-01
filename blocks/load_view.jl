@@ -41,6 +41,7 @@
 @use "./json_view" exports...
 @use "../app/facts" caches_dir
 @use "./schedule_view" exports...
+@use "./key_field" exports...
 
 export LOAD_CACHE, LOAD_WAIT, load_dir, load_stem, load_copy, isload_copy, load_url, load_key,
        load_problem, LOAD_SCRIPT, get_rows, LOAD_GETTER, load_online, load_rows!, when_words,
@@ -151,15 +152,28 @@ answer, or 0 when it couldn't be reached, `type` is what the server said the
 file is, `body` is `out`, and `error` is why it couldn't be reached.
 """
 get_rows(url, key, out) = begin
+  Sys.isapple() || return get_elsewhere(url, key, out)
   answer, err = tempname(), tempname()
   job = run(pipeline(`sh -c $LOAD_SCRIPT sh $key $out $url`, stdout=answer, stderr=err), wait=false)
   () -> process_exited(job) ? begin
-    words = split(strip(file_start(answer)), ' ', limit=2)
-    heard = (nokey=job.exitcode == 90, code=something(tryparse(Int, isempty(words) ? "" : words[1]), 0),
-             type=length(words) > 1 ? String(words[2]) : "", body=out, error=file_start(err))
+    heard = (nokey=job.exitcode == 90, answered(file_start(answer))..., body=out, error=file_start(err))
     rm.((answer, err), force=true)
     heard
   end : nothing
+end
+"The server's answer and what it said the file is, from what curl wrote"
+answered(said) = begin
+  words = split(strip(said), ' ', limit=2)
+  (code=something(tryparse(Int, isempty(words) ? "" : words[1]), 0), type=length(words) > 1 ? String(words[2]) : "")
+end
+
+"`get_rows` on Windows and Linux"
+get_elsewhere(url, key, out) = begin
+  job = curl_with_key(`--silent --show-error --location --max-redirs 5 --compressed --connect-timeout 15 --max-time 120 --max-filesize 104857600 --proto =http,https --proto-redir =http,https -H "Accept: application/json, text/csv;q=0.9, */*;q=0.5" --output $out --write-out "%{http_code} %{content_type}" -- $url`, key)
+  () -> begin
+    got = job()
+    got === nothing ? nothing : (nokey=got.nokey, answered(got.said)..., body=out, error=got.error)
+  end
 end
 
 "What asks a server for a load block's rows. A test puts its own function here, so that it uses no network and no Keychain."
@@ -205,7 +219,7 @@ loaded!(v::FilterView, heard) = begin
   url, key = v.asked
   server = Saves.host(url)
   if heard.nokey
-    v.said, v.failed, v.nokey = "Your Keychain has no key called “$(key)”. Add it, and Ladder loads the rows.", true, true
+    v.said, v.failed, v.nokey = "$IN_ITS_PLACE has no key called “$(key)”. Add it, and Ladder loads the rows.", true, true
   elseif heard.code == 0
     words = Saves.curl_words(heard.error)
     v.said, v.failed = sentence("Ladder couldn't reach $server$(isempty(words) ? "" : ": " * words)") * kept_words(url), true
@@ -242,6 +256,7 @@ LOAD_WAIT.
 """
 load_tick!(v::FilterView) = begin
   url = load_url(v)
+  keeping_tick!(v)
   isempty(url) && return v
   if v.job !== nothing
     heard = v.job()
@@ -278,19 +293,22 @@ end
 load_line(v::FilterView) = begin
   words = load_note(v)
   isempty(words) && return ()
+  v.keying && v.nokey && return (key_row(v, load_key(v)),)
   bad = v.failed || !isempty(load_problem(v))
   icon = bad ? "exclamation-circle" : v.job === nothing ? "check2" : ""
   colour = bad ? colours.accent : colours.dim
   (Row(width(grow=grow), padding(9px, 12px, 9px, 12px), Alignment.Center, child_gap=6px, clip=true, name="Said",
      (isempty(icon) ? () : (Icon(icon, size=13px, color=colour),))...,
      Box(width(grow=grow), Text(words, size=12px, family=SANS, color=colour, wrap=WrapMode.words)),
-     (v.nokey && Sys.isapple() ? (block_button!(v, :key, :key, icon="key", words="Add Key…", tip="Type the key, and Ladder keeps it in your Keychain"),) : ())...),)
+     (v.nokey ? (key_button(v),) : ())...),)
 end
 
 "Ask for the key that the load block `v` names, and keep it in the Keychain"
 ask_load_key!(v::FilterView, w) = begin
   name = load_key(v)
-  (Sys.isapple() && isopen(w) && !isempty(name)) || return v
+  isempty(name) && return v
+  Sys.isapple() || return key_action!(v)
+  isopen(w) || return v
   key = key_panel(name)
   # The panel took the keyboard, so the window never heard the keys that opened it come up
   w.keys = Keys(0)
@@ -299,10 +317,11 @@ ask_load_key!(v::FilterView, w) = begin
 end
 
 "Keep `key` as the key that the load block `v` names, and ask its server again"
-key_given!(v::FilterView, key) = begin
+key_given!(v::FilterView, key) = key_kept!(v, KEY_KEEPER[](load_key(v), key))
+key_name(v::FilterView) = load_key(v)
+key_kept!(v::FilterView, kept) = begin
   name = load_key(v)
-  kept = KEY_KEEPER[](name, key)
-  v.said, v.failed, v.nokey = kept ? "Ladder put the key “$(name)” in your Keychain." : "Ladder couldn't put the key “$(name)” in your Keychain.", !kept, !kept
+  v.said, v.failed, v.nokey = kept ? "Ladder put the key “$(name)” in $PLACE." : "Ladder couldn't put the key “$(name)” in $PLACE.$(key_trouble())", !kept, !kept
   kept && load_rows!(v)
   v
 end

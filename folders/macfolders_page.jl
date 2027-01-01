@@ -576,7 +576,7 @@ tiles_lay!(v::TilesView, wide) = begin
   nothing
 end
 
-"True when the picture `t` shows the words `query`. A picture whose words macOS hasn't read yet is read soon, and it's false until then."
+"True when the picture `t` shows the words `query`. A picture whose words the system hasn't read yet is read soon, and it's false until then."
 tile_says(t::Tile, query) = begin
   (t.kind == :picture && lowercase(splitext(t.name)[2]) in (PICTURES..., MAC_PICTURES...)) || return false
   text = PictureWords.words(t.path, t.when)

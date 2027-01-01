@@ -12,7 +12,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
 @use "../file_panel" ask_path
-@use "../spelling" misspelt learn!
+@use "../spelling" misspelt learn! dictionary_ready
 @use "../text_search" SHORT_QUERY ascii_lower ascii_match
 @use "../html" html footnotes NOTE escape inline_pictures
 @use "../html_runtime" RawHtml with_html_ctx need! wrap_live style!
@@ -535,7 +535,7 @@ findbar(e) = finding(e) ? (Row(width(grow=grow), height(grow=grow), Alignment.St
 
 # --- spelling --------------------------------------------------------------------------------
 #
-# macOS checks the spelling of the page's text. A word that its dictionary
+# The system checks the spelling of the page's text. A word that its dictionary
 # doesn't have gets a line of red dots under it. A right-click on the word
 # offers the words it may have been meant to be, and Learn Spelling, which
 # teaches the dictionary the word. Code isn't checked, and nor is the word that
@@ -552,6 +552,7 @@ spellable(text::AbstractString) = text != "Ladder" && !any(c -> isdigit(c) || c 
 
 const NO_MISSPELLINGS = Tuple{Int,Int}[]
 const SPELL_FRAME_BUDGET = 4
+const SPELL_FRAME_TIME = Sys.isapple() ? typemax(UInt) : UInt(1_000_000)   # nanoseconds after which a frame checks no more lines
 
 "Every word of line `i` that's spelt wrong: the columns where it starts and ends"
 misspellings(e, i) = begin
@@ -617,7 +618,14 @@ annotate(ctx, e, ui) = begin
   win = window_of(e)
   budget = win !== nothing && isopen(win) ? SPELL_FRAME_BUDGET : typemax(Int)
   more_spell = false
+  spell_from = time_ns()
   check_spell = e.spelling && !b.fixed
+  if check_spell && budget != typemax(Int) && !dictionary_ready()
+    # The dots come once the dictionary is loaded, and the frames go on until then
+    SPELL_EPOCH[] += 1
+    redraw_in!(e, 0.1)
+    check_spell = false
+  end
   sp = check_spell ? page_cache(e, b).spelling : nothing
   ks = check_spell ? kinds(b) : nothing
   clip_ref = Ref{Skia.sk_rect_t}()
@@ -648,7 +656,7 @@ annotate(ctx, e, ui) = begin
     text = @inbounds b.lines[i]
     wrong = get(sp, (text, line.prefix), nothing)
     if wrong === nothing
-      if budget > 0
+      if budget > 0 && time_ns() - spell_from <= SPELL_FRAME_TIME
         budget -= 1
         wrong = misspellings(e, i)
       else

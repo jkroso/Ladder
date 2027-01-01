@@ -1,8 +1,8 @@
 # Tests for the spelling of the page: the red dots under a word that's spelt
 # wrong, and what the page's menu does with it. See "spelling" in page_extras.jl. Run
 # them with `julia -O0 --project=. test/spelling_test.jl`. They draw in a window that
-# isn't on the screen. They teach the Mac's dictionary a made-up word, and they
-# take it out again at the end.
+# isn't on the screen. They teach the system's dictionary a made-up word, and they
+# take it out again at the end. A Linux with no dictionary skips them.
 
 @use Test: @test, @testset
 @use "github.com/jkroso/UI.jl"...
@@ -13,6 +13,12 @@
 const WORD = "Zorblatixen"   # a word that no dictionary has
 const dir = mktempdir()
 const page = joinpath(dir, "notes.md")
+if isempty(Spelling.misspelt("A sentance."))
+  @info "This computer has no English dictionary, so there's no spelling to test."
+  exit(0)
+end
+"Take the word that the tests taught the dictionary out of it again"
+unlearn() = Sys.isapple() ? with_pool(() -> msg(Spelling.checker(), "unlearnWord:", nsstring(WORD))) : Spelling.Dictionary.forget!(WORD)
 write(page, "# Notes\n\nA $WORD here, and a [$WORD](https://example.com) there.\n\nA sentance to fix.\n")
 
 "A window that shows `path`"
@@ -49,9 +55,10 @@ end
     @test isempty(K.misspellings(e, i))
     close(K.window_of(e))
   finally
-    with_pool(() -> msg(Spelling.checker(), "unlearnWord:", nsstring(WORD)))
+    unlearn()
   end
-  @test !isempty(Spelling.misspelt("A $WORD here."))   # the Mac's dictionary is as it was
+  # The dictionary is as it was. Windows takes a moment to forget a word.
+  @test timedwait(() -> (empty!(Spelling.checked); !isempty(Spelling.misspelt("A $WORD here."))), 5) == :ok
 end
 
 @testset "a guess from the menu takes the place of the word" begin

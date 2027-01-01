@@ -18,6 +18,11 @@
 # Ladder run by `julia`, as in a test, has none, so there `post!` shows
 # nothing.
 #
+# On Windows and on Linux the system shows them too: see
+# system/windows_notices.jl and system/linux_notices.jl. What's here about the
+# kinds of notification, their sounds and the clicks is for each system. The
+# rest is for the Mac.
+#
 # The Mac's UserNotifications framework does the work. Its functions are
 # methods of Objective-C objects, so this file sends them messages with
 # objc_msgSend, as Ladder does for the rest of the Mac. The Mac tells an
@@ -30,6 +35,10 @@
 
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "github.com/jkroso/MiniFB.jl" => MiniFB
+@use "./system/windows_notices" => Windows
+@use "./system/linux_notices" => Linux
+@use "./system/linux_sounds" => LinuxSounds
+@use "./app/facts" support_dir
 @use Libdl
 
 const FRAMEWORK = "/System/Library/Frameworks/UserNotifications.framework/UserNotifications"
@@ -169,7 +178,21 @@ clicked!(front::Bool=true) = lock(guard) do
   (isempty(clicks) || !(front || time() - first_click[] >= LATE[])) && return Tuple{Symbol,String}[]
   out = copy(clicks)
   empty!(clicks)
+  Sys.islinux() && time_click!()
   out
+end
+
+"""
+Give X11 the time of the click on a notification, for the window that comes to
+the front for it. A desktop keeps a window back that asks with the time of an
+older click than the last one it knows.
+"""
+time_click!() = begin
+  t, x = Linux.click_time[], MiniFB.X11.server[]
+  (t == 0 || x === nothing) && return nothing
+  (t - x.time % UInt32) % Int32 > 0 && (x.time = t)
+  Linux.click_time[] = 0
+  nothing
 end
 
 "True while a click waits for a window, or a notification that waited can show"
@@ -229,6 +252,57 @@ start!() = begin
   end
 end
 
+# --- a notification on Windows and on Linux --------------------------------------------
+
+"""
+Show a notification on Windows or on Linux. It asks the system on another
+thread, so it never holds up a frame.
+"""
+post_elsewhere!(key, kind, lines, sound) = begin
+  # The Mac asks as the notification shows. Here Ladder decides as it sends it.
+  sound == SILENT || FRONT_SOUNDS[] || !in_front() || (sound = SILENT)
+  file = sound == SILENT ? nothing : sound_file(sound)
+  hear_clicks!()
+  Sys.iswindows() ? in_turn(() -> Windows.show!(key, kind, lines, file)) :
+  Sys.islinux() && Linux.show!(key, lines, file)
+  nothing
+end
+
+"True while one of Ladder's windows is the one that you type in"
+in_front() = any(w -> isopen(w) && MiniFB.is_focused(w), copy(MiniFB.windows))
+
+const turns = Any[]
+const turn = ReentrantLock()
+"Do `f` on another thread, after what was given to this before"
+in_turn(f) = begin
+  lock(() -> push!(turns, f), guard)
+  Threads.@spawn lock(turn) do
+    g = lock(() -> popfirst!(turns), guard)
+    try g() catch e; @warn "Ladder can't show notifications" exception=(e, catch_backtrace()) end
+  end
+  nothing
+end
+
+"Keep the clicks on the notifications of Windows and Linux, as `responded` keeps those on the Mac's"
+hear_clicks!() = (Windows.clicked[] = Linux.clicked[] = click!; nothing)
+
+"True once Windows was told that this Ladder hears the clicks"
+const listens = Ref(false)
+# The app is a saved image of a Ladder that ran some frames
+__init__() = (listens[] = false; empty!(turns); nothing)
+
+"""
+Have Windows tell this Ladder of a click on a notification from the last time
+that it was open. Windows starts Ladder for such a click when it isn't open.
+"""
+listen!() = begin
+  (listens[] || !Sys.iswindows()) && return nothing
+  listens[] = true
+  (poster[] === nothing && !isempty(Windows.program())) || return nothing
+  hear_clicks!()
+  in_turn(() -> (Windows.start!(); Windows.name_shortcuts!()))
+end
+
 "Text that the Mac can take: a NUL would end it"
 mac_text(s) = replace(String(s), '\0' => "")
 
@@ -246,6 +320,7 @@ post!(kind::Symbol, id, title, subtitle="", text=""; group="", setting::Symbol=k
   setting in OFF && return nothing
   f = poster[]
   f === nothing || return (f(kind, String(id), String(title), String(subtitle), String(text), String(group), setting); nothing)
+  Sys.isapple() || return post_elsewhere!(mac_id(kind, id), string(kind), [String(title), String(subtitle), String(text)], sound_of(setting))
   start!() || return nothing
   push!(held, (mac_id(kind, id), String(title), String(subtitle), String(text), String(group), sound_of(setting)))
   flush!()
@@ -253,6 +328,7 @@ end
 
 "Show the notifications that waited for the Mac's answer, once it has answered. Without its yes, the Mac shows none of them."
 flush!() = begin
+  Sys.isapple() || return listen!()
   (isempty(held) || !answered[] || centre[] == C_NULL) && return nothing
   with_pool() do
     for (id, title, subtitle, text, group, sound) in held
@@ -296,18 +372,23 @@ end
 #
 # The Mac's Sounds folders are the Library/Sounds folder of your home folder,
 # /Library/Sounds and /System/Library/Sounds. A sound file that you put in the
-# first one is a choice too.
+# first one is a choice too. On Windows they're the Sounds folder in Ladder's
+# own folder, and the folder of Windows' sounds. On Linux they're your own
+# folder of sounds, and those of the sound themes: see system/linux_sounds.jl.
 
-"The name of the choice of the Mac's own sound for a notification"
-const USUAL = "Mac default"
+"The names that the choice of the system's own sound has on each system. A settings file from another system can have another's."
+const USUALS = ("Mac default", "Windows default", "System default")
+"The name of the choice of the system's own sound for a notification"
+const USUAL = Sys.isapple() ? USUALS[1] : Sys.iswindows() ? USUALS[2] : USUALS[3]
 "The name of the choice of no sound"
 const SILENT = "None"
 
 "The kinds of file that a sound of the Mac can be"
-const SOUND_TYPES = (".aiff", ".aif", ".caf", ".wav")
+const SOUND_TYPES = Sys.isapple() ? (".aiff", ".aif", ".caf", ".wav") : Sys.iswindows() ? (".wav",) : LinuxSounds.TYPES
 
-"The folders that the Mac finds sounds in, yours first"
-sound_dirs() = [joinpath(homedir(), "Library", "Sounds"), "/Library/Sounds", "/System/Library/Sounds"]
+"The folders that the system has sounds in, yours first"
+sound_dirs() = Sys.isapple() ? [joinpath(homedir(), "Library", "Sounds"), "/Library/Sounds", "/System/Library/Sounds"] :
+               Sys.iswindows() ? [joinpath(support_dir(), "Sounds"), joinpath(get(ENV, "SystemRoot", "C:\\Windows"), "Media")] : LinuxSounds.folders()
 
 "The sound that you chose for each kind of notification, by its name. A kind that isn't here plays the Mac's own sound."
 const SOUNDS = Dict{Symbol,String}()
@@ -328,9 +409,9 @@ kind!(kind::Symbol, label) = begin
   nothing
 end
 
-"The file of the sound called `name` in the Mac's Sounds folders, or \"\" when none has that name"
+"The file of the sound called `name` in the system's folders of sounds, or \"\" when none has that name"
 sound_file(name) = begin
-  name in (USUAL, SILENT) && return ""
+  (name in USUALS || name == SILENT) && return ""
   for dir in sound_dirs(), ext in SOUND_TYPES
     path = joinpath(dir, name * ext)
     isfile(path) && return path
@@ -338,20 +419,20 @@ sound_file(name) = begin
   ""
 end
 
-"The names of the sounds in the Mac's Sounds folders, in order, with no name twice"
+"The names of the sounds in the system's folders of sounds, in order, with no name twice. Linux has some that only test a speaker."
 mac_sounds() = begin
   names = String[]
   for dir in sound_dirs()
     isdir(dir) || continue
     for file in readdir(dir)
       name, ext = splitext(file)
-      startswith(file, '.') || !(lowercase(ext) in SOUND_TYPES) || push!(names, name)
+      startswith(file, '.') || !(lowercase(ext) in SOUND_TYPES) || (Sys.islinux() && startswith(name, "audio-")) || push!(names, name)
     end
   end
-  sort!(unique!(filter!(n -> !(n in (USUAL, SILENT)), names)), by=lowercase)
+  sort!(unique!(filter!(n -> !(n in USUALS || n == SILENT), names)), by=lowercase)
 end
 
-"The sounds that you can choose for a kind of notification, as the settings page lists them: the Mac's own, none, then each of the Mac's sounds"
+"The sounds that you can choose for a kind of notification, as the settings page lists them: the system's own, none, then each of the system's sounds"
 sound_choices() = [USUAL; SILENT; mac_sounds()]
 
 "The name of the sound that a notification of the kind `kind` plays"
@@ -398,7 +479,8 @@ play!(name) = begin
   f = player[]
   f === nothing || return (f(String(name)); nothing)
   file = sound_file(name)
-  (Sys.isapple() && !isempty(file)) || return nothing
+  isempty(file) && return nothing
+  Sys.isapple() || return (Threads.@spawn Sys.iswindows() ? Windows.play!(file) : LinuxSounds.play!(file); nothing)
   with_pool() do
     s = msg(cls("NSSound"), "soundNamed:", nsstring(splitext(basename(file))[1]))
     s == C_NULL && return
@@ -430,7 +512,7 @@ read_line!(name, value) = begin
     FRONT_SOUNDS[] = value != "false"
   elseif startswith(name, "sound.") && length(name) > 6
     kind = Symbol(chopprefix(name, "sound."))
-    isempty(value) || value == USUAL ? delete!(SOUNDS, kind) : (SOUNDS[kind] = String(value))
+    isempty(value) || value in USUALS ? delete!(SOUNDS, kind) : (SOUNDS[kind] = String(value))
   else
     return false
   end
