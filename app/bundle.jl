@@ -198,7 +198,7 @@ square to show for the app. `plist` holds more keys for its Info.plist. `helpers
 are the paths of other programs to put in Contents/MacOS beside the app's own.
 Returns the path to the app.
 """
-build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothing, plist="", helpers=String[],
+build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothing, plist="", helpers=String[], parts=Pair{String,String}[],
             releasing=is_releasing(), signer=default_signer(), packages=find_packages()) = begin
   # Every PC since 2009 has x86-64-v2, and Windows 11 needs it. It rounds a number with one instruction, which laying out a page does a lot.
   cpu = option("CPU", Sys.isapple() ? "apple-m1" : Sys.ARCH === :x86_64 ? "x86-64-v2" : "generic")
@@ -309,6 +309,12 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
     icon === nothing || cp(icon, joinpath(contents, "Resources", program * ".png"); force=true)
     write_installer!(contents, name, program)
     println("Trimming what only a compiler reads saved ", mb(trim_artifacts(contents)))
+  end
+
+  for (place, from) in parts
+    to = joinpath(contents, place)
+    mkpath(dirname(to))
+    cp(from, to; force=true)
   end
 
   executable = Sys.isapple() ? joinpath(contents, "MacOS", program) : joinpath(contents, "bin", program * exe_ext)

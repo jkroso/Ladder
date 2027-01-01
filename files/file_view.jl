@@ -5,7 +5,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe reuse! focus handled rect cursor image_aspect Icon AudioPlayer VideoPlayer WrapMode redraw_in!
 @use "../dates" time_text
 @use "../folders/zip" => Zips
-@use "./pictures" picture thumbnail pdf_pages pdf_page pdf_page_async
+@use "./pictures" picture thumbnail pdf_pages pdf_page pdf_page_async reads_pdfs
 @use "../page/page_async" page_async LoadingBox
 @use "../markdown" classify words
 @use "../blocks/sheet" shown
@@ -217,7 +217,7 @@ end
 onkey(p::Pages, ev::KeyPress{Keys.left}) = unmodified(ev) ? turn!(p, -1) : nothing
 onkey(p::Pages, ev::KeyPress{Keys.right}) = unmodified(ev) ? turn!(p, 1) : nothing
 
-"The pages of the PDF file at `path`, or nothing if it isn't a PDF file that macOS can read"
+"The pages of the PDF file at `path`, or nothing if it isn't a PDF file that Ladder can read"
 pager(l::Breadcrumb, path) = begin
   v = l.viewer
   v isa Pages && v.path == path && return v
@@ -351,7 +351,7 @@ peek(l::Breadcrumb, path, ext, note) = begin
   elseif mac && ext in VIDEOS
     p = player(l, path, VideoPlayer)
     return fillable(l, (:node, p), p, wide=video_wide(p))
-  elseif mac && ext == ".pdf"
+  elseif ext == ".pdf" && reads_pdfs()
     found = pager(l, path)
     found === nothing || return found
   elseif ext in ZIPS

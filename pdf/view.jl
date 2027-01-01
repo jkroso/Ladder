@@ -33,6 +33,8 @@
 @use "./document" => PDFDoc
 @use "./commands" => PDFCmd
 @use "./bridge" => PDFBridge
+@use "./pdfium" => Pdfium
+@use "./engine" => Engine
 @use "./forms" => PDFForms
 @use "./render" => PDFRender
 @use "./content_edit" => ContentEdit
@@ -3050,7 +3052,7 @@ function save_as!(v::PDFEditorView, out_path::AbstractString)::Bool
 end
 
 function _encode_bgra_png(W::Int, H::Int, pixels::Vector{UInt32})::Vector{UInt8}
-  Sys.isapple() || return UInt8[]
+  (Sys.isapple() && !Pdfium.used()) || return Engine.png(pixels, W, H)
   GC.@preserve pixels begin
     with_pool() do
       cs = ccall((:CGColorSpaceCreateDeviceRGB, Pictures.CoreGraphics), Ptr{Cvoid}, ())
@@ -4005,6 +4007,7 @@ edited(v::PDFEditorView)::Bool = v.state !== nothing && PDFCmd.edited(v.state)
 function _evict_pictures_pdf!(path::AbstractString)
   isempty(path) && return
   ap = abspath(String(path))
+  Pdfium.used() && Pdfium.available() && return Pdfium.forget!(ap)
   entry = pop!(Pictures.open_pdfs, ap, nothing)
   if entry !== nothing
     Pictures.release(entry[2])

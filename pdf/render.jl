@@ -13,6 +13,7 @@
 @use "github.com/jkroso/UI.jl" skia_font has_image image_source
 @use "../files/pictures" => Pictures
 @use "./document" => PDFDoc
+@use "./pdfium" => Pdfium
 
 export TileCache, clear_cache!, invalidate_cache!, invalidate_page!, invalidate_path!,
        render_page_bitmap!, thumbnail_key, draw_page_base!,
@@ -496,6 +497,12 @@ end
 
 # On-disk cropBox and rotation for `source_index` in `path`, matching `Pictures.pdf_part`.
 function _disk_page_geometry(path::AbstractString, source_index::Integer)
+  if Pdfium.used()
+    found = Pdfium.geometry(path, source_index)
+    found === nothing && return nothing
+    (bx, by, bw, bh), rot = found
+    return (PDFDoc.Rect(bx, by, bw, bh), rot, (rot % 180 == 0 ? (bw, bh) : (bh, bw))...)
+  end
   Sys.isapple() || return nothing
   pdf_doc = Pictures.pdf(path)
   pdf_doc == C_NULL && return nothing

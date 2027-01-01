@@ -6,6 +6,8 @@
 @use "../pdf/document" => PDFDoc
 @use "../pdf/commands" => PDFCmd
 @use "../pdf/bridge" => Bridge
+@use "../pdf/pdfium" => Pdfium
+@use "../pdf/engine" => Engine
 @use "../pdf/content_edit" => ContentEdit
 @use "../pdf/forms" => PDFForms
 @use "../pdf/render" => PDFRender
@@ -355,9 +357,10 @@ const REPO_ROOT = dirname(@__DIR__)
         @test length(flat_doc.pages) == 3
         @test isempty(flat_doc.fields)
         @test isempty(flat_doc.annotations)
-        # Rotated page 1 was baked to landscape displayed dimensions (792 x 612)
-        @test flat_doc.pages[1].width ≈ 792.0 atol=1.0
-        @test flat_doc.pages[1].height ≈ 612.0 atol=1.0
+        # Rotated page 1 was baked to landscape displayed dimensions (792 x 612). PDFium keeps the page turned instead.
+        shown = flat_doc.pages[1].rotation % 180 == 0 ? flat_doc.pages[1] : (width=flat_doc.pages[1].height, height=flat_doc.pages[1].width)
+        @test shown.width ≈ 792.0 atol=1.0
+        @test shown.height ≈ 612.0 atol=1.0
         # Original text AND filled field / freetext text remain embedded in flattened page 2
         @test occursin("Ladder Application Form", flat_doc.page_texts[2])
         @test occursin("Ada Lovelace", flat_doc.page_texts[2])
@@ -412,6 +415,10 @@ const REPO_ROOT = dirname(@__DIR__)
       @test isempty(strip(pre_txt))
       @test isempty(pre_spans)
 
+      # Where the system can't find words in a picture, this says what it would find in the scan
+      if Pdfium.used() && Engine.FIND_WORDS[] === nothing
+        Engine.FIND_WORDS[] = (pixels, w, h) -> [("SCANNED RECEIPT", 0.12w, 0.18h, 0.55w, 0.035h), ("TOTAL 42.50", 0.12w, 0.27h, 0.38w, 0.035h)]
+      end
       ocr_path = joinpath(dir, "scanned_ocr.pdf")
       stats = Bridge.ocr_pdf(scanned_path, ocr_path)
       @test isfile(ocr_path)
@@ -708,6 +715,13 @@ const REPO_ROOT = dirname(@__DIR__)
             @test qlbl.w > qlbl.h
             @test abs((qlbl.x + qlbl.w / 2.0) - (rot_ssn.x + rot_ssn.w / 2.0)) < 6.0
             @test abs((qlbl.y + qlbl.h / 2.0) - (rot_ssn.y + rot_ssn.h / 2.0)) < 6.0
+          elseif Pdfium.used()
+            # PDFium keeps the page turned, with the coordinates that it had
+            rot_red_doc = Bridge.inspect(rot_red)
+            @test rot_red_doc.pages[1].width ≈ 612.0 atol=1.0
+            @test rot_red_doc.pages[1].rotation == 90
+            rr, gg, bb = sample_rect_center_rgb(rot_red, 1, PDFDoc.Rect(rot_ssn.y, 612.0 - rot_ssn.x - 5.0, rot_ssn.h, 4.0))
+            @test rr < 30.0 && gg < 30.0 && bb < 30.0
           else
             # Fallback bakes 90° rotation into landscape 792x612 page;
             # PDF 90° CW maps unrotated (x, y) -> displayed (y, 612 - x).
@@ -739,8 +753,8 @@ const REPO_ROOT = dirname(@__DIR__)
           @test length(hits_pub) == 1 && !isempty(hits_pub[1].quads)
           q777 = PDFDoc.union_rect(hits_777[1].quads)
           qpub = PDFDoc.union_rect(hits_pub[1].quads)
-          if use_mt
-            # MuPDF keeps /Rotate 90 and unrotated PDF coordinates matching rot_inv / rot_pub
+          if use_mt || Pdfium.used()
+            # MuPDF and PDFium keep /Rotate 90 and unrotated PDF coordinates matching rot_inv / rot_pub
             @test q777.w > q777.h
             @test abs(q777.y - rot_inv.y) < 4.0
             @test qpub.w > qpub.h

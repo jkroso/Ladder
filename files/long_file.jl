@@ -18,7 +18,7 @@
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe version with_theme handled ishovered cursor image_source Icon STLViewer Mesh load! AudioPlayer VideoPlayer click_starts! click_ends! redraw_in! open_url
 @use "../dates" time_text
-@use "./pictures" natural thumbnail pdf_pages
+@use "./pictures" natural thumbnail pdf_pages reads_pdfs
 @use "../markdown" Kind Line words
 @use "../blocks/sheet" parts
 @use "../base" exports...
@@ -408,7 +408,7 @@ onkey(b::OpenButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); han
 onkey(b::OpenButton, ev::KeyRelease{Keys.mouse_left}) = click_ends!(() -> (open_url(b.path); handled), b, ev)
 
 "What the kind of file with the ending `ext` is called, when macOS draws or plays it for Ladder and nothing does here yet. It's nothing on a Mac."
-only_on_a_mac(ext) = Sys.isapple() ? nothing : ext == ".pdf" ? "PDF files" : ext in VIDEOS ? "videos" : ext in SOUNDS ? "sounds" : nothing
+only_on_a_mac(ext) = Sys.isapple() ? nothing : ext == ".pdf" ? (reads_pdfs() ? nothing : "PDF files") : ext in VIDEOS ? "videos" : ext in SOUNDS ? "sounds" : nothing
 
 cursor(::FileView) = :arrow
 
@@ -602,7 +602,7 @@ viewer(v::FileView, e, note) = begin
     p = made(() -> VideoPlayer(path=path), VideoPlayer)
     zoomed_node(e, p) || (p.height = room)
     return fillable(v, (:node, p), p, wide=video_wide(p))
-  elseif mac && ext == ".pdf"
+  elseif ext == ".pdf" && reads_pdfs()
     p = made(() -> Pages(path=path, count=pdf_pages(path)), Pages)
     p.count == 0 && return nothing
     p.wide = e.width

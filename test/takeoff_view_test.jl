@@ -17,6 +17,9 @@ K.CATALOGUE[] = Fake.CATALOGUE
 @use "./drive" drive
 const P = K.Plans
 
+# The key that Windows and Linux have in the place of ⌘
+const CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl
+
 # The example plan is of a house 16 m by 10 m, at 1:100. `house` gives the point of the page that's
 # so many metres from the bottom left corner of the house.
 const M = 72 / 25.4 * 10
@@ -55,7 +58,7 @@ v.snap = false
 
 "Click a place on the plan. A wait before it keeps it from being the second click of two."
 plan_click(x, y) = (sleep(0.4); click(K.window_point(v, house(x, y))))
-command(k) = (w.keys |= Keys.cmd; key(k); w.keys ⊻= Keys.cmd)
+command(k) = (w.keys |= CMD; key(k); w.keys ⊻= CMD)
 "The middle of a part of the takeoff, by the key that it's kept under"
 part(key) = (r = rect(v.parts[key]); (K.num(r.left + r.width / 2), K.num(r.top + r.height / 2)))
 button(key) = click(part((:button, key)))
@@ -155,7 +158,7 @@ end
   @test v.zoom == small && v.at == was
   # ⌘ with the wheel makes it bigger round the mouse
   under = K.window_point(v, house(8, 5))
-  at(under); w.keys |= Keys.cmd; foreach(_ -> onscroll(w, Vec2{px}(0px, 3px)), 1:3); w.keys ⊻= Keys.cmd; frames()
+  at(under); w.keys |= CMD; foreach(_ -> onscroll(w, Vec2{px}(0px, 3px)), 1:3); w.keys ⊻= CMD; frames()
   @test v.zoom > 2small
   @test all(isapprox.(K.window_point(v, house(8, 5)), under, atol=0.01))
   # The plan has the keyboard since the drag, so a mouse wheel with no key held makes it bigger and smaller too
@@ -772,11 +775,11 @@ end
   hover(house(14.5, 3))
   @test v.aim === nothing && on(v.mouse, house(14.5, 3))
   # With ⌘ held, it goes where the mouse is beside a corner of the house too
-  w.keys |= Keys.cmd
+  w.keys |= CMD
   hover(beside(16, 10))
   @test v.aim === nothing && on(v.mouse, beside(16, 10))
   sleep(0.4); click(K.window_point(v, beside(16, 10)))
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= CMD
   @test length(v.draft) == 3 && on(v.draft[3], beside(16, 10))
   key(Keys.enter)
   @test length(lengths()) == n + 1 && on(lengths()[end].points[1], house(16, 0))

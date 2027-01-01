@@ -33,7 +33,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI WrapMode describe window_of with_theme handled draw ui rect show_tooltip! hide_tooltip! ishovered cursor redraw_in! with_round_clip image_source Icon STLViewer Mesh load! VideoPlayer
-@use "../files/pictures" picture thumbnail thumbnail_async finder_icon pdf_pages forget_picture
+@use "../files/pictures" picture thumbnail thumbnail_async finder_icon pdf_pages forget_picture reads_pdfs
 @use "../files/solids" solid! solid_made
 @use "../html" escape
 @use "../html_runtime" wrap_live
@@ -288,7 +288,7 @@ fills_window(v::GalleryView, p) = begin
   ext = lowercase(splitext(p.path)[2])
   p.kind == :picture ? (s = small(v, p); ismissing(s) || s isa NamedTuple && s.fills) :
   # A STEP or IGES file fills it once its page has had SolidCraft make its model
-  p.kind == :file && (ext in MODELS || ext in SOLIDS && solid_made(p.path) || Sys.isapple() && (ext == ".pdf" || ext in VIDEOS))
+  p.kind == :file && (ext in MODELS || ext in SOLIDS && solid_made(p.path) || ext == ".pdf" && reads_pdfs() || Sys.isapple() && ext in VIDEOS)
 end
 
 """

@@ -13,6 +13,8 @@
 @use "../pdf/document" => PDFDoc
 @use "../pdf/commands" => PDFCmd
 @use "../pdf/bridge" => PDFBridge
+@use "../pdf/pdfium" => Pdfium
+@use "../pdf/engine" => Engine
 @use "../pdf/forms" => PDFForms
 @use "../pdf/view" => PDFViews
 @use "../pdf/render" => PDFRender
@@ -22,6 +24,9 @@
 @use "github.com/jkroso/MiniFB.jl" Window Screen virtual_screen KeyPress KeyRelease MouseMove Typed Keys onkey onmouse ontype onscroll
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
+
+# The key that Windows and Linux have in the place of ⌘
+const CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl
 
 const REPO_ROOT = dirname(@__DIR__)
 const PLAN_PDF = joinpath(REPO_ROOT, "pages", "plan.pdf")
@@ -175,7 +180,7 @@ end
       # A click on the ladder goes down to the PDF's text, and ⌘E comes back up
       click(mode)
       @test e.buf.view == :text && K.level(e) == 2
-      key(Keys.e, Keys.cmd)
+      key(Keys.e, CMD)
       @test e.buf.view == :file && K.level(e) == 3
 
       # G picks the signature, as its tooltip says, and leaves the pages panel shut
@@ -260,12 +265,12 @@ end
       frames()
       @test v.inline_editor isa K.PDFFieldEditor
       @test isempty(v.inline_editor.sub.buf.undo)
-      key(Keys.z, Keys.cmd)
+      key(Keys.z, CMD)
       @test field_named(v, "full_name").value == "Ada Lovelace"
       @test v.inline_editor === nothing
 
       # Redo via ⇧⌘Z restores "Ada Lovelace PhD"
-      key(Keys.z, Keys.cmd, Keys.shft)
+      key(Keys.z, CMD, Keys.shft)
       @test field_named(v, "full_name").value == "Ada Lovelace PhD"
 
       # Tab from inline editor commits current edit and advances to next field in reading order (`notes`)
@@ -322,7 +327,7 @@ end
       @test field_named(v_auto, "country").id in v_auto.dirty_field_ids
 
       # Single ⌘Z restores ALL fields filled in that batch
-      key(Keys.z, Keys.cmd)
+      key(Keys.z, CMD)
       @test field_named(v_auto, "full_name").value == ""
       @test field_named(v_auto, "country").value == ""
       @test !PDFViews.edited(v_auto)
@@ -458,7 +463,7 @@ end
 
       # Direct save via ⌘S
       @test PDFViews.edited(v)
-      key(Keys.s, Keys.cmd)
+      key(Keys.s, CMD)
       @test !PDFViews.edited(v)
 
       # Reopen from disk via PDFBridge.inspect and verify every change persisted
@@ -503,7 +508,7 @@ end
       frames()
       v = _pdf_view_for(e, find_path)
 
-      key(Keys.f, Keys.cmd)
+      key(Keys.f, CMD)
       @test v.find_open == true
       @test v.find_input !== nothing
       @test w.focus === v.find_input
@@ -552,7 +557,7 @@ end
       @test K.level(e) == 3
 
       # ⌘E steps down from :file -> :text with structured AcroForm fields & page text
-      key(Keys.e, Keys.cmd)
+      key(Keys.e, CMD)
       @test e.buf.view == :text
       @test K.pdf_text(e.buf) == true
       @test !K.readonly(e.buf)
@@ -579,7 +584,7 @@ end
       @test read(lvl_path) == raw_before
 
       # Step back up to :file via ⌘E -> syncs edits into PDFEditorView + dirty_field_ids
-      key(Keys.e, Keys.cmd)
+      key(Keys.e, CMD)
       @test e.buf.view == :file
       fn_f = only(filter(f -> f.name == "full_name", v.state.doc.fields))
       ag_f = only(filter(f -> f.name == "agree", v.state.doc.fields))
@@ -611,7 +616,7 @@ end
       @test K.readonly(e.buf)
       @test !isempty(e.buf.lines)
 
-      key(Keys.e, Keys.cmd)
+      key(Keys.e, CMD)
       @test e.buf.view == :file
     end
 
@@ -674,6 +679,10 @@ end
 
       # Apple Vision OCR async job via run_ocr_async! + poll_background!
       scan_path = joinpath(tmpdir, "scanned_ocr.pdf")
+      # Where the system can't find words in a picture, this says what it would find in the scan
+      if Pdfium.used() && Engine.FIND_WORDS[] === nothing
+        Engine.FIND_WORDS[] = (pixels, w, h) -> [("SCANNED RECEIPT", 0.12w, 0.18h, 0.55w, 0.035h), ("TOTAL 42.50", 0.12w, 0.27h, 0.38w, 0.035h)]
+      end
       PDFBridge.make_scanned_fixture(scan_path)
       @test isempty(strip(PDFBridge.page_text(scan_path, 1)[1]))
       K.open!(e, scan_path)

@@ -1,9 +1,12 @@
 # Julia bridge to Ladder's native macOS PDFKit + CoreGraphics + Vision helper
 # (`pdf/bridge.swift`). Compiles and caches the Swift helper via `Swift.command`
-# and exposes typed functions operating on `PDFDoc` data structures.
+# and exposes typed functions operating on `PDFDoc` data structures. Windows and
+# Linux have no such helper, so there `pdf/engine.jl` answers the same commands.
 
 @use "../swift" => Swift
 @use "./document" => PDFDoc
+@use "./pdfium" => Pdfium
+@use "./engine" => Engine
 @use "github.com/jkroso/JSON.jl" parse_json write_json
 
 export compile, inspect, page_text, search, select_text,
@@ -26,6 +29,7 @@ command(args::Vector{String}; dir=Swift.programs()) =
 # ---------------------------------------------------------------------------
 
 function _run_bridge(args::Vector{String})
+  Pdfium.used() && return Engine.answer(args)
   cmd = command(args)
   out_io = IOBuffer()
   err_io = IOBuffer()

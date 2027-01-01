@@ -91,6 +91,8 @@ include("extensions.jl")
 @use "../cad/design_view" => DesignViewMod
 @use "../cad/engine" => Engines
 @use "../pdf/view" => PdfViewMod
+@use "../pdf/bridge" => PdfBridgeMod
+@use "../pdf/pdfium" => PdfiumMod
 @use "../term/view" => TermViewMod
 @use "../strokes" => StrokesMod
 @use "../spelling" => SpellingMod
@@ -763,6 +765,24 @@ check_terminal(; shell=false) = begin
   try rm(dir, recursive=true, force=true) catch end
   wrote || error("A shell in a terminal's file wrote nothing")
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
+end
+
+"Check that the app reads a PDF file, draws it, fills in its form and locks it with a password. Windows and Linux do that with a library that comes with the app."
+check_pdf() = begin
+  dir = mktempdir()
+  form, filled = joinpath(dir, "form.pdf"), joinpath(dir, "filled.pdf")
+  PdfBridgeMod.make_test_form(form)
+  doc = PdfBridgeMod.inspect(form)
+  only(filter(f -> f.name == "full_name", doc.fields)).value = "Ada Lovelace"
+  PdfBridgeMod.save_pdf(form, filled, doc; user_password="key")
+  PdfBridgeMod.inspect(filled).locked || error("A PDF file with a password opened without it")
+  again = PdfBridgeMod.inspect(filled; password="key")
+  only(filter(f -> f.name == "full_name", again.fields)).value == "Ada Lovelace" || error("A PDF file doesn't have what was written in its form")
+  PicturesMod.pdf_pages(form) == 2 || error("A PDF file of 2 pages has $(PicturesMod.pdf_pages(form))")
+  drawn = PicturesMod.pdf_part(form, 1, 1.0, 0, 0, 612, 792)
+  (drawn !== nothing && any(c -> c & 0xffffff == 0, drawn)) || error("The app drew no words on the page of a PDF file")
+  try rm(dir, recursive=true, force=true) catch end
+  nothing
 end
 
 "True in an app whose image is a file of its own (APP_FORM=image in bundle.jl), with Julia's own starter beside the app's. Only that app can compile a cache."
@@ -1984,6 +2004,7 @@ scrub_for_image!() = begin
   CadInkMod.__init__()
   scrub_names!(CadViewMod, (:SHOWN_NAMES,))
   PdfViewMod.__init__()
+  PdfiumMod.__init__()
   TermViewMod.__init__()
   StrokesMod.__init__()
   scrub!(SpellingMod.checked)
@@ -2216,6 +2237,7 @@ self_test() = begin
   isempty(readdir(extensions)) || error("Bundled packages leaked into settings/extensions: ", join(readdir(extensions), ", "))
   check_cache(dir) && Core.println(Core.stdout, "The app compiled a cache of a package and loaded it.")
   warm_up()
+  check_pdf()
   check_terminal(shell=true)
   Engines.stop_all!()
   # Last, since a startup page would use the caches of the person's own Ladder from here on

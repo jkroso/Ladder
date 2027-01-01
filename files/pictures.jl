@@ -8,13 +8,17 @@
 #
 # Each gives the key of a picture, to draw with `Image(key)`, or nothing when
 # macOS has no picture for the file. A picture is made once and kept, so it
-# costs nothing to ask for it in every frame. This file only works on macOS.
+# costs nothing to ask for it in every frame.
+#
+# On Windows and Linux, Skia makes the small pictures and PDFium reads the PDF
+# files: see pdf/pdfium.jl.
 
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use Skia
 @use "github.com/jkroso/UI.jl/Interface/Web/svg" => WebSvg
 @use "../shared" working! STARTUP_WAKE
+@use "../pdf/pdfium" => Pdfium
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"
@@ -277,8 +281,9 @@ finder_icon(path::AbstractString, side::Integer=128) = keep(join(("icon", abspat
   made
 end
 
-"How many pages the PDF file at `path` has, or 0 if it isn't a PDF file that macOS can read"
+"How many pages the PDF file at `path` has, or 0 if it isn't a PDF file that Ladder can read"
 pdf_pages(path::AbstractString) = begin
+  Pdfium.used() && return Pdfium.pages(path)
   Sys.isapple() || return 0
   doc = pdf(path)
   doc == C_NULL ? 0 : Int(ccall((:CGPDFDocumentGetNumberOfPages, CoreGraphics), Csize_t, (Object,), doc))
@@ -292,9 +297,9 @@ what's under the picture.
 pdf_page(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false) = begin
   key = clear ? stamp("pdf", path, n, wide, :clear) : stamp("pdf", path, n, wide)
   has_image(key) && return key
-  (key in none || !Sys.isapple() || wide <= 0) && return nothing
+  (key in none || !(Sys.isapple() || Pdfium.used()) || wide <= 0) && return nothing
   raster = try
-    with_pool() do
+    Pdfium.used() ? pdfium_page(path, n, wide, clear) : with_pool() do
       doc = pdf(path)
       found = pdf_box(doc, n)
       found === nothing && return nothing
@@ -337,6 +342,15 @@ pdf_page(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false) = b
   end
   made === nothing && (length(none) >= 10_000 && empty!(none); push!(none, key))
   made
+end
+
+"Can this computer read PDF files? A Mac always can. The others need PDFium's library, which comes with the app."
+reads_pdfs() = Sys.isapple() || Pdfium.available()
+
+"Page `n` of a PDF file as PDFium draws it: its pixels, and how wide and tall they are"
+pdfium_page(path, n, wide, clear; patient::Bool=false) = begin
+  made = Pdfium.draw(path, n, wide; clear, patient)
+  made === nothing ? nothing : (collect(reinterpret(UInt8, made[1])), made[2], made[3])
 end
 
 # The PDF files that a takeoff shows, kept open while they don't change, so that a part of a page is quick to draw.
@@ -395,6 +409,7 @@ end
 
 "How wide and how tall page `n` of the PDF file at `path` is, in points: 72 to an inch of paper. It's nothing when there's no such page."
 pdf_size(path::AbstractString, n::Integer) = begin
+  Pdfium.used() && return Pdfium.size(path, n)
   found = pdf_box(pdf(path), n)
   found === nothing ? nothing : (found[2], found[3])
 end
@@ -406,6 +421,7 @@ or copying rows. Returns `true` on success.
 """
 pdf_part_into!(out::Vector{UInt32}, path::AbstractString, n::Integer, k::Real, x::Real, y::Real, w::Integer, h::Integer)::Bool = begin
   (w > 0 && h > 0 && k > 0 && length(out) >= Int(w) * Int(h)) || return false
+  Pdfium.used() && return Pdfium.draw_part!(out, path, n, k, x, y, w, h)
   found = pdf_box(pdf(path), n)
   found === nothing && return false
   page, pw, ph = found
@@ -611,6 +627,7 @@ like the points of `pdf_size`. A page that's a scan of paper has none. It's
 nothing when there's no such page.
 """
 pdf_lines(path::AbstractString, n::Integer) = begin
+  Pdfium.used() && return Pdfium.lines(path, n)
   found = pdf_box(pdf(path), n)
   found === nothing && return nothing
   page, w, h = found
@@ -858,7 +875,12 @@ end
 
 "Thread-safe off-thread PDF page rasterizer using a local `CGPDFDocument` (never shares `open_pdfs`)."
 raster_pdf_page_bgra(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false)::PicDecodeResult = begin
-  (Sys.isapple() && wide > 0 && isfile(path)) || return nothing
+  (wide > 0 && isfile(path)) || return nothing
+  if Pdfium.used()
+    made = try pdfium_page(path, n, wide, clear; patient=true) catch; nothing end
+    return made === nothing ? nothing : (made..., nothing)
+  end
+  Sys.isapple() || return nothing
   try
     with_pool() do
       doc = ccall((:CGPDFDocumentCreateWithURL, CoreGraphics), Object, (Object,), fileurl(path))

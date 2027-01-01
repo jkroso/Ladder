@@ -14,7 +14,7 @@
 @use "github.com/jkroso/UI.jl" padding background border radius px Box Row Alignment width height SemanticUI describe window_of focus handled hittest rect cursor redraw_in! with_theme theme
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use Colors: @colorant_str, RGBA
-@use "../files/pictures" pdf_page pdf_part
+@use "../files/pictures" pdf_page pdf_part reads_pdfs
 @use "./document" => PDFDoc
 @use "./commands" => PDFCmd
 @use "./bridge" => PDFBridge
@@ -108,8 +108,8 @@ end
 # Predicates & Tree Helpers
 # ---------------------------------------------------------------------------
 
-"True when `b` shows a `.pdf` file at any of its abstraction levels (`:file`, `:text`, `:hex`, `:bits`). macOS draws the pages, so it's false elsewhere."
-pdf_page(b::Buffer) = Sys.isapple() && b.view in FILE_VIEWS && lowercase(splitext(b.path)[2]) == ".pdf" && isfile(b.path)
+"True when `b` shows a `.pdf` file at any of its abstraction levels (`:file`, `:text`, `:hex`, `:bits`). It's false where nothing can draw the pages."
+pdf_page(b::Buffer) = reads_pdfs() && b.view in FILE_VIEWS && lowercase(splitext(b.path)[2]) == ".pdf" && isfile(b.path)
 
 "True when the page of `e` currently shows a `.pdf` file directly in `PDFEditorView`."
 pdf_shown(e) = e.buf.view == :file && hosted(e) === nothing && pdf_page(e.buf)

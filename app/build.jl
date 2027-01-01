@@ -33,6 +33,7 @@ using Kip
 @use "../blocks/map" => Maps
 @use "../web/hiddenpage" => Hidden
 @use "../pdf/bridge" => PDFBridge
+@use "./pdfium" => PdfiumFiles
 @use "../video/build_metal" => MetalBuild
 @use "github.com/jkroso/MiniFB.jl/build_metal" => MiniFBMetalBuild
 
@@ -88,6 +89,8 @@ function build_ladder(; install::Bool=false,
     threads="4,1",
     icon=Facts.ICON_FILE,
     helpers=helpers,
+    # A Mac has a PDF engine of its own
+    parts=Sys.isapple() ? Pair{String,String}[] : PdfiumFiles.app_files(),
     releasing=releasing,
     signer=signer,
     packages=packages,
