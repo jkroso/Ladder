@@ -71,6 +71,10 @@ end
 
 # The packages that wrap native libraries, loaded before UI.jl needs them
 import GLFW, Skia, Fontconfig, ModernGL, Libdl
+# MiniFB asks for these when it first places letters, which is too late while Julia builds an app: see below
+if !Sys.isapple()
+  import HarfBuzz_jll, FriBidi_jll
+end
 
 # While Julia builds an app, packages don't run their __init__ as they load.
 # Julia saves those to run when the app starts. But building the app runs the

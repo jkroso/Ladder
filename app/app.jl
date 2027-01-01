@@ -2079,6 +2079,7 @@ CadViewMod.KEEP_OPEN[] = 0.01
 const FFMPEG = get(ENV, "APP_FFMPEG", "")
 isempty(FFMPEG) || (ENV["UI_FFMPEG"] = FFMPEG)
 try
+  check_letters()
   warm_up()
   warm_up_startup()
   warm_up_features()
