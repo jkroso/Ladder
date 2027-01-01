@@ -8,6 +8,7 @@
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/abstract" skipping
 @use GeometryBasics: Vec2
 @use "./drive" drive
 
@@ -96,6 +97,77 @@ After the columns.
   at(w, spot(e, list, 300, 10)); caret!(e, w, (list, 3))
   shot(w, "columns-three-hover.png")
   close(w)
+end
+
+@testset "an unchanged layout keeps the positions of every column group" begin
+  e, w = window("kept.md", THREE * "\n" * THREE)
+  try
+    geometry() = [(g.block, g.top, g.tall) for g in columns(e).groups]
+    K.layout!(e)
+    kept = K.layout!(e)
+    placed = geometry()
+    @test length(placed) == 2 && placed[2][2] > placed[1][2] > 0px
+    @test K.layout!(e) === kept
+    @test geometry() == placed
+    e.scroll.offset = 80px
+    @test K.layout!(e) === kept && geometry() == placed
+    e.scroll.offset = 0px
+    @test all(c -> K.item(e, c.first).top == columns(e).groups[c.group].top, columns(e).columns)
+    # A forced layout must put each item and group in exactly the same place.
+    delete!(e.flows, (:rich_layout, e.buf.path))
+    fresh = K.layout!(e)
+    @test fresh !== kept && geometry() == placed
+    @test [(i.first, i.last, i.top, i.tall) for i in fresh] == [(i.first, i.last, i.top, i.tall) for i in kept]
+    @test K.layout!(e) === fresh
+    K.layout!(e, 320px)
+    @test isempty(columns(e).groups) && isempty(columns(e).columns)
+    @test K.layout!(e) !== fresh && geometry() == placed
+    e.plain = true
+    e.buf.caret = e.buf.anchor = (placed[1][1] + 1, 0)
+    shown = K.layout!(e)
+    @test first(columns(e).folds)[3]
+    e.buf.caret = e.buf.anchor = (1, 0)
+    @test K.layout!(e) !== shown && !first(columns(e).folds)[3]
+    e.plain = false
+    before = K.layout!(e)
+    row = line(e, "- Second block,")
+    K.edit!(e.buf, (row, 2), (row, 2), repeat("more words ", 60))
+    @test K.layout!(e) !== before && geometry()[2][2] > placed[2][2]
+  finally
+    close(w)
+  end
+end
+
+@testset "scrolling columns agrees with a full redraw" begin
+  e, w = window("scroll.md", repeat(THREE * "\n", 6))
+  saved = skipping[]
+  try
+    e.buf.reading = true
+    frames(w)
+    s = columns(e)
+    @test all(0:length(e.buf.lines)+1) do i
+      k = findfirst(c -> c.first <= i <= c.last, s.columns)
+      K.group_for_line(s, i) === (k === nothing ? nothing : s.groups[s.columns[k].group])
+    end
+    @test all(0:length(e.buf.lines)+1) do i
+      k = findfirst(f -> f[1] <= i <= f[2], s.folds)
+      K.fold_for_line(s, i) === (k === nothing ? nothing : s.folds[k])
+    end
+    for offset in (420px, 1000px, 180px)
+      skipping[] = saved
+      kept = e.layout
+      e.scroll.offset = offset
+      actual = copy(frame(w))
+      @test e.layout === kept
+      skipping[] = false
+      empty!(e.flows)
+      @test actual == frame(w)
+      @test e.layout !== kept
+    end
+  finally
+    skipping[] = saved
+    close(w)
+  end
 end
 
 @testset "a click lands in the column under the mouse" begin

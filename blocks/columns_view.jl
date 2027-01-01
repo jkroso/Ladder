@@ -38,7 +38,7 @@
 export COLUMN_BLOCK, COLUMN_GAP, COLUMN_MARK, PageColumn, ColumnGroup, PageColumns, column_gap,
        column_groups, page_columns!, flat, column_cache, in_column, shifted, column_turn!,
        whole_groups, page_parts, land, ColumnsView, COLUMN_WORDS, html_columns, columns_html,
-       LaidColumns, laid_columns, item_under, line_step, group_for_line
+       LaidColumns, laid_columns, item_under, line_step, group_for_line, fold_for_line
 
 const COLUMN_BLOCK = Columns.COLUMNS   # the language of the block. `COLUMNS` is the columns of a takeoff's table.
 const COLUMN_GAP = 1.6     # the room between two columns, as a part of the size of the page's text
@@ -166,13 +166,28 @@ page_columns!(e) = begin
   kept.found = s
 end
 
+# Folds and columns are disjoint within each list, in source order.
+# Look up the last start before the line and check for a gap after it.
+fold_for_line(s::PageColumns, i::Int) = begin
+  k = searchsortedlast(s.folds, i, by=f -> f isa Int ? f : f[1])
+  k > 0 && i <= s.folds[k][2] ? s.folds[k] : nothing
+end
+
+column_for_line(s::PageColumns, i::Int) = begin
+  k = searchsortedlast(s.columns, i, by=c -> c isa Int ? c : c.first)
+  k > 0 && i <= s.columns[k].last ? s.columns[k] : nothing
+end
+
+group_columns(s::PageColumns, g::Int) =
+  view(s.columns, searchsorted(s.columns, g, by=c -> c isa Int ? c : c.group))
+
 "True when `it`, an item that the layout just made, is of a `columns` block that takes no room: the block, or an empty line after it"
 folded(s::PageColumns, e, it::Item) = begin
-  k = findfirst(f -> f[1] <= it.first <= f[2], s.folds)
-  k === nothing && return false
+  fold = fold_for_line(s, it.first)
+  fold === nothing && return false
   # With the caret in the block, the block is lines of code, which show
   it.content isa Live && return it.content.node isa ColumnsView
-  it.content isa Flow && kinds(e.buf)[it.first].kind == Kind.blank && !s.folds[k][3]
+  it.content isa Flow && kinds(e.buf)[it.first].kind == Kind.blank && !fold[3]
 end
 
 "An item that takes no room, in the place of `it`"
@@ -184,11 +199,7 @@ column_at(e, i::Int) = begin
   s = laid_columns(e)
   # Another page can show before the next layout finds its columns
   (s === nothing || s.busy || s.path != e.buf.path) && return nothing
-  for c in s.columns
-    c.first > i && break
-    i <= c.last && return c
-  end
-  nothing
+  column_for_line(s, i)
 end
 
 "How far the left edge of `it` is from the left edge of the page's text, and how wide it is: its column's, its own when it's wider than the text, or the page's"
@@ -299,10 +310,8 @@ end
 
 "The column group that line `i` belongs to in `s`, or nothing"
 group_for_line(s::PageColumns, i::Int) = begin
-  for c in s.columns
-    c.first <= i <= c.last && return s.groups[c.group]
-  end
-  nothing
+  c = column_for_line(s, i)
+  c === nothing ? nothing : s.groups[c.group]
 end
 
 "How far down the page the lowest of `items` ends. In a group of columns, that's the end of the tallest column."
@@ -353,7 +362,7 @@ item_under(e, dx::px, dy::px) = begin
   end
   g = findfirst(g -> g.top <= dy < g.top + g.tall, s.groups)
   if g !== nothing
-    mine = [c for c in s.columns if c.group == g]
+    mine = group_columns(s, g)
     c = mine[something(findlast(c -> c.left <= dx, mine), 1)]
     lo = searchsortedfirst(items, c.first; by=it -> it isa Item ? it.first : it)
     hi = searchsortedlast(items, c.last; by=it -> it isa Item ? it.first : it)
@@ -462,12 +471,12 @@ vertical(e, by::Int) = begin
     at === nothing || (x = e.goal = cell_origin(it.content, at...)[1] + spot(it.content.flows[at[1]][at[2]], b.caret[2])[2])
     # Out of a column: only the line above the group or the line under it is next, not another column's
     (to === nothing || to.group != from.group) && return p
-    mine = [c for c in s.columns if c.group == from.group]
+    mine = group_columns(s, from.group)
     j = by > 0 ? last(mine).last + 1 : first(mine).first - 1
     return something(land(e, j, by, x, i), b.caret)
   end
   # Into a group: the column that the caret is over
-  mine = [c for c in s.columns if c.group == to.group]
+  mine = group_columns(s, to.group)
   c = mine[something(findlast(c -> c.left <= x, mine), 1)]
   something(land(e, by > 0 ? c.first : c.last, by, x, i), p)
 end

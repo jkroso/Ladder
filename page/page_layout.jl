@@ -189,10 +189,7 @@ end
 in_col_or_fold(columns, i::Int) = begin
   columns === nothing && return false
   columns.now !== nothing && return true
-  for f in columns.folds
-    f[1] <= i <= f[2] && return true
-  end
-  false
+  fold_for_line(columns, i) !== nothing
 end
 
 # Only the active document can reuse its last layout. Keep a weak reference
@@ -349,9 +346,14 @@ build_page_layout(chunks::Vector{PageChunk}, b::Buffer, ks::Vector{Line}, opens,
              b.caret[1], b.anchor[1], picked(b), skey, all_st, full_key)
 end
 
+rich_layout_key(e, b, base, scroll) =
+  (base, b.caret, b.anchor, sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[],
+   block_names_ver(e), PICTURES_EPOCH[], pointed(e), scrub_preview(e), scroll, window_size(e)[2], e.zoom)
+
 "True when an item's layout height depends only on rich_layout_key (no self-resizing interactive widget)."
+reusable_column_item(it::Item) = it.content isa Flow || it.content isa Grid
 reusable_rich_item(it::Item) =
-  it.content isa Flow || it.content isa Sheet || it.content isa Grid ||
+  reusable_column_item(it) || it.content isa Sheet ||
   (it.content isa Live && it.content.node isa ChartView && !it.content.node.sourcing)
 
 reusable_text(e) = begin
@@ -1263,6 +1265,25 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   anchor_first, anchor_old_top = size_changed && b.view in (:markdown, :code, :text) ?
     scroll_anchor(e, prev_layout) : (0, 0px)
   width == e.width || (turn_width!(e.flows, e.width, convert(px, width)::px); e.width = width)
+  rich_base = if b.view == :markdown && hosted(e) === nothing &&
+                 lowered(e) === nothing && alone_lines(e) === nothing && slideshow(e) === nothing &&
+                 isempty(b.others) && end_room(e) == 0px && !Eml.isemail(b.path)
+    text_key(e, b, room)
+  end
+  # The positions of the groups belong to one complete layout. Check
+  # before page_columns! replaces them. Only text and grids qualify, so
+  # scrolling cannot wake a widget or change any of the heights.
+  previous_columns = rich_base === nothing ? nothing : laid_columns(e)
+  if rich_base !== nothing && same_mode && !size_changed && previous_columns !== nothing &&
+     previous_columns.now === nothing && !previous_columns.busy && previous_columns.flows === e.flows
+    saved = get(e.flows, (:rich_layout, b.path), nothing)
+    if saved isa Tuple && length(saved) == 3 && saved[1] === e.layout &&
+       saved[3].value === previous_columns && saved[2] == rich_layout_key(e, b, rich_base, nothing)
+      clear_layout_incomplete!(e)
+      remember_layout!(e, b, width, room)
+      return e.layout
+    end
+  end
   columns = page_columns!(e)   # the blocks that show side by side after a `columns` block, or nothing when the page has none
   # A file that's only shown is one viewer, or lines of text that are laid out once and kept
   if b.view == :file
@@ -1295,20 +1316,15 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     remember_layout!(e, b, width, room)
     return e.layout
   end
-  # Keep dynamic pages on the full path. Scroll, hover and caret blink
-  # don't change the geometry of ordinary text.
-  key = if b.view == :markdown && columns === nothing && hosted(e) === nothing &&
-           lowered(e) === nothing && alone_lines(e) === nothing && slideshow(e) === nothing &&
-           isempty(b.others) && end_room(e) == 0px && !Eml.isemail(b.path)
-    text_key(e, b, room)
-  end
+  # Only the whole layout can be reused across columns. A chunk can end
+  # halfway through a group, before the tallest column is known.
+  key = columns === nothing ? rich_base : nothing
   pc = page_cache(e, b)
   key === nothing || (lst isa LayoutState && lst.buf.value === b) || came_back!(e, b, pc)
   previous = pc.text_region
   pc.text_region = nothing
   n::Int = length(b.lines)
   can_chunk = key !== nothing && n >= PAGE_CHUNK_MIN
-  rich_base = key
   if can_chunk
     prev_pl = pc.chunk_layout
     if prev_pl isa PageLayout && prev_pl === e.layout && prev_pl.all_static && prev_pl.full_key == key
@@ -1326,9 +1342,8 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     key = nothing
   end
-  rich_key = rich_base !== nothing ? (rich_base, b.caret, b.anchor, sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[],
-                                      block_names_ver(e), PICTURES_EPOCH[], pointed(e), scrub_preview(e), e.scroll.offset, window_size(e)[2]) : nothing
-  if rich_key !== nothing && !isempty(e.layout)
+  rich_key = rich_base === nothing ? nothing : rich_layout_key(e, b, rich_base, columns === nothing ? e.scroll.offset : nothing)
+  if columns === nothing && rich_key !== nothing && !isempty(e.layout)
     prev_rich = get(e.flows, (:rich_layout, b.path), nothing)
     if prev_rich isa Tuple && prev_rich[1] === e.layout && prev_rich[2] == rich_key
       clear_layout_incomplete!(e)
@@ -1616,8 +1631,9 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     pc.text_region = TextRegion(key, WeakRef(items), false)
   end
   out_layout = slide_items(e, items)   # while the page shows as slides, only the items of one slide
-  if rich_key !== nothing && out_layout === items && !isempty(items) && all(reusable_rich_item, items)
-    e.flows[(:rich_layout, b.path)] = (out_layout, rich_key)
+  reusable = columns === nothing ? reusable_rich_item : reusable_column_item
+  if rich_key !== nothing && out_layout === items && !isempty(items) && all(reusable, items)
+    e.flows[(:rich_layout, b.path)] = columns === nothing ? (out_layout, rich_key) : (out_layout, rich_key, WeakRef(columns))
   else
     delete!(e.flows, (:rich_layout, b.path))
   end
