@@ -94,6 +94,8 @@ include("extensions.jl")
 @use "../pdf/view" => PdfViewMod
 @use "../pdf/bridge" => PdfBridgeMod
 @use "../pdf/pdfium" => PdfiumMod
+@use "../window/developer" => DeveloperMod
+@use "github.com/jkroso/MiniFB.jl/harfbuzz" => HarfBuzzMod
 @use "../term/view" => TermViewMod
 @use "../strokes" => StrokesMod
 @use "../spelling" => SpellingMod
@@ -655,6 +657,15 @@ warm_up() = begin
     (u.staged === nothing && startswith(Update.says(u), "The download of Ladder 2.0.0 stopped.")) || error("A download with no file didn't fail: ", Update.says(u))
     Update.label(u) == "Get Ladder 2.0.0" || error("The app didn't offer the newer version after its download failed")
     Update.quit!(u) && error("A quit started an update with no new version ready")
+  else
+    # Windows and Linux read the signature of latest.txt before they believe it, and this one has none
+    DeveloperMod.works() || error("The app can't read the certificate that an update must have")
+    write(joinpath(dir, "latest.txt"), "version=2.0.0\n")
+    u = Update.Updater(dir, v"1.0.0", feed=(Sys.iswindows() ? "file:///" : "file://") * replace(joinpath(dir, "latest.txt"), '\\' => '/'), dir=joinpath(dir, "update"), rule=DeveloperMod.TEAM)
+    Update.tick!(u)
+    Update.finish!(u)
+    (u.newest === nothing && occursin("didn't sign", Update.says(u))) || error("The app believed a latest.txt that nobody signed: ", Update.says(u))
+    Update.quit!(u) && error("A quit started an update with no new version ready")
   end
   # An email as it was sent: its HTML laid out as a page, once as a page of today's kind and once as an old one,
   # with the mouse over it, a drag that selects its words, a bigger text size, and its words a level down. It
@@ -766,6 +777,15 @@ check_terminal(; shell=false) = begin
   try rm(dir, recursive=true, force=true) catch end
   wrote || error("A shell in a terminal's file wrote nothing")
   isempty(editors) || error("A window that closed is still in the list of the windows that are open")
+end
+
+"Check that Windows and Linux put letters together as their font says, with the libraries that come with the app"
+check_letters() = begin
+  Sys.isapple() && return
+  HarfBuzzMod.open!() || error("The app didn't find its libraries for placing letters")
+  font = MiniFBSkia.SkiaFont(Sys.iswindows() ? "Arial" : "sans-serif", 40f0)
+  MiniFBSkia.measure_width(font, "AV") > 0 && MiniFBSkia.measure_width(font, "fi") > 0 || error("Letters have no width")
+  nothing
 end
 
 "Check that the app reads a PDF file, draws it, fills in its form and locks it with a password. Windows and Linux do that with a library that comes with the app."
@@ -2006,6 +2026,7 @@ scrub_for_image!() = begin
   scrub_names!(CadViewMod, (:SHOWN_NAMES,))
   PdfViewMod.__init__()
   PdfiumMod.__init__()
+  HarfBuzzMod.__init__()
   TermViewMod.__init__()
   StrokesMod.__init__()
   scrub!(SpellingMod.checked)
@@ -2239,6 +2260,7 @@ self_test() = begin
   check_cache(dir) && Core.println(Core.stdout, "The app compiled a cache of a package and loaded it.")
   warm_up()
   check_pdf()
+  check_letters()
   check_terminal(shell=true)
   Engines.stop_all!()
   # Last, since a startup page would use the caches of the person's own Ladder from here on

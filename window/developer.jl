@@ -169,6 +169,16 @@ from_apple(c::Object, others::Object, team, root::Vector{UInt8}) = begin
   end
 end
 
+"Can this computer read a certificate? The self-test of the app asks, as the library that does it is the app's own."
+works() = begin
+  place = Ref(pointer(APPLE_ROOT))
+  c = ccall((:d2i_X509, libcrypto), Object, (Ptr{Object}, Ref{Ptr{UInt8}}, Clong), C_NULL, place, length(APPLE_ROOT))
+  c == C_NULL && return false
+  mark = has_mark(c, "2.5.29.19")     # that it can give out others
+  ccall((:X509_free, libcrypto), Cvoid, (Object,), c)
+  mark
+end
+
 "The team that a certificate says its owner is: the unit of its organisation"
 team_of(c::Object) = begin
   name = ccall((:X509_get_subject_name, libcrypto), Object, (Object,), c)
