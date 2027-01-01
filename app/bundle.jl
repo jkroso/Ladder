@@ -303,6 +303,7 @@ build_app(; name, program, id, entry, version="1.0", threads=nothing, icon=nothi
     imaged && windows_starter!(contents, program, threads; icon=ico)
     bundle_windows_dlls!(joinpath(contents, "bin"))
     foreach(h -> cp(h, joinpath(contents, "bin", basename(h)); force=true), helpers)
+    write_installer!(contents, name, program)
   else
     imaged && linux_starter!(contents, program, threads)
     bundle_script_engine!(joinpath(contents, "lib", "webkit"))
@@ -446,10 +447,16 @@ bundle_script_engine!(dir) = begin
   nothing
 end
 
-"Write `install.sh` into a Linux app: it puts the app in the person's own folders, with an entry in the desktop's list of apps"
+"""
+Write `install.sh` into a Linux app, or `Install.cmd` into a Windows one: it puts
+the app in the person's own folders, with an entry in the desktop's list of apps
+or in the Start menu.
+"""
 write_installer!(contents, name, program) = begin
-  file = joinpath(contents, "install.sh")
-  write(file, replace(read(joinpath(@__DIR__, "install.sh"), String), "@NAME@" => name, "@PROGRAM@" => program))
+  file, from = Sys.iswindows() ? ("Install.cmd", "install.cmd") : ("install.sh", "install.sh")
+  file = joinpath(contents, file)
+  words = replace(read(joinpath(@__DIR__, from), String), "@NAME@" => name, "@PROGRAM@" => program)
+  write(file, Sys.iswindows() ? replace(words, "\r\n" => "\r\n", "\n" => "\r\n") : words)   # cmd.exe wants both ends of a line
   chmod(file, 0o755)
   nothing
 end
