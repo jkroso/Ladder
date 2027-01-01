@@ -22,7 +22,8 @@
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d || !d.tag_name) return;
-        const zip = (d.assets || []).find((a) => /\.zip$/i.test(a.name));
+        // The Mac's file. The Windows one is a .zip too, called Ladder-Windows-<version>.zip
+        const zip = (d.assets || []).find((a) => /^Ladder-[\d.]+\.zip$/.test(a.name));
         const info = { version: d.tag_name, url: zip ? zip.browser_download_url : d.html_url };
         sessionStorage.setItem(CACHE_KEY, JSON.stringify(info));
         applyRelease(info);
