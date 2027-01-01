@@ -6610,7 +6610,7 @@ onscroll(c::PDFCanvas, e::MouseScroll) = begin
   v = c.of::PDFEditorView
   w = e.window
   dx, dy = num(e.delta[1]), num(e.delta[2])
-  if Keys.cmd in w.keys
+  if (Sys.isapple() ? Keys.cmd : Keys.ctrl) in w.keys
     lx, ly = canvas_local(v, num(w.mouse[1]), num(w.mouse[2]))
     factor = exp(dy / (e.wheel ? 6.0 : 30.0))
     set_zoom!(v, v.effective_scale * factor; anchor=(lx, ly))
