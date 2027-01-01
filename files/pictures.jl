@@ -20,7 +20,8 @@
 @use "../shared" working! STARTUP_WAKE
 @use "../pdf/pdfium" => Pdfium
 @use "./video_picture" video_picture pictures_video
-@use "../image/tiff" istiff tiff_pixels
+@use "../image/tiff" istiff tiff_pixels held turned
+@use "../image/by_ffmpeg" needs_ffmpeg as_png
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const QuickLook = "/System/Library/Frameworks/QuickLook.framework/QuickLook"
@@ -280,7 +281,7 @@ end
 "Can Ladder itself make a small picture of the file at `path`? It can of a picture, of a video and of a PDF file, by the end of the file's name."
 has_small(path::AbstractString) = begin
   ending = lowercase(splitext(path)[2])
-  ending in RASTER_EXTS || pictures_video(path) || ending == ".pdf" && Pdfium.used()
+  ending in RASTER_EXTS || ending in MORE_EXTS || pictures_video(path) || ending == ".pdf" && Pdfium.used()
 end
 
 "The pixels of that picture, no more than `side` wide or tall, how wide and how tall they are, and how big the whole is"
@@ -689,6 +690,7 @@ export picture, natural, thumbnail, pdf_pages, pdf_page, pdf_page_async, pdf_siz
 # --- async off-thread image decoding --------------------------------------------------
 
 const RASTER_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+const MORE_EXTS = (".heic", ".heif", ".tif", ".tiff", ".ico", ".psd")   # that Ladder reads itself on Windows and Linux, and macOS on a Mac
 const PicDecodeResult = Union{Nothing,Tuple{Vector{UInt8},Int,Int,Union{Nothing,NTuple{2,Float64}}}}
 
 struct PicJob
@@ -763,6 +765,7 @@ image_header_size(path::AbstractString)::Union{Nothing,NTuple{2,Int}} = begin
       if n >= 2 && buf[1] == 0xff && buf[2] == 0xd8
         seek(io, 2)
         seg = Vector{UInt8}(undef, 5)
+        way = 0   # how the camera was held, as the first of the parts with a photo's facts says
         for _ in 1:256
           eof(io) && return nothing
           b = read(io, UInt8)
@@ -789,7 +792,12 @@ image_header_size(path::AbstractString)::Union{Nothing,NTuple{2,Int}} = begin
             readbytes!(io, seg, 5) == 5 || return nothing
             h = (Int(seg[2]) << 8) | Int(seg[3])
             w = (Int(seg[4]) << 8) | Int(seg[5])
-            return (w > 0 && h > 0) ? (w, h) : nothing
+            return (w > 0 && h > 0) ? (way >= 5 ? (h, w) : (w, h)) : nothing
+          end
+          if m == 0xe1 && len > 16
+            facts = read(io, len - 2)
+            way == 0 && facts[1:6] == b"Exif\0\0" && (way = held(facts[7:end]))
+            continue
           end
           skip(io, len - 2)
         end
@@ -815,6 +823,8 @@ decode_skia_bgra(path::AbstractString, side::Integer=0)::PicDecodeResult = begin
     found = tiff_pixels(file)
     return found === nothing ? nothing : sized(bgra!(found[1]), found[2], found[3])
   end
+  needs_ffmpeg(file) && (file = as_png(path))
+  isempty(file) && return nothing
   data = GC.@preserve file Skia.sk_data_new_with_copy(pointer(file), Csize_t(length(file)))
   image = Skia.sk_image_new_from_encoded(data)
   Skia.sk_data_unref(data)
@@ -823,7 +833,8 @@ decode_skia_bgra(path::AbstractString, side::Integer=0)::PicDecodeResult = begin
     w, h = Int(Skia.sk_image_get_width(image)), Int(Skia.sk_image_get_height(image))
     (w > 0 && h > 0) || return nothing
     pixels = Vector{UInt8}(undef, 4 * w * h)
-    info = Ref(Skia.sk_image_info_t(C_NULL, Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(w), Int32(h)))
+    # A photo with a colour profile, as a phone's has, comes as the colours of a usual screen
+    info = Ref(Skia.sk_image_info_t(Skia.sk_colorspace_new_srgb(), Skia.SK_COLOR_TYPE_BGRA_8888, Skia.SK_ALPHA_TYPE_PREMUL, Int32(w), Int32(h)))
     # Skia reads the file's pixels here, straight to ours
     ok = GC.@preserve info pixels Skia.sk_image_read_pixels(image, pointer_from_objref(info), pointer(pixels), Csize_t(4 * w), Cint(0), Cint(0),
                                                             Skia.SK_IMAGE_CACHING_HINT_DISALLOW)
@@ -891,17 +902,18 @@ decode_imageio_bgra(path::AbstractString, side::Integer=1600; is_mac::Bool=false
           orig_w = Int(ccall((:CGImageGetWidth, CoreGraphics), Csize_t, (Object,), img))
           orig_h = Int(ccall((:CGImageGetHeight, CoreGraphics), Csize_t, (Object,), img))
           (orig_w > 0 && orig_h > 0) || return nothing
+          way = held_as(src)   # these are the pixels of a photo as the camera was held
           if is_mac && side > 0 && max(orig_w, orig_h) > side
             k = side / max(orig_w, orig_h)
             tw = max(1, round(Int, orig_w * k))
             th = max(1, round(Int, orig_h * k))
             raster = cgimage_to_bgra(img, tw, th)
             raster === nothing && return nothing
-            (raster[1], raster[2], raster[3], (Float64(orig_w), Float64(orig_h)))
+            (turned(raster..., way)..., way >= 5 ? (Float64(orig_h), Float64(orig_w)) : (Float64(orig_w), Float64(orig_h)))
           else
             raster = cgimage_to_bgra(img)
             raster === nothing && return nothing
-            (raster[1], raster[2], raster[3], nothing)
+            (turned(raster..., way)..., nothing)
           end
         finally
           release(img)
@@ -913,6 +925,16 @@ decode_imageio_bgra(path::AbstractString, side::Integer=1600; is_mac::Bool=false
   catch
     nothing
   end
+end
+
+"How the camera was held for the first picture of a macOS image source, from 1, which is the right way up, to 8"
+held_as(src::Object) = begin
+  facts = ccall((:CGImageSourceCopyPropertiesAtIndex, ImageIO), Object, (Object, Csize_t, Object), src, 0, C_NULL)
+  facts == C_NULL && return 1
+  found = msg(facts, "objectForKey:", nsstring("Orientation"))
+  way = found == C_NULL ? 1 : Int(ccall((:objc_msgSend, libobjc), Int, (Object, Object), found, sel("integerValue")))
+  release(facts)
+  way in 1:8 ? way : 1
 end
 
 "Image cache key matching synchronous `picture_key(path)` (`abspath(path)` for standard rasters, stamped key for macOS pictures)."

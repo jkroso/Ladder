@@ -3,6 +3,8 @@
 #
 #     istiff(bytes)        # true when the bytes are those of a TIFF file
 #     tiff_pixels(bytes)   # (RGBA bytes, wide, tall) of its first picture, or nothing when it's of a kind that this can't read
+#     held(facts)          # how a camera was held, from the facts that a photo keeps, from 1 to 8
+#     turned(pixels, wide, tall, way)   # the picture the right way up
 #
 # It reads what scanners, cameras and picture editors write: black and white,
 # grey, a palette, RGB and CMYK, with 1 to 16 bits for each colour, in strips or
@@ -11,7 +13,7 @@
 
 @use Zlib_jll
 
-export istiff, tiff_pixels
+export istiff, tiff_pixels, held, turned
 
 const MOST = 400_000_000   # pixels. A file that says more is broken.
 
@@ -73,6 +75,16 @@ read_tiff(b, little) = begin
     fill_in!(all, data, row, x0, y0, min(w, wide - x0), min(rows, tall - y0), together, plane, bits, little, inks == 3)
   end
   turned(colours(all, inks, bits, get(t, 320, Int[]), one(338, 0)), wide, tall, one(274, 1))
+end
+
+"""
+How the camera was held for a photo, from 1, which is the right way up, to 8.
+`facts` is what a JPEG or a HEIC file keeps of it (its EXIF data), which are
+written as the head of a TIFF file is.
+"""
+held(facts::AbstractVector{UInt8}) = begin
+  way = istiff(facts) ? (try get(tags(facts, facts[1] == UInt8('I')), 274, [1]) catch; [1] end) : [1]
+  length(way) == 1 && way[1] in 1:8 ? way[1] : 1
 end
 
 "The bytes of a strip, `size` of them"

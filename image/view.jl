@@ -764,6 +764,13 @@ function save_flattened!(v::ImageView)::Bool
   v.save_prompt = false
   ext = lstrip(lowercase(splitext(v.path)[2]), '.')
   fmt = ext in ("png", "jpg", "jpeg", "webp", "heic", "heif", "tif", "tiff", "bmp") ? ext : "png"
+  if fmt in ("heic", "heif") && !Sys.isapple()   # the photo stays as it was, and the picture goes in a file of another kind
+    v.export_format = "jpg"
+    v.export_path = _default_export_path(v, "jpg")
+    v.export_open = true
+    toast!(v, "Ladder writes $(uppercase(fmt)) files only on a Mac. Export the picture as another kind.")
+    return false
+  end
   Render.export_art(doc.art, v.path; format=fmt, quality=92, base_dir=base_dir(v), image_cache=v.img_cache)
   ImageIO.clear!(v.img_cache)
   _free_cached_images!(v)

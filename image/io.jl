@@ -7,6 +7,8 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../pasteboard" => Pasteboard
 @use "./tiff" istiff tiff_pixels
+@use "./by_ffmpeg" needs_ffmpeg as_png
+@use "./write" tiff_file bmp_file
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const ImageIO = "/System/Library/Frameworks/ImageIO.framework/ImageIO"
@@ -20,7 +22,8 @@ const SUPPORTED_READ_EXTS = (
   ".heic", ".heif", ".tif", ".tiff", ".svg", ".ico", ".icns", ".psd",
 )
 
-const EXPORT_FORMATS = ("png", "jpg", "webp", "heic", "tiff")
+# Only macOS writes HEIC files
+const EXPORT_FORMATS = Sys.isapple() ? ("png", "jpg", "webp", "heic", "tiff") : ("png", "jpg", "webp", "tiff", "bmp")
 
 _cf_release(o::ObjPtr) = (o == C_NULL || ccall((:CFRelease, CoreFoundation), Cvoid, (ObjPtr,), o); nothing)
 
@@ -347,6 +350,7 @@ function decode_image_file(path::AbstractString)::Ptr{Skia.sk_image_t}
   end
 
   raw = try read(p) catch; UInt8[] end
+  !Sys.isapple() && needs_ffmpeg(raw) && (raw = try as_png(p) catch; UInt8[] end)
   img = decode_skia_bytes(raw)
   img != C_NULL && return img
 
@@ -508,10 +512,19 @@ function _encode_via_macos(png_bytes::Vector{UInt8}, uti::AbstractString; qualit
   end
 end
 
-"Encode a `Ptr{Skia.sk_image_t}` into bytes for `format` (`png`, `jpg`, `webp`, `heic`, `tiff`, `bmp`)."
-function encode_skimage(img::Ptr{Skia.sk_image_t}, format::AbstractString="png";
-                        quality::Integer=90,
-                        ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
+"""
+Encode a `Ptr{Skia.sk_image_t}` into bytes for `format` (`png`, `jpg`, `webp`, `heic`, `tiff`, `bmp`).
+It's an error when nothing comes of it, so that a file is never written over with nothing.
+"""
+function encode_skimage(img::Ptr{Skia.sk_image_t}, format::AbstractString="png"; options...)::Vector{UInt8}
+  out = _encoded(img, format; options...)
+  isempty(out) && error("Ladder couldn't write the picture as $(uppercase(format)).")
+  out
+end
+
+function _encoded(img::Ptr{Skia.sk_image_t}, format::AbstractString;
+                  quality::Integer=90,
+                  ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
   img == C_NULL && error("Cannot encode null SkImage.")
   fmt = lstrip(lowercase(strip(String(format))), '.')
   q = clamp(Int(quality), 1, 100)
@@ -525,13 +538,15 @@ function encode_skimage(img::Ptr{Skia.sk_image_t}, format::AbstractString="png";
     png = _skdata_to_bytes(Skia.sk_encode_png(ctx, img, Int32(1)))
     out = _encode_via_macos(png, "public.heic"; quality=q)
     !isempty(out) && return out
-    error("macOS HEIC encoding is unavailable on this machine.")
-  elseif fmt == "tif" || fmt == "tiff"
+    error(Sys.isapple() ? "macOS HEIC encoding is unavailable on this machine." : "Ladder writes HEIC files only on a Mac.")
+  elseif fmt in ("tif", "tiff", "bmp")
     png = _skdata_to_bytes(Skia.sk_encode_png(ctx, img, Int32(1)))
-    return _encode_via_macos(png, "public.tiff"; quality=q)
-  elseif fmt == "bmp"
-    png = _skdata_to_bytes(Skia.sk_encode_png(ctx, img, Int32(1)))
-    return _encode_via_macos(png, "com.microsoft.bmp"; quality=q)
+    Sys.isapple() && return _encode_via_macos(png, fmt == "bmp" ? "com.microsoft.bmp" : "public.tiff"; quality=q)
+    isempty(png) && return png
+    # The picture can be on the graphics card, and the one that's read back isn't
+    flat = decode_skia_bytes(png)
+    pixels, w, h = try read_rgba_bytes(flat) finally flat == C_NULL || Skia.sk_image_unref(flat) end
+    return isempty(pixels) ? pixels : (fmt == "bmp" ? bmp_file : tiff_file)(pixels, w, h)
   else
     error("Unsupported export format '$format' (supported: png, jpg, webp, heic, tiff, bmp).")
   end
