@@ -9,7 +9,6 @@
 @use "./fill_view" exports...
 @use "../files/file_view" exports...
 @use "../blocks/check_view" exports...
-@use "../page/slides_view" exports...
 @use "../page/cover_view" exports...
 @use "../folders/blog_page" exports...
 @use "../folders/git_page" exports...
@@ -75,7 +74,7 @@ fast_bread_crumb_default(e, @nospecialize(wo)) =
 inputs(t::TopBar) = begin
   e = editor(t)
   haskey(e.nodes, :renamer) && ended_rename!(e)
-  (agent_shows(e) || bar_inks(e) != (nothing, nothing, nothing) || slideshow(e) !== nothing || as_app(e) ||
+  (agent_shows(e) || bar_inks(e) != (nothing, nothing, nothing) || as_app(e) ||
    sliding(e) || right_sliding(e) || clearing(e) || bar_sliding(e) || title_ring_active(e) ||
    filled(e) || lowered(e) !== nothing || zooming(e) !== nothing ||
    page_object(e) !== nothing || length(BAR_PARTS) != STD_BAR_PARTS[] || in_browser(e.buf.path) || own_side_menu(e) ||
@@ -120,8 +119,8 @@ card runs up to the window's top, the TopBar is only the left end.
 """
 bar_row(t::Union{TopBar,BarEnd}, inks=(nothing, nothing, nothing); part::Symbol=:all) = begin
   e = editor(t)
-  # While the page shows as slides or as an app, the bar is empty. It's still what you drag to move the window.
-  (slideshow(e) === nothing && !as_app(e)) || return part == :right ? Box() : Row(width(grow=grow), height(bar_height(e)), name="TopBar", offset_y=bar_top(e))
+  # While the page shows as an app, the bar is empty. It's still what you drag to move the window.
+  as_app(e) && return part == :right ? Box() : Row(width(grow=grow), height(bar_height(e)), name="TopBar", offset_y=bar_top(e))
   b = e.buf
   # The buttons that code from the startup page adds for the page that shows, like the ones that answer an email,
   # and the ones of a page of a blog, which publish it

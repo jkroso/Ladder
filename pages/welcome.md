@@ -1904,12 +1904,6 @@ A `view` block shows the last lines of a terminal's file. It starts no shell:
 session.vt
 ```
 
-## Slides
-
-Press ⌃⌘⇧P to show this page as slides, for when you show a plan to someone. The window shows one part of the page at a time, with bigger text and nothing else of the app. A slide starts at each heading of level 1 or 2. A line across the page, which you write as `---`, starts one too. A right-click on the page has Show as Slides in its menu too.
-
-Press → or Space to go to the next slide, and ← to go back. A click on the right half of the window goes on, and a click on the left half goes back. A click still ticks a to-do item and opens a link. Press esc to see the page again.
-
 ## A page as an app
 
 The command Show As App opens the page in a window that has only the page: no sidebar, no caret, and nothing in the top bar. Drag the top bar to move the window. The blocks work as they do here, and what a block changes is saved at once. So a page with a board, a chart or a few sliders is a small tool that you leave open. Run the command in that window to change the page again.

@@ -12,7 +12,7 @@
 #   - Cut, Copy, Paste and Select All
 #   - Ask, Add Comment, the look of the words that are selected, and Turn Into
 #   - moving and copying the block, and Insert
-#   - Find, Export as HTML and Show as Slides
+#   - Find and Export as HTML
 #   - deleting the block
 #
 # page_menu.jl puts the caret where the click was before it asks for these.
@@ -569,7 +569,7 @@ object_menu(e, w, it, spell) = begin
   whole = Any[]
   if hosted(e) === nothing
     push!(whole, item("Find…", :find))
-    page && !readonly(b) && append!(whole, (item("Export as HTML…", :export), item("Show as Slides")))
+    page && !readonly(b) && push!(whole, item("Export as HTML…", :export))
   end
   menu_groups(spell, run_groups(e, w)..., made..., block..., edits, about, place, whole, gone)
 end

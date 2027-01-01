@@ -21,7 +21,6 @@
 @use "./schedule_view" exports...
 @use "./calendar_view" exports...
 @use "./gallery_view" exports...
-@use "../page/slides_view" exports...
 @use "../page/page_extras" exports...
 
 export COMMIT_LINES, DAY_BLOCK, DAY_KNOB, DAY_PAD, DAY_TRACK, DayTrack, DayView, HISTORY_FRESH,
@@ -434,7 +433,7 @@ const LATER_VEIL = 0.62
 "Make each line of text that wasn't on the page on its day fainter, and draw a grey bar in the margin beside it. The text is drawn already."
 veil_later(ctx, e, ui) = begin
   then = page_then(e)
-  (then === nothing || slideshow(e) !== nothing) && return
+  then === nothing && return
   left = ui.left + sideways(e)
   n = length(then.later)
   for it in e.layout[e.shown]

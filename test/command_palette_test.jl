@@ -869,7 +869,7 @@ end
 @testset "the kind of page says which commands have a use" begin
   e, w = window("# Plans\n\nSome words.\n\n```julia\nx = 1\n```\n")
   open_palette(w)
-  @test all(in(names(e)), ["Bold", "Italic", "Insert", "Export", "Print", "Slides", "Save"]) && !("Comment" in names(e))
+  @test all(in(names(e)), ["Bold", "Italic", "Insert", "Export", "Print", "Save"]) && !("Comment" in names(e))
   # Nothing showed before this page, so there's nothing to go back to. Nothing is found, so there's no next place.
   @test !("Back" in names(e)) && !("Forward" in names(e)) && !("Find Next" in names(e)) && "Find" in names(e)
   key(w, Keys.escape)
@@ -883,7 +883,7 @@ end
   e, w = window("x = 1\ny = 2\n", name="sums.jl")
   open_palette(w)
   @test all(in(names(e)), ["Comment", "Save", "Rename", "Go To"])
-  @test !any(in(names(e)), ["Bold", "Italic", "Insert", "Export", "Print", "Slides"])
+  @test !any(in(names(e)), ["Bold", "Italic", "Insert", "Export", "Print"])
   key(w, Keys.escape)
   close(w)
 end

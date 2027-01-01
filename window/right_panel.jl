@@ -10,7 +10,6 @@
 @use "../page/editing" exports...
 
 @use "./fill_view" filled
-@use "../page/slides_view" slideshow
 @use Colors: RGBA
 @use Skia
 export text_side, shown_text_file, side_of, MAC_BUTTONS_W, RIGHT_W, RIGHT_WIDEST, SIDE_CARD_GAP, side_round, side_look, cleared, clearing, mac_buttons_room, right_part, right_slid,
@@ -38,7 +37,7 @@ const SIDE_CARD_GAP = 5px    # between the panel's card and the window's top, ri
   open::Bool = false                          # whether a panel other than the outline shows, like git's, since its button was clicked
   home::Any = nothing                         # what the panel belonged to in the last frame, like git's panel of a repository: see `right_home`
   view::Any = nothing                         # cached `right_view(e)` for the current frame
-  view_key::Tuple{String,Symbol,Int,Bool,Bool,Bool,Bool,Bool,UInt} = ("", :none, -1, false, false, false, false, false, UInt(0))
+  view_key::Tuple{String,Symbol,Int,Bool,Bool,Bool,Bool,UInt} = ("", :none, -1, false, false, false, false, UInt(0))
   view_valid::Bool = false
 end
 
@@ -200,15 +199,15 @@ no panel: the panel of its kind, like git's beside a repository's files (see
 `text_side`), or else the page's outline, for a page that shows a thing that
 has an outline, even an empty one (see `page_outline`). In agent mode it's
 only the outline. A page of another kind, like a design, has none, so the
-page has the room. Slides have none, and nor has a part of another page or an
+page has the room. A part of another page has none either, and nor has an
 agent's reply, which is in a window's page.
 """
 right_view(e) = begin
-  f, app, nf, ss, h = filled(e), as_app(e), nofile(e), slideshow(e) !== nothing, hosted(e) !== nothing
-  (f || app || nf || ss || h) && return nothing
+  f, app, nf, h = filled(e), as_app(e), nofile(e), hosted(e) !== nothing
+  (f || app || nf || h) && return nothing
   s = state_of(e, RightSlide)
   b = e.buf
-  key = (b.path, b.view, b.version, agent_shows(e), f, app, ss, h, Base.get_world_counter())
+  key = (b.path, b.view, b.version, agent_shows(e), f, app, h, Base.get_world_counter())
   s.view_valid && s.view_key == key && return s.view
   o = page_object(e)
   own = agent_shows(e) || o === nothing ? nothing : fast_page_side(e, o)

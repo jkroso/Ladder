@@ -7,7 +7,6 @@
 @use "../blocks/columns" => Columns
 @use "../base" exports...
 @use "../blocks/columns_view" item_under column_groups
-@use "./slides_view" slideshow
 
 export PageBand, page_band, takes_band, start_band!, band_move!, end_band!, stop_band!, band_box, band_lines,
        block_places, fill_blocks, draw_band, moves_blocks, BLOCK_OUT, on_text
@@ -39,8 +38,8 @@ export PageBand, page_band, takes_band, start_band!, band_move!, end_band!, stop
 #
 # A click in the margin with no drag does what it did before: the caret goes
 # to the nearest place in the text. The front matter and a `columns` block
-# are never selected this way. A page that shows as slides, a page that you
-# can't change and a file of code have no such drag.
+# are never selected this way. A page that you can't change and a file of code
+# have no such drag.
 
 "How far the colour behind a selected block goes past the block at each side, in px"
 const BLOCK_OUT = 8.0
@@ -66,8 +65,8 @@ end
 
 page_band(e) = state_of(e, PageBand)
 
-"True when a drag in the margin of the page of `e` selects blocks: in a page of Markdown that shows as rich text, and not as slides or as one of its parts"
-takes_band(e) = (b = e.buf; b.view == :markdown && rich(b) && !b.fixed && !isempty(e.layout) && slideshow(e) === nothing && lowered(e) === nothing)
+"True when a drag in the margin of the page of `e` selects blocks: in a page of Markdown that shows as rich text, and not as one of its parts"
+takes_band(e) = (b = e.buf; b.view == :markdown && rich(b) && !b.fixed && !isempty(e.layout) && lowered(e) === nothing)
 
 "True when `pos`, a place in the window, is on the text of the page of `e`, or on a table or another part that's wider than the text"
 on_text(e, pos) = begin

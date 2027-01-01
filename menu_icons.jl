@@ -138,7 +138,6 @@ const MENU_ICONS = Dict{String,Vector{Layer}}(
   "levels" => icon(stroke(:ink, "M6.5 1.5 V22.5 M17.5 1.5 V22.5", 2), stroke(:blue, "M6.5 5.5 H17.5 M6.5 10 H17.5 M6.5 14.5 H17.5 M6.5 19 H17.5", 1.7)),
   "fill" => icon(stroke(:ink, "M9 3.5 H3.5 V9 M15 20.5 H20.5 V15", 1.5), stroke(:blue, "M13.5 10.5 L20.5 3.5 M15 3.5 H20.5 V9 M10.5 13.5 L3.5 20.5 M3.5 15 V20.5 H9", 1.9)),
   "wide" => icon(shape(:pale, "M6.5 4 H17.5 V20 H6.5 Z"), stroke(:blue, "M1.5 12 H22.5 M4.5 9 L1.5 12 L4.5 15 M19.5 9 L22.5 12 L19.5 15", 1.8)),
-  "slides" => icon(shape(:sky, "M2.5 4 H21.5 V15.5 H2.5 Z"), stroke(:ink, "M1.5 3.5 H22.5", 2.2), stroke(:ink, "M12 15.5 V18 M7.5 22 L12 17.5 L16.5 22", 1.6), stroke(:blue, "M6.5 8.5 H14 M6.5 11.8 H11")),
   "chart" => icon(shape(:pale, "M4.5 12 H8.8 V20 H4.5 Z", 1), shape(:blue, "M10.2 6 H14.5 V20 H10.2 Z", 1), shape(:mint, "M15.9 9 H20.2 V20 H15.9 Z", 1), stroke(:ink, "M2 20.5 H22", 1.7)),
   "picture" => icon(shape(:sky, "M2.5 4 H21.5 V20 H2.5 Z"), area(:amber, ring(7.5, 8.8, 2)), area(:green, "M3.2 19.3 L9.5 12 L13 16 L16 13 L20.8 19.3 Z"), stroke(:ink, "M2.5 4 H21.5 V20 H2.5 Z", 1.4)),
   "video" => icon(shape(:deep, "M2.5 4 H21.5 V20 H2.5 Z"), area(:lit, "M9.5 8 L16 12 L9.5 16 Z"), stroke(:lit, "M5 6.5 V7.5 M5 11.5 V12.5 M5 16.5 V17.5 M19 6.5 V7.5 M19 11.5 V12.5 M19 16.5 V17.5", 1.6)),

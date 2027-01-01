@@ -33,7 +33,6 @@ end
 @use "../files/long_file" exports...
 @use "../blocks/schedule_view" exports...
 @use "../blocks/timelog_view" exports...
-@use "../page/slides_view" exports...
 @use "../code/run_code" exports...
 @use "../code/module_view" exports...
 @use "../code/code_names" exports...
@@ -860,7 +859,6 @@ const COMMAND_GROUPS = with_added([
     Command(:forward, "Go forward again, to the line or the file that you went back from", :window, "cmd+opt+right", (e, w, _) -> go_forward!(e)),
     Command(:print, "Print the page, or the drawing that shows", :window, "cmd+p", (e, w, _) -> print!(e, w)),
     Command(:export, "Export the page as HTML", :window, "cmd+shift+e", (e, w, _) -> export_html!(e, w)),
-    Command(:slides, "Show the page as slides, or as a page again", :window, "ctrl+cmd+shift+p", (e, w, _) -> slides!(e)),
     Command(:close, "Close the file, or the window when it shows no file", :window, "cmd+w", (e, w, _) -> close_file_or_window!(e, w)),
     # On a Mac, it's in the menu of the app
     (Sys.isapple() ? () : (Command(:quit, "Quit Ladder", :window, "cmd+q", (e, w, _) -> close_windows!()),))...,
@@ -963,7 +961,7 @@ ones in the bundle called Ladder, with the shortcuts it gives them.
 """
 const BUNDLES = [
   "Ladder" => Pair{Symbol,String}[],
-  # ⌘P prints in every bundle, as in every Mac app. The slides' key, ⌃⌘⇧P, is free in every bundle.
+  # ⌘P prints in every bundle, as in every Mac app.
   "VS Code" => [
     :back => "ctrl+minus", :forward => "ctrl+shift+minus",
     :line_up => "opt+up", :line_down => "opt+down", :duplicate_line => "opt+shift+down, opt+shift+up",
@@ -1351,7 +1349,6 @@ onkey(e::Editor, ev::Union{KeyPress{Keys.mouse_left},KeyPress{Keys.mouse_right},
   g === nothing || (g.table.pick = nothing)
   # While a picture or a model fills the window, a click on it isn't the page's. A right-click shows the menu of what fills it.
   zooming(e) === nothing || e.popup != :none || ev isa KeyPress{Keys.mouse_right} || return
-  slideshow(e) === nothing || return   # nor has a right-click on a slide
   ev isa KeyPress{Keys.mouse_right} && return context_menu!(e, ev.window)
   nothing
 end
@@ -1423,8 +1420,6 @@ key_does!(e::Editor, w, K, @nospecialize(command), select) = begin
   zoomed === nothing || e.popup != :none || zoom_key!(zoomed, K, w, command) !== handled || return
   # The picture, the PDF file or the video that covers a file's own page takes the keys that are its own
   zoomed === nothing && e.popup == :none && file_key!(e, K, w, command) === handled && return
-  # While the page shows as slides, the keys go from one slide to another. Esc shows the page again.
-  slideshow(e) === nothing || slide_key!(e, K, w, command) !== handled || return
   shift = only_held(w, Keys.shft)
   b = e.buf
   # While a part of a live block has the keyboard, the keys are its own and don't change the text.

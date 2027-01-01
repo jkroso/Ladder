@@ -223,9 +223,6 @@
 #     characters, and how long it takes to read.
 #   - ⌘+ and ⌘- change the text size by a pixel. ⌘0 puts it back.
 #   - ⌘P prints the page, or saves it as a PDF. ⌘⇧E saves it as a page of HTML.
-#   - ⌃⌘⇧P shows the page as slides, one at a time, for when you show a plan to
-#     someone. A slide starts at each heading of level 1 or 2, and at each line
-#     across the page. → and ← go on and back, and esc shows the page again.
 #   - ⌘, opens the settings in a tab of the window, where you choose the
 #     colours, the font and its weight, the text size and the width of the
 #     page, and which kinds of notification show and their sounds. A button there makes
@@ -408,7 +405,6 @@
 @use "./files/remote" => Remote
 @use "./code/guard" => Guard
 Guard.LADDER[] = @__MODULE__
-@use "./page/slides" => Slides
 @use "./folders/desktop" => Desks
 @use "./term/view" => Terms
 @use "./folders/git" => Git
@@ -504,7 +500,6 @@ const icon_cache = (p = IconCacheProxy(ui_icon_cache); ICON_CACHE_PROXY[] = p; p
 @use "./term/terminal_view" exports...
 @use "./blocks/view_block" exports...
 @use "./blocks/result_block" exports...
-@use "./page/slides_view" exports...
 @use "./page/cover_view" exports...
 @use "./files/email_view" exports...
 @use "./files/email_head" exports...

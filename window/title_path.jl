@@ -18,7 +18,6 @@
 @use "../blocks/takeoff_view" exports...
 @use "./fill_view" exports...
 @use "../blocks/view_block" exports...
-@use "../page/slides_view" exports...
 @use "../page/page_extras" exports...
 @use "../code/levels_view" exports...
 @use "../agent/window" exports...
@@ -527,7 +526,7 @@ title_trail!(e, t) = begin
   searching = any(p -> p.key == TS_KEY, popups(w))
   listing = searching || any(p -> p.content isa FolderList, popups(w))
   # A pinned path shows while the bar shows the file's name, with the mouse anywhere
-  pinned = trail_pinned(e) && slideshow(e) === nothing && !as_app(e) && !screening(e)
+  pinned = trail_pinned(e) && !as_app(e) && !screening(e)
   # ⌘F asked for the search, which opens once the path is in place
   asked = search_asked(e)
   if !((ishovered(t) || listing || pinned || asked) && trail_can_show(e))
@@ -644,9 +643,9 @@ end
 describe(v::TitleTrail) = with_colours(() -> trail_view(v), bar_inks(editor(v))[2])
 
 trail_view(v::TitleTrail) = begin
-  # The path goes when the bar stops showing the file's name: as slides, as an app, or under a video that fills the screen
+  # The path goes when the bar stops showing the file's name: as an app, or under a video that fills the screen
   e = editor(v)
-  (slideshow(e) !== nothing || as_app(e) || screening(e) || nofile(e)) && (w = window_of(v); w === nothing || close_popup!(w, :title_trail))
+  (as_app(e) || screening(e) || nofile(e)) && (w = window_of(v); w === nothing || close_popup!(w, :title_trail))
   arrow() = Box(width(TT_ARROW), height(grow=grow), Alignment.Center, justify=Alignment.Center,
                 Icon("chevron-right", size=8px, color=colours.faint))
   parts = Any[]
@@ -1390,7 +1389,7 @@ find!(e, w=window_of(e)) = begin
     focus(f)
     return nothing
   end
-  (searchable(e) && trail_can_show(e) && slideshow(e) === nothing && !as_app(e) && !screening(e)) || return open_find!(e)
+  (searchable(e) && trail_can_show(e) && !as_app(e) && !screening(e)) || return open_find!(e)
   b = e.buf
   lo, hi = selection(b)
   state_of(e, SearchAsked).words = selecting(b) && lo[1] == hi[1] ? rest(head(b.lines[lo[1]], hi[2]), lo[2]) : ""

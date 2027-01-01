@@ -186,7 +186,7 @@ onkey(s::PanelSheet, ::KeyPress) = s.took ? (s.took = false; mend!(s); handled) 
 focus(s::PanelSheet) = focus(s.sub)
 
 "The commands of a page that a sheet in a panel has no use for: they go on to the panel, the page and the window"
-const NOT_IN_SHEET_FIELD = (:commands, :find, :find_next, :find_last, :plain, :slides, :forward, :bold, :italic, :add_comment)
+const NOT_IN_SHEET_FIELD = (:commands, :find, :find_next, :find_last, :plain, :forward, :bold, :italic, :add_comment)
 
 owner_key!(s::PanelSheet, e, w, K, command, select) = begin
   done = sheet_field_key(s, e, w, K, command)

@@ -364,7 +364,7 @@ owner_key!(f::PDFFieldEditor, sub, w, K, command, select) = begin
     f.took = false
     return nothing
   end
-  if command_kind(command) == :window || command in (:commands, :find, :find_next, :find_last, :plain, :slides, :forward)
+  if command_kind(command) == :window || command in (:commands, :find, :find_next, :find_last, :plain, :forward)
     f.took = false
     return nothing
   end

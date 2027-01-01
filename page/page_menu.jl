@@ -24,7 +24,6 @@
 @use "../blocks/result_block" exports...
 @use "../blocks/shop_drawing" exports...
 @use "../blocks/render_view" exports...
-@use "./slides_view" exports...
 @use "../files/email_view" exports...
 @use "../files/media_view" exports...
 @use "./page_extras" exports...
@@ -90,7 +89,7 @@ const INSERTS = [
 # The items of the menu that are about the whole page, or that put a block in it. `page_act!` does what each one says.
 # Ask Agent… shows with the name of the agent that it asks, like "Ask Claude…".
 const PAGE_MENU = ["Ask Agent…", "-", "Cut", "Copy", "Paste", "-", "Select All", "-", "Find…", "Export as HTML…", "-",
-                   "Insert" => [x isa String ? x : x[1] for x in INSERTS], "-", "Show as Slides"]
+                   "Insert" => [x isa String ? x : x[1] for x in INSERTS]]
 
 cut!(e) = begin
   run = picked(e.buf)
@@ -202,8 +201,6 @@ page_act!(e, i::Int, j::Int=0) = begin
   elseif name == "Export as HTML…"
     w = window_of(e)
     w === nothing || export_html!(e, w)
-  elseif name == "Show as Slides"
-    show_slides!(e)
   elseif name == "Insert" && j in eachindex(INSERTS) && INSERTS[j] isa Tuple
     block = INSERTS[j][1]
     block == "Front Matter" ? add_front_matter!(e) : block == "Recording" ? add_recording!(e) : add_block!(e, INSERTS[j][2], INSERTS[j][3])
@@ -248,8 +245,7 @@ table. Its words are no page of their own.
 is_field_text(e) = owner_of(e) !== nothing && hosted(e) === nothing
 
 # A field's menu has the items of the page's menu that work on its text. What's in a field is no page, so it has
-# nothing to find, to export, to insert into or to show as slides, and the words that you type to an agent are
-# already for the agent.
+# nothing to find, to export or to insert into, and the words that you type to an agent are already for the agent.
 const FIELD_MENU = ["Cut", "Copy", "Paste", "-", "Select All"]
 
 """

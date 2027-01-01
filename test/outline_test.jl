@@ -416,11 +416,4 @@ end
   K.open!(e, page); frames()
 end
 
-@testset "Slides have no outline" begin
-  K.slides!(e); frames()
-  @test K.slideshow(e) !== nothing && K.right_view(e) === nothing
-  K.slides!(e); frames()
-  @test K.slideshow(e) === nothing && K.right_view(e) isa K.OutlinePane
-end
-
 close(w)

@@ -35,7 +35,6 @@
 @use "../blocks/live_view" exports...
 @use "../blocks/schedule_view" exports...
 @use "../blocks/timelog_view" exports...
-@use "./slides_view" exports...
 @use "../agent/page" marking
 @use "../files/media_view" table_html
 @use "./page_async" with_sync_page
@@ -559,8 +558,7 @@ misspellings(e, i) = begin
   b = e.buf
   text, line = b.lines[i], kinds(b)[i]
   # A page that's never changed is somebody's words as they wrote them, so its spelling isn't marked
-  # ... and a slide is for someone to read, so nor is its spelling
-  (e.spelling && !b.fixed && slideshow(e) === nothing && line.kind in CHECKED) || return NO_MISSPELLINGS
+  (e.spelling && !b.fixed && line.kind in CHECKED) || return NO_MISSPELLINGS
   sp = page_cache(e, b).spelling
   length(sp) >= 2048 && empty!(sp)
   get!(sp, (text, line.prefix)) do
@@ -619,7 +617,7 @@ annotate(ctx, e, ui) = begin
   win = window_of(e)
   budget = win !== nothing && isopen(win) ? SPELL_FRAME_BUDGET : typemax(Int)
   more_spell = false
-  check_spell = e.spelling && !b.fixed && slideshow(e) === nothing
+  check_spell = e.spelling && !b.fixed
   sp = check_spell ? page_cache(e, b).spelling : nothing
   ks = check_spell ? kinds(b) : nothing
   clip_ref = Ref{Skia.sk_rect_t}()
@@ -728,7 +726,7 @@ end
 "True when the page shows comments in the margin: a page of Markdown, as rich text, with a comment in it"
 has_comments(e) = begin
   b = e.buf
-  (b.view == :markdown && !numbered(b) && wraps(e) && slideshow(e) === nothing && lowered(e) === nothing && hosted(e) === nothing) || return false
+  (b.view == :markdown && !numbered(b) && wraps(e) && lowered(e) === nothing && hosted(e) === nothing) || return false
   cs = state_of(e, CommentsSeen)
   seen = cs.seen
   cs.buf === b && seen !== nothing && seen[1] == b.path && seen[2] == b.version && return seen[3]
@@ -1242,7 +1240,7 @@ end
 """
 The diagram that `code` describes, as the bytes of a PNG picture, or nothing
 if the code can't be drawn as a diagram. It has the colours of paper, white
-behind black, and `scale` pixels to each px, so it's sharp on a page or a slide.
+behind black, and `scale` pixels to each px, so it's sharp on a page.
 """
 diagram_png(code::AbstractString; language="", scale=2) =
   drawn_diagram((scene, size, w, h) -> scene_png(scene, size, w, h, scale; paper=colours.bg), code; language, palette=PAPER)
@@ -1459,7 +1457,6 @@ end
 
 "Draw a bar in the margin beside each item on screen that shows a line that just changed. The text starts at `left`, and its first line is at `top`."
 draw_fresh(ctx, e, left, top) = begin
-  slideshow(e) === nothing || return   # a slide shows the new text, and no bar beside it
   # The button in the top bar keeps the bars of all the agent's changes on the page. They don't fade.
   kept = marking(e) ? theirs(e) : UnitRange{Int}[]
   runs = isempty(kept) ? fresh(e) : kept

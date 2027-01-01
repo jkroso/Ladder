@@ -7,7 +7,6 @@
 @use "../blocks/sheet" SHEET Given NO_VALUE ident sheetcells parts
 @use "../base" exports...
 @use "../blocks/sheet_view" exports...
-@use "../page/slides_view" exports...
 @use "./code_names" exports...
 @use "./code_nav" exports...
 @use "../page/page_extras" exports...
@@ -44,7 +43,7 @@ and where the line shows its code.
 """
 value_name_at(e, pos) = begin
   b = e.buf
-  (isempty(e.layout) || b.view != :markdown || !runs_sums(e) || slideshow(e) !== nothing) && return nothing
+  (isempty(e.layout) || b.view != :markdown || !runs_sums(e)) && return nothing
   dx, dy = pos[1] - e.origin[1], pos[2] - e.origin[2]
   (dy >= 0px && pos[2] >= above_page(e)) || return nothing
   it = e.layout[item_under(e, dx, dy)]
@@ -317,7 +316,7 @@ there. The page's text is at `ui`.
 """
 mark_clickable(ctx, e, ui) = begin
   w = window_of(e)
-  if !(w !== nothing && only_held(w, Keys.cmd) && e.popup == :none && e.buf.view != :file && slideshow(e) === nothing)
+  if !(w !== nothing && only_held(w, Keys.cmd) && e.popup == :none && e.buf.view != :file)
     # The card of a name goes when ⌘ comes up
     card = cmd_card(e)
     w === nothing || (was = card.peek; card.peek = nothing; was === nothing) || hide_tooltip!(w)

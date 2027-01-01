@@ -12,7 +12,6 @@
 @use "../code/julia_levels" exports...
 @use "../code/run_code" outcome_of shown_by_caret
 @use "../blocks/schedule_view" exports...
-@use "./slides_view" exports...
 @use "../code/code_nav" exports...
 @use "./page_extras" exports...
 @use "../code/levels_view" exports...
@@ -226,7 +225,6 @@ tick_item!(b::Buffer, i::Int, done::Bool) = begin
 end
 
 press!(e, pos) = begin
-  slideshow(e) === nothing || return slide_press!(e, pos)   # a click on a slide goes to the next one, or back
   # ⌥-click on a part of another page shows the link that names the part, as ⌥-click on any part shows its lines
   (hosted(e) !== nothing && only_held(e, Keys.opt)) && return press!(hosted(e), pos)
   empty!(e.glides)   # a click puts the caret at its new place at once, even a click that changes the text
@@ -356,13 +354,13 @@ pick_clicked!(e, it::Item) = unmodified(e) && pick_part!(e, it)
 Put the caret on the live block that `it` shows, as a whole, after a click on
 it or on a part of it: see `pick_clicked!` and `ontaken`. A part that moved the
 caret keeps it where it put it, and a part that changed the block's lines
-leaves it where it is. So does a page that can't change, and one that shows as
-slides. The page doesn't scroll, because the block is under the mouse. It's
-true when it put the caret on the block.
+leaves it where it is. So does a page that can't change. The page doesn't
+scroll, because the block is under the mouse. It's true when it put the caret
+on the block.
 """
 pick_part!(e, it::Item) = begin
   b = e.buf
-  (rich(b) && !b.fixed && b.caret == b.stood && slideshow(e) === nothing) || return false
+  (rich(b) && !b.fixed && b.caret == b.stood) || return false
   part(b, it.first) == (it.first, it.last) || return false
   b.caret = b.anchor = (it.first, 0)
   empty!(b.others)
@@ -411,8 +409,8 @@ changed leaves the page where it is: with the caret still far down the page,
 it there.
 
 What code in a line of text made is in no block of its own, so a press that it
-takes takes the caret off the page, as Escape does, and so does one on a
-slide. A click on the text puts it back. The window keeps the block that took
+takes takes the caret off the page, as Escape does. A click on the text puts
+it back. The window keeps the block that took
 the press: while the page has no caret, ⌘E is about that block, when it has
 levels of its own.
 

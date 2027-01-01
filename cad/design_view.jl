@@ -253,7 +253,7 @@ field_key(f::DesignField, e, w, K, command) = begin
   # ⌘Z takes back the design's last change when the field has nothing of its own to take back
   command == :undo && isempty(b.undo) && return nothing
   command == :redo && isempty(b.redo) && return nothing
-  command_kind(command) == :window || command in (:commands, :find, :find_next, :find_last, :plain, :slides, :forward) ? nothing : :text
+  command_kind(command) == :window || command in (:commands, :find, :find_next, :find_last, :plain, :forward) ? nothing : :text
 end
 
 Designs.text_of(f::DesignField) = join(f.sub.buf.lines, '\n')
@@ -493,7 +493,7 @@ sheet_key(s::DesignSheet, e, w, K, command) = begin
   # ⌘Z takes back the design's last change when the sheet has nothing of its own to take back
   command == :undo && isempty(b.undo) && return nothing
   command == :redo && isempty(b.redo) && return nothing
-  command_kind(command) == :window || command in (:commands, :find, :find_next, :find_last, :plain, :slides, :forward) ? nothing : :text
+  command_kind(command) == :window || command in (:commands, :find, :find_next, :find_last, :plain, :forward) ? nothing : :text
 end
 
 Designs.text_of(s::DesignSheet) = join(s.sub.buf.lines, '\n')

@@ -534,7 +534,7 @@ works_here(e, @nospecialize(::Val)) = true
 # The palette also gives the things in focus. A command has a method that takes them when its use depends on the one
 # that it would work on, as Add To Favourites is only for a folder that isn't a favourite yet.
 works_here(e, @nospecialize(v::Val), focus) = works_here(e, v)
-works_here(e, ::Union{Val{:bold},Val{:italic},Val{:export},Val{:slides},Val{:insert}}) = e.buf.view == :markdown
+works_here(e, ::Union{Val{:bold},Val{:italic},Val{:export},Val{:insert}}) = e.buf.view == :markdown
 # A drawing prints as well as a page: see page/printing.jl
 works_here(e, ::Val{:print}) = prints(e)
 works_here(e, ::Val{:save}) = writes(e.buf)

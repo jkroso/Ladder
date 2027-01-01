@@ -47,7 +47,6 @@
 @use "../files/file_view" exports...
 @use "../blocks/sheet_view" exports...
 @use "../blocks/live_view" exports...
-@use "../page/slides_view" exports...
 @use "./folder_table" exports...
 @use "./blog_page" exports...
 @use "../blocks/columns_view" laid_columns item_room
@@ -2176,8 +2175,8 @@ push!(BLOCK_ICONS, "chevron-down", "square", "check2-square")
 # the window, `inline_diff!` moves each item down by the height of the old
 # lines over it, in a new list, since `file_lines` keeps the list that it gave.
 # It keeps what it did in the window's `DiffState`. The Document draws the old lines
-# only for the layout that it made, so printing and slides, which lay the page
-# out again, never have them.
+# only for the layout that it made, so printing, which lays the page out again,
+# never has them.
 #
 # On a page in columns, a change in a column is marked in its column. The old
 # lines in a column move down only the lines of that column under them, and
@@ -2307,15 +2306,14 @@ end
 What changed in the file that shows since the last commit, while the window
 shows it in the file: the changes, each a run of the old lines and the run of
 the new lines that took its place, and the old lines. It's nothing while the
-window doesn't show them, and on a page that's in slides or under a block
-that fills the window. It's worked out again when the text changes, and after
-a commit.
+window doesn't show them, and on a page that's under a block that fills the
+window. It's worked out again when the text changes, and after a commit.
 """
 diff_now(e) = begin
   diffing(e) || return nothing
   b = e.buf
   b.view in (:code, :markdown, :text) || return nothing
-  (lowered(e) === nothing && slideshow(e) === nothing) || return nothing
+  lowered(e) === nothing || return nothing
   root = git_top(dirname(b.path))
   isempty(root) && return nothing
   s = watch_git!(e, root)
@@ -2638,7 +2636,7 @@ diff_part(e) = !shows_diff(e) ? () : begin
 end
 
 # The chevrons are half buttons, one over the other. Each does nothing while what changed shows and there's no change
-# to go to, as in slides.
+# to go to, as on a page that's under a block that fills the window.
 for (action, by, half) in ((:previous_change, -1, :top), (:next_change, 1, :bottom))
   BUTTONS[action] = ButtonSpec(run=e -> step_change!(e, by), off=e -> change_after(e) === nothing, strong=false, half=half,
                                tip=e -> step_tip(e, by))

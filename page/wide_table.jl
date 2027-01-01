@@ -42,7 +42,6 @@
 @use "../blocks/canvas_view" CanvasView
 @use "../blocks/takeoff_view" TakeoffView
 @use "../blocks/sheet_view" SHEET_GAP
-@use "./slides_view" slideshow
 @use "../blocks/filter_view" filter_need
 @use "../blocks/board_view" BoardView board_need
 @use "../blocks/result_block" ResultBlock reloading_shown shows_bare
@@ -127,9 +126,9 @@ widens(e, it::Item) = begin
   widened(e.buf, it.first) || grid(e, it.first, it.last, table_room(e)).left < 0px
 end
 
-"True when a part of the page of `e` can have a button that lets it be wider than the text: not on a page that you can't change, nor in a part of another page or a slide"
+"True when a part of the page of `e` can have a button that lets it be wider than the text: not on a page that you can't change, nor in a part of another page"
 # A page with no caret still has the button: Escape takes the caret away, and so does a click on a button of a block
-wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !b.fixed && !sheet_page(b) && hosted(e) === nothing && slideshow(e) === nothing)
+wide_page(e) = (b = e.buf; b.view == :markdown && !readonly(b) && !b.fixed && !sheet_page(b) && hosted(e) === nothing)
 
 """
 The item of the table, the sheet or the block that has the button beside it in

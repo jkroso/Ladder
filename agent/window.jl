@@ -50,7 +50,6 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg with_pool send
 @use Colors: RGBA
 @use "../base" exports...
-@use "../page/slides_view" exports...
 @use "../files/webpage_view" html_shown
 
 export SOON, AGENT_W, AGENT_MIN, OUTLINE_W, PAGE_CARD_GAP, AGENT_TOPBAR_H, bar_height, PAGE_CARD_ROUND, WINDOW_ROUND, PAGE_CARD_LEAST,
@@ -238,8 +237,8 @@ end
 "True while a tab of the window of `e` other than the one that shows is in agent mode"
 others_in_agent_mode(e) = (t = shown_tab(e); any(o -> o !== t && o.agent_mode, all_tabs(e)))
 
-"True while the window of `e` shows the agent's pane, the page's card and the outline. Something that fills the window, slides and a page shown as an app have it all."
-agent_shows(e) = agent_mode(e) && lowered(e) === nothing && !as_app(e) && slideshow(e) === nothing
+"True while the window of `e` shows the agent's pane, the page's card and the outline. Something that fills the window and a page shown as an app have it all."
+agent_shows(e) = agent_mode(e) && lowered(e) === nothing && !as_app(e)
 
 "Height of the top bar: compact in agent mode so the page card's header stays sleek."
 bar_height(e) = agent_shows(e) ? AGENT_TOPBAR_H : TOPBAR_H

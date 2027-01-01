@@ -1819,7 +1819,7 @@ paint_part(e, l::PartLook, room, top) = begin
   s.offset, s.viewport = max(0px, it.top + l.down * px), -1px
   try
     laid = describe(Box(width(wide), height(high), Alignment.Start, background(colours.bg), node!(Page, e, :page)), (wide, high))
-    s.viewport < 0px && return ErrorException(NOT_LINES)   # the page laid out something that doesn't scroll, like a slide
+    s.viewport < 0px && return ErrorException(NOT_LINES)   # the page laid out something that doesn't scroll
     from = s.offset - top                                  # how far down the page's text the picture starts and ends
     to = from + high
     path = joinpath(mkpath(agent_looks()), "part-" * picture_name(w))

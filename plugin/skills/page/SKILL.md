@@ -113,7 +113,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 | Two or more things side by side, like options to compare | A `columns` code block before them. See below. |
 | When each task is done, and what it waits for | A `schedule` code block. See below. |
 | A table | A Markdown table. The user can type in its cells and add rows. |
-| A table or another part that needs more room than the text has, like a diagram, a sheet, a filter or a board | For a code block, the word `wide` after the language on the line that opens it, as in ```` ```sheet wide ````. For a table or a picture, a line `%%wide%%` just above its first line. The part takes as much of the window's width as it needs. A sheet puts its names in the left margin. The user can add or take away either with a button beside the part. It does nothing in a `columns` block or on slides. |
+| A table or another part that needs more room than the text has, like a diagram, a sheet, a filter or a board | For a code block, the word `wide` after the language on the line that opens it, as in ```` ```sheet wide ````. For a table or a picture, a line `%%wide%%` just above its first line. The part takes as much of the window's width as it needs. A sheet puts its names in the left margin. The user can add or take away either with a button beside the part. It does nothing in a `columns` block. |
 | The rows of a CSV file | `![what it holds](prices.csv)` on a line of its own. The path starts at the page's folder. The user can't type in this table. See below. |
 | A flow, a sequence, states, classes, shares, a mind map, the tables of a database, tasks with dates, a timeline | A `mermaid` code block. See below. |
 | How the parts of a system connect: services, queues, databases, people | A `d2` code block. See below. |
@@ -157,7 +157,7 @@ Exit code 3 means that Ladder is not installed, or that it is too old to send a 
 
 Ladder draws HTML only on lines of its own, as in the table above, and in a `view` block. Use it only for what Markdown has no form for.
 
-The user can show a page as slides, one part at a time, with ⌃⌘⇧P. Each heading of level 1 or 2 starts a slide, and so does a line of `---`. The command Show As App, in the palette that ⌘⇧P opens, shows the page alone in a window of its own. So a page with a few sliders, a chart or a board can be a small tool that the user leaves open.
+The command Show As App, in the palette that ⌘⇧P opens, shows the page alone in a window of its own. So a page with a few sliders, a chart or a board can be a small tool that the user leaves open.
 
 Ladder's own example pages show each part of a page in use. They are in `~/Library/Application Support/Ladder/Welcome/`: start with `welcome.md`. Read them, and don't change them.
 

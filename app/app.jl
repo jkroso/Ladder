@@ -1510,11 +1510,7 @@ warm_up_features() = begin
         mouse(500, 300); click(500, 300)
       end
 
-      # Slides view and HTML export (no NSSavePanel)
-      slides_md = joinpath(dir, "slides.md")
-      write(slides_md, "---\nslides: true\n---\n# Slide 1\n\nHello\n\n---\n\n# Slide 2\n\nWorld\n")
-      open!(e, slides_md); frame(w); frame(w)
-      press(Keys.right); press(Keys.left)
+      # HTML export (no NSSavePanel)
       open!(e, md_file); frame(w)
       try
         HtmlMod.inline_pictures(PageExtrasMod.page_html(e), dir)

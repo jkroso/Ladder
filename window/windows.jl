@@ -24,7 +24,6 @@
 @use "../blocks/check_view" exports...
 @use "../blocks/find_view" exports...
 @use "../term/terminal_view" exports...
-@use "../page/slides_view" exports...
 @use "../folders/blog_page" exports...
 @use "../folders/git_page" exports...
 @use "../code/run_code" exports...
@@ -504,7 +503,7 @@ end
 "What shows under the text of the page, or nothing: see `page_foot(e, d, o)`. Only a page of Markdown that shows whole has it."
 page_foot(e) = begin
   b = e.buf
-  (b.view == :markdown && !isempty(b.path) && !filled(e) && slideshow(e) === nothing) || return nothing
+  (b.view == :markdown && !isempty(b.path) && !filled(e)) || return nothing
   o = text_object(e)
   o === nothing && return nothing
   hook_is_default(PAGE_FOOT_HOOK, page_foot, typeof(e), typeof(o.parent), typeof(o)) && return nothing
@@ -845,7 +844,7 @@ inputs(e::Editor) = begin
   end
   (sliding(e) || right_sliding(e) || clearing(e) || gliding(e) ||
    palette_moving(e) || bar_sliding(e) || hides_bar(e)) && return nothing
-  (filled(e) || agent_shows(e) || as_app(e) || slideshow(e) !== nothing ||
+  (filled(e) || agent_shows(e) || as_app(e) ||
    lowered(e) !== nothing || zooming(e) !== nothing || nofile(e)) && return nothing
   b = e.buf
   isempty(b.others) || return nothing
@@ -1253,10 +1252,10 @@ describe_window(e::Editor) = begin
   moved === nothing || (stay!(e, moved); fresh!(e, moved))
   # The bars beside the lines that just changed fade, so the window is drawn again while they show
   isempty(fresh(e)) || redraw_in!(e, 1/30)
-  caret_back!(e.buf)   # a caret that something placed since the last frame shows: before slide_tick! and app_tick!, which keep their pages with none
+  caret_back!(e.buf)   # a caret that something placed since the last frame shows: before app_tick!, which keeps its page with none
   find_tick!(e)     # it moves the caret and scrolls to what's found: before blocks_tick! and zoom_tick!, which keep the page where it was, and before confine!
   sound_tick!(e)    # it puts the words of a recording in the text: before inline_tick! and each other tick that looks for a change to the text
-  scrub_tick!(e)    # flush/end a number scrub before blocks_tick! and inline_tick!; a click puts the caret there before confine!, slide_tick! and line_tick!
+  scrub_tick!(e)    # flush/end a number scrub before blocks_tick! and inline_tick!; a click puts the caret there before confine! and line_tick!
   deferring = scrub_deferring(e)
   deferring || blocks_tick!(e)   # each block writes its lines, and one that fills the window keeps the page where it was: after find_tick!, before inline_tick!
   point_tick!(e)    # it reads where the last frame put each line: before layout!
@@ -1278,7 +1277,6 @@ describe_window(e::Editor) = begin
     end
   end
   zoom_tick!(e)     # after all that scrolls or shows another file: the page under what fills the window stays where it was
-  slide_tick!(e)    # after all that moves the caret or changes the text: the caret's slide shows, and the slides have no caret and no sidebar
   screen_tick!(e)   # before bar_tick!: a bar that hides in full screen goes in the frame that the window fills its screen
   behind || right_tick!(e)    # after all that shows another file or folder: git's panel is hidden in a repository that the window just went into
   clear_right_view!(e)
@@ -1419,7 +1417,7 @@ window_over(e) = begin
   e.popup in (:finder, :projects) || delete!(e.nodes, :finder_matches_cache)
   # The command palette has nothing behind it that dims the page, and it shows while it slides down after it closes
   popup = palette_shows(e) ? (palette(e),) : e.popup == :none ? () : (node!(Backdrop, e, :backdrop), finder(e))
-  (panel_edge(e)..., tablebar(e)..., wide_over(e)..., corner_over(e)..., put_back_over(e)..., outcome_over(e)..., callbox(e)..., suggestbox(e)..., findbar(e)..., kpi_over(e)..., sound_over(e)..., fill_over(e)..., ladder_over(e)..., lines_back_over(e)..., task_over(e)..., slides_over(e)..., takeoff_over(e)..., zoom_over(e)...,
+  (panel_edge(e)..., tablebar(e)..., wide_over(e)..., corner_over(e)..., put_back_over(e)..., outcome_over(e)..., callbox(e)..., suggestbox(e)..., findbar(e)..., kpi_over(e)..., sound_over(e)..., fill_over(e)..., ladder_over(e)..., lines_back_over(e)..., task_over(e)..., takeoff_over(e)..., zoom_over(e)...,
    (screening(e) || bar_shown(e) == 0 ? () : (bar_back(e)..., node!(TopBar, e, :topbar), bar_end(e)...))...,   # a video that fills the screen is all that the window shows
    popup...)
 end

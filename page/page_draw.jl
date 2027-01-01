@@ -20,7 +20,6 @@
 @use "../blocks/timelog_view" exports...
 @use "../files/webpage_view" exports...
 @use "../term/terminal_view" exports...
-@use "./slides_view" exports...
 @use "../folders/git_page" exports...
 @use "../code/code_nav" exports...
 @use "./page_extras" exports...
@@ -304,7 +303,7 @@ blocks(d::Document, run, old) =
   old === nothing || bytes_page(editor(d).buf) ? build_blocks(d, run) : build_blocks(d, run, old.parts, old.version == editor(d).buf.version)
 
 "True when the blocks of `items` can be used again: they're the items that the window shows, with nothing between them"
-keeps_blocks(e, items) = gone_now(e) === nothing && slideshow(e) === nothing &&
+keeps_blocks(e, items) = gone_now(e) === nothing &&
                          items isa SubArray && parent(items) === e.layout && parentindices(items) == (e.shown,)
 
 # Unchanged blocks are used again across edits too, and not just while the page scrolls
@@ -609,7 +608,6 @@ end
 cursor(d::Document) = begin
   e = editor(d)
   e.buf.view == :file && return :arrow   # a viewer has no text to select
-  slideshow(e) === nothing || return slide_cursor(e)   # nor has a slide
   w = window_of(e)
   w === nothing && return :ibeam
   # Beside the text, where the page's box takes in a part that's wider than the text, the page has the mouse: see `spill`

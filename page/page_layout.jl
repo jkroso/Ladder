@@ -18,7 +18,6 @@
 @use "../blocks/columns_view" exports...
 @use "./wide_code" exports...
 @use "../files/long_file" exports...
-@use "./slides_view" exports...
 @use "./cover_view" exports...
 @use "../files/email_view" exports...
 @use "../files/email_head" exports...
@@ -122,12 +121,12 @@ end
 How wide a table on the page can be. A table whose columns don't fit across the
 page's text can be wider than the text, out into the room at each side of it,
 when the window has that room and a line `%%wide%%` is just above the table:
-see `grid` and `widened`. A page with comments in its margin and a page that
-shows as slides keep their tables as wide as their text.
+see `grid` and `widened`. A page with comments in its margin keeps its tables
+as wide as its text.
 """
 table_room(e) = begin
   w = text_width(e)
-  comment_room(e) > 0px || slideshow(e) !== nothing || hosted(e) !== nothing ? w : max(w, text_room(e))
+  comment_room(e) > 0px || hosted(e) !== nothing ? w : max(w, text_room(e))
 end
 
 """
@@ -1275,7 +1274,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     scroll_anchor(e, prev_layout) : (0, 0px)
   width == e.width || (turn_width!(e.flows, e.width, convert(px, width)::px); e.width = width)
   can_keep = b.view == :markdown && hosted(e) === nothing && lowered(e) === nothing &&
-             alone_lines(e) === nothing && slideshow(e) === nothing && isempty(b.others) &&
+             alone_lines(e) === nothing && isempty(b.others) &&
              end_room(e) == 0px && !Eml.isemail(b.path)
   # The positions of the groups belong to one complete layout. Check
   # before page_columns! replaces them. Only text and grids qualify, so
@@ -1316,7 +1315,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   if b.view == :code && columns === nothing && lowered(e) === nothing
     no_wide_code!(e)
     clear_layout_incomplete!(e)
-    res = slide_items(e, file_lines(e, b))
+    res = file_lines(e, b)
     (res === e.layout && reusable_text(e)) || unlist!(doc)
     e.layout = res
     restore_scroll_anchor!(e, anchor_first, anchor_old_top)
@@ -1638,14 +1637,13 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   if key !== nothing && cache !== nothing && sent === nothing && length(items) == length(b.lines)
     pc.text_region = TextRegion(key, WeakRef(items), false)
   end
-  out_layout = slide_items(e, items)   # while the page shows as slides, only the items of one slide
   reusable = columns === nothing ? reusable_rich_item : reusable_column_item
-  if rich_key !== nothing && out_layout === items && !isempty(items) && all(reusable, items)
-    e.flows[(:rich_layout, b.path)] = columns === nothing ? (out_layout, rich_key) : (out_layout, rich_key, WeakRef(columns))
+  if rich_key !== nothing && !isempty(items) && all(reusable, items)
+    e.flows[(:rich_layout, b.path)] = columns === nothing ? (items, rich_key) : (items, rich_key, WeakRef(columns))
   else
     delete!(e.flows, (:rich_layout, b.path))
   end
-  e.layout = out_layout
+  e.layout = items
   restore_scroll_anchor!(e, anchor_first, anchor_old_top)
   remember_layout!(e, b, width, room)
   e.layout
