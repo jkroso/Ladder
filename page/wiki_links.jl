@@ -95,7 +95,7 @@ The file that the wiki link to `name` names. `name` is a page's name, like
 project (see `project_root`), then through the whole project. When no file
 has the name, it's the path of a new page in the page's own folder.
 """
-wiki_path(e, name) = wiki_resolve(docdir(e), name)
+wiki_path(e, name) = wiki_resolve(docdir(e), may_read(e, name) ? name : basename(name))
 
 """
 Follow a wiki link to `target`: show the page that it names. `Ideas#Plans` goes

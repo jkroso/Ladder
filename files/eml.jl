@@ -33,9 +33,11 @@ isemail(name) = endswith(lowercase(string(name)), ".eml")
 "`s` on one line: each tab and each end of a line is a space"
 flat(s) = replace(s, r"[\t\r\n]+" => " ")
 
+const NOT_IN_NAMES = Sys.iswindows() ? r"[/:\\<>\"|?*\x00-\x1f\x7f]" : r"[/:\\\x00-\x1f\x7f]"
+
 "`s` as part of a file's name: no more than `most` characters and `room` bytes, with nothing that a name can't hold"
 clean(s, most, room) = begin
-  s = strip(replace(replace(s, Sys.iswindows() ? r"[/:\\<>\"|?*\x00-\x1f\x7f]" : r"[/:\\\x00-\x1f\x7f]" => " "), r"\s+" => " "))
+  s = strip(replace(replace(s, NOT_IN_NAMES => " "), r"\s+" => " "))
   s = String(lstrip(first(s, most), '.'))
   while sizeof(s) > room
     s = String(chop(s))

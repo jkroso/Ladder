@@ -1,7 +1,7 @@
 # Tests for the paths of files. Run them with `julia --project=. test/paths_test.jl`.
 
 @use Test: @test, @testset
-@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme kept_name given_name windows_name name_of_windows
+@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme kept_name given_name on_computer windows_name name_of_windows
 
 at(names...) = joinpath(homedir(), names...)
 
@@ -44,5 +44,17 @@ end
                         "plan.md" => "plan.md", "100% é.md" => "100% é.md", "console.md" => "console.md", "a\nb" => "a%0Ab")
     @test windows_name(name) == there && name_of_windows(there) == name
     @test kept_name(name) == (Sys.iswindows() ? there : name) && given_name(kept_name(name)) == name
+  end
+end
+
+@testset "the computer that shares a file on Windows" begin
+  at(path) = on_computer(path; windows=true)
+  for path in ("\\\\Server\\plans\\a.png", "//server/plans/a.png", "/\\server/plans", "file://server/plans/a.png", "file:////server/plans/a.png", " \\\\server\\a")
+    @test at(path) == "server" && on_computer(path; windows=false) == ""
+  end
+  # Windows's own names for such a file, which look at that computer too
+  @test at("\\\\?\\UNC\\server\\a.png") == "?" && at("\\??\\UNC\\server\\a.png") == "??" && at("\\\\.\\UNC\\server\\a.png") == "."
+  for path in ("C:\\plans\\a.png", "C:/plans/a.png", "plans/a.png", "\\plans\\a.png", "/plans/a.png", "file:///C:/plans/a.png", "https://example.com/a.png", "what??/a.png", "")
+    @test at(path) == ""
   end
 end

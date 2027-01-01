@@ -26,7 +26,7 @@
 @use "./csv_view" exports...
 @use "./takeoff_view" exports...
 @use "./rows_from" exports...
-@use "../files/media_view" chart_file chart_path file_table istable table_rows
+@use "../files/media_view" chart_file chart_path named_table_file istable table_rows
 @use "./sleep" tables_now!
 
 export CHART_KINDS, CHART_MENU, ChartMenu, ChartMenuButton, ChartMenuRow, PIE_H, PLOT_H, PlotArea,
@@ -325,7 +325,7 @@ chart_sources(c::Charts.Chart) = Charts.listed(c.from)
 "What the chart `c` draws of `name`, one of the several tables that it draws: the table under a heading of the page, or a CSV file"
 chart_part(e, c::Charts.Chart, tables, name; most=Charts.MOST) = begin
   if istable(name)
-    t = file_table(abspath(docdir(e), expanduser(name)))
+    t = named_table_file(e, abspath(docdir(e), expanduser(name)))
     return isempty(t.problem) ? Charts.data(c, t.rows, headed=true, part=true, most=most) : Charts.nothing_to_draw(t.problem)
   end
   k = named_table(e, tables, name)

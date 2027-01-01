@@ -17,6 +17,7 @@
 @use "./merge" changes combine follow
 @use "./files/eml" => Eml
 @use "./files/remote" => Remote
+@use "./paths" on_computer
 @use "./folder_page" MARKDOWN ZIPS CUTS ARTS TABLES TERMINALS CHATS
 @use "./look" exports...
 @use "./flow" exports...
@@ -29,7 +30,7 @@
 
 export look, table_text, editable_text, text_source, cut_source, art_source, pdf_text, in_browser, web_address, copied_from, julia_own, is_reply, web_site, site_runs,
        inspread, insheet, shared_lang, shown_only!, sandbox_only!, Pos, PageCache, reset_page_cache!, Buffer, readonly, protected, isremote, web_link,
-       foreign, sandboxed, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
+       foreign, sandboxed, may_read, runs_sums, page_site, caretless, follows_links, stamp, load, text, load_email,
        refresh!, file_lang, kinds, Opens, OPENS, leaves_open, string_opens, look_in_block, same_chars, string_open,
        dirty, name, selecting, selection, block_selection, select_blocks!, head, rest, excerpt, others, keep_others!, clash, touching, as_one, join_touching, snapshot,
        restore!, edit!, replace_text!, undo!, redo!, writes, lines_of_file, save!, sealed, sign_edit!, crlf, ismarkdown, CODE_FILES, iscode,
@@ -328,6 +329,16 @@ read the Mac's files or ask a server shows as its code. See "the sandbox".
 """
 sandboxed(path::AbstractString) =
   (isremote(path) || in_browser(path) || !isempty(copied_from(path))) && site_runs(page_site(path)) !== true
+
+"""
+True when Ladder may look at the file `src` for the page at `path`, which
+names it. On Windows a name like \\\\server\\plans\\a.png is a file of another
+computer, and Windows signs in there to look at it. So an email or a page from
+the web with a picture there would tell that computer who opened it. Only a
+page of your own has such a file.
+"""
+may_read(path::AbstractString, src::AbstractString) = (at = on_computer(src); isempty(at) || at == on_computer(path) || !(foreign(path) || sandboxed(path) || in_browser(path)))
+may_read(e, src::AbstractString) = may_read(e.buf.path, src)
 
 "True when the sums in the lines of the page of `e` run: on any page but an email. A page from the web runs them in the sandbox."
 runs_sums(e) = !foreign(e.buf.path)

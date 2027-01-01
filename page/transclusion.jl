@@ -69,7 +69,7 @@ export DEEPEST_PART, ring_room, KEEP_PART, LiveCover, PART_NOTE_H, PART_TAB, FOL
 const TRANSCLUSION = r"^\s*!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]\s*$"
 
 "True when line `i` holds only a link that shows a part of another page"
-transcludes(b::Buffer, i::Int) = (line = b.lines[i]; occursin("![[", line) && occursin(TRANSCLUSION, line) && !in_browser(b.path))
+transcludes(b::Buffer, i::Int) = (line = b.lines[i]; occursin("![[", line) && occursin(TRANSCLUSION, line) && !in_browser(b.path) && may_read(b.path, match(TRANSCLUSION, line)[1]))
 
 "How many parts of other pages can show inside each other: a part of a page that shows a part of a page that…"
 const DEEPEST_PART = 3
