@@ -103,6 +103,32 @@ start(name) = (p = open(`$(Base.julia_cmd()) --startup-file=no -t 2 -e $LADDER $
   foreach(close, all)
 end
 
+# A window that waits for a key holds the main thread, which does all of Julia's reading and writing
+const IDLE = """
+using Kip
+@eval Main @use $(repr(normpath(@__DIR__, "..", "app", "one_ladder"))) => One
+@eval Main @use $(repr(normpath(@__DIR__, "..", "io_thread"))) => IO_
+at = ARGS[1]
+One.first!(String[]; at) || exit(1)
+One.take!(files -> write(at * ".txt", join(files, ' ')))
+IO_.own_io!()
+println("waits"); flush(stdout)
+Sys.iswindows() ? (@ccall gc_safe=true "kernel32".Sleep(20000::UInt32)::Cvoid) : (@ccall gc_safe=true sleep(20::Cuint)::Cuint)
+"""
+
+@testset "a Ladder whose window waits for a key takes files too" begin
+  place = One.place(mktempdir())
+  note = Sys.iswindows() ? joinpath(mktempdir(), "got") : place
+  code = replace(IDLE, "at * \".txt\"" => repr(note * ".txt"))
+  p = open(pipeline(`$(Base.julia_cmd()) --startup-file=no -t 2 -e $code $place`, stderr=devnull), "r")
+  @test readline(p) == "waits"
+  sleep(0.3)   # the thread is asleep by now
+  took = @elapsed answer = One.hand_over(["a.md", "b.md"]; at=place)
+  @test answer && took < 1
+  @test until(() -> isfile(note * ".txt")) && read(note * ".txt", String) == "a.md b.md"
+  kill(p)
+end
+
 @testset "what a person names when they start Ladder" begin
   here = cd(() -> Remote.named_place("new page.md"), dir)
   @test basename(here) == "new page.md" && isabspath(here) && !Remote.on_web(here)

@@ -20,12 +20,13 @@
 # when that thread has nothing else to do. A window keeps the main thread
 # waiting for the keyboard and the mouse, so nothing would be read until a
 # key went down. So from the first `start` on, a thread of its own does
-# Julia's reading and writing: see `own_io!`.
+# Julia's reading and writing: see `own_io!` in io_thread.jl.
 
 # Windows has another kind of terminal, which console.jl opens. It gives what
 # this file needs of a program and of its input and output.
 
 @use "./console" => Consoles
+@use "../io_thread" own_io!
 
 const O_RDWR = Base.Filesystem.JL_O_RDWR
 const O_NOCTTY = Base.Filesystem.JL_O_NOCTTY
@@ -95,24 +96,6 @@ shell() = begin
   end
   tried = (get(ENV, "SHELL", ""), "/bin/zsh", "/bin/bash", "/bin/sh")
   [tried[something(findfirst(isfile, tried), 4)], "-l"]
-end
-
-const io_moved = Ref(false)
-
-# A built app starts with what this held while it was built
-__init__() = (io_moved[] = false; nothing)
-
-"""
-Give Julia's reading and writing a thread of its own, once. Without it, what
-a program writes is read only when the main thread stops to look, and a
-window that waits for input doesn't. A Julia that can't do this reads when
-the window next draws.
-"""
-own_io!() = begin
-  io_moved[] && return
-  io_moved[] = true
-  isdefined(Base.Experimental, :make_io_thread) && (try Base.Experimental.make_io_thread() catch end)
-  nothing
 end
 
 """
