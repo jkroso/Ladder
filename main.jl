@@ -363,6 +363,7 @@
 @use "./agent/repl" => Repls
 @use "./pasteboard" => Pasteboard
 @use "./notices" => Notices
+@use "./system/media_keys" => MediaKeys
 @use "./blocks/takeoff" => Plans
 @use "./blocks/schedule" => Schedules
 @use "./blocks/chart" => Charts

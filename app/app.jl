@@ -111,6 +111,7 @@ include("extensions.jl")
 @use "../notices" => NoticesMod
 @use "github.com/jkroso/UI.jl/Interface/media_libs" => MediaLibsMod
 @use "github.com/jkroso/UI.jl/Interface/media_ffmpeg" => FfmpegMod
+@use "../system/media_keys" => MediaKeysMod
 @use "github.com/jkroso/UI.jl/Interface/media_recorder" => MediaRecorderMod
 @use "../video/programs" => VideoProgramsMod
 @use "../term/view" => TermViewMod
@@ -1989,6 +1990,7 @@ scrub_for_image!() = begin
   scrub_names!(MathsMod, (:set_formulas,))
   scrub_names!(VideoViewMod, (:FILMSTRIPS, :THUMBNAILS, :TOASTS))
   VideoPlaybackMod.__init__()
+  MediaKeysMod.let_go!()   # its timer has a task
   FfmpegMod.leave_all!()   # a page that's still held can have a video, and its player a task
   foreach(m -> m.__init__(), (MediaLibsMod, FfmpegMod, MediaRecorderMod, VideoProgramsMod))
   VideoMetalSurfaceMod.reset!()

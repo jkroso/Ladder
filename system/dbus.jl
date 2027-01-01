@@ -12,11 +12,15 @@
 # waits for its answer, so it isn't for the window's thread. A program that
 # isn't there, or that says no, is an error of the kind `Refused`.
 #
+# Other programs can call Ladder too, by a name that it takes with `take_name!`:
+# `answer!` gives each call to a function.
+#
 # Use a bus on one thread at a time. This only works on Linux.
 
 using Libdl
 
-export Path, Variant, Refused, open_bus, close_bus, with_bus, call, listen!, next_signal, bus_fd, has_owner, signature
+export Path, Variant, Refused, open_bus, close_bus, with_bus, call, listen!, next_signal, bus_fd, has_owner, signature,
+       take_name!, drop_name!, answer!, signal!
 
 "The path of an object in another program"
 struct Path; text::String end
@@ -218,6 +222,12 @@ end
 listen!(bus::Ptr{Cvoid}, rule) = (call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", rule); nothing)
 
 text_at(p::Ptr{UInt8}) = p == C_NULL ? "" : unsafe_string(p)
+"What the message `m` is: its interface, its name, the path of the object that it's about and its values"
+told(m::Ptr{Cvoid}) = begin
+  part(name) = text_at(@ccall $(fn(name))(m::Ptr{Cvoid})::Ptr{UInt8})
+  (interface=part(:dbus_message_get_interface), name=part(:dbus_message_get_member), path=part(:dbus_message_get_path), values=contents(m))
+end
+kind_of(m::Ptr{Cvoid}) = @ccall $(fn(:dbus_message_get_type))(m::Ptr{Cvoid})::Cint   # 1 is a call, and 4 a signal
 
 """
 The next signal that came: its interface, its name, the path of the object that
@@ -237,9 +247,7 @@ next_signal(bus::Ptr{Cvoid}; wait=0) = begin
       m == C_NULL && continue
     end
     try
-      (@ccall $(fn(:dbus_message_get_type))(m::Ptr{Cvoid})::Cint) == 4 || continue
-      part(name) = text_at(@ccall $(fn(name))(m::Ptr{Cvoid})::Ptr{UInt8})
-      return (interface=part(:dbus_message_get_interface), name=part(:dbus_message_get_member), path=part(:dbus_message_get_path), values=contents(m))
+      kind_of(m) == 4 && return told(m)
     finally
       forget(m)
     end
@@ -248,3 +256,61 @@ end
 
 "The number of the file that the bus is read from, for `poll`"
 bus_fd(bus::Ptr{Cvoid}) = (fd = Ref{Cint}(-1); @ccall($(fn(:dbus_connection_get_unix_fd))(bus::Ptr{Cvoid}, fd::Ref{Cint})::UInt32); fd[])
+
+# --- calls from other programs ------------------------------------------------------------------------
+
+const DESK = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+"Be the program called `name` on the bus. It's false when another program has that name."
+take_name!(bus::Ptr{Cvoid}, name) = call(bus, DESK..., "RequestName", name, UInt32(4))[1] in (1, 4)
+drop_name!(bus::Ptr{Cvoid}, name) = (call(bus, DESK..., "ReleaseName", name); nothing)
+
+"Put `args` in the message `m`, send it, and free it"
+send!(bus::Ptr{Cvoid}, m::Ptr{Cvoid}, args=()) = begin
+  at = room()
+  @ccall $(fn(:dbus_message_iter_init_append))(m::Ptr{Cvoid}, at::Ptr{UInt64})::Cvoid
+  foreach(a -> add!(at, a), args)
+  @ccall $(fn(:dbus_connection_send))(bus::Ptr{Cvoid}, m::Ptr{Cvoid}, C_NULL::Ptr{Cvoid})::UInt32
+  forget(m)
+end
+
+"Tell every program that listens of the signal `name` of `interface`, about Ladder's object at `path`"
+signal!(bus::Ptr{Cvoid}, path, interface, name, args...) =
+  send!(bus, (@ccall $(fn(:dbus_message_new_signal))(path::Cstring, interface::Cstring, name::Cstring)::Ptr{Cvoid}), args)
+
+"""
+Answer each call that came from another program, and send what waits to be
+sent. `f(call)` gets what `next_signal` gives for a signal, and gives a tuple of
+the values to send back. An error of the kind `Refused` goes back as it is, and
+nothing says that there's no such function. It doesn't wait, and it's false
+when the bus is gone.
+"""
+answer!(f, bus::Ptr{Cvoid}) = begin
+  flush() = @ccall $(fn(:dbus_connection_flush))(bus::Ptr{Cvoid})::Cvoid
+  pop() = @ccall $(fn(:dbus_connection_pop_message))(bus::Ptr{Cvoid})::Ptr{Cvoid}
+  flush()
+  on = @ccall $(fn(:dbus_connection_read_write))(bus::Ptr{Cvoid}, 0::Cint)::UInt32
+  m = pop()
+  while m != C_NULL
+    try
+      kind_of(m) == 1 && answer_one!(f, bus, m)
+    finally
+      forget(m)
+    end
+    # To send the answers can also read more calls
+    (m = pop()) == C_NULL && (flush(); m = pop())
+  end
+  on != 0
+end
+answer_one!(f, bus::Ptr{Cvoid}, m::Ptr{Cvoid}) = begin
+  c = told(m)
+  values = try
+    something(f(c), Refused("org.freedesktop.DBus.Error.UnknownMethod", "There's no $(c.interface).$(c.name) at $(c.path)"))
+  catch e
+    e isa Refused ? e : Refused("org.freedesktop.DBus.Error.Failed", "That went wrong")
+  end
+  if values isa Refused
+    send!(bus, @ccall $(fn(:dbus_message_new_error))(m::Ptr{Cvoid}, values.name::Cstring, values.words::Cstring)::Ptr{Cvoid})
+  else
+    send!(bus, (@ccall $(fn(:dbus_message_new_method_return))(m::Ptr{Cvoid})::Ptr{Cvoid}), values)
+  end
+end
