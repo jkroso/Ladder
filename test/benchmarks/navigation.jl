@@ -58,6 +58,7 @@ function navigation(dir, n)
     measure("Finder first letter", () -> find("p"); prepare=()->find(""))
     measure("Finder next letter", () -> find("pr"); prepare=()->find("p"))
     @assert length(find("pr")) == n
+    measure("Finder refine 12 to 123", () -> find("123"); prepare=()->find("12"))
     items = [K.FolderItem(path=p, object=e.entries[p], when=Float64(i)) for (i,p) in enumerate(paths)]
     t = K.FolderTable(items=items, search=TextInput())
     search(q) = (t.search.text = q; folder_view_items(t))
@@ -65,6 +66,7 @@ function navigation(dir, n)
       t.sort = column
       measure("Folder by $column, type r", () -> search("pr"); prepare=()->search("p"))
       @assert length(search("pr")) == n
+      measure("Folder refine 12 to 123", () -> search("123"); prepare=()->search("12"))
     end
     d = drive(w, frames=1, slide=false)
     K.open_finder!(e)

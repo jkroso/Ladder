@@ -55,7 +55,9 @@ struct FuzzyScratch
 end
 FuzzyScratch() = FuzzyScratch(Char[], Int[], Int[], Int[], Int[])
 
-fuzzy_match(name::AbstractString, want::Vector{Char}, scratch=nothing) = begin
+# A caller that consumes the positions immediately can supply a reusable
+# vector. The default gives each match its own positions for highlighting.
+fuzzy_match(name::AbstractString, want::Vector{Char}, scratch=nothing, positions=nothing) = begin
   m = length(want)
   m == 0 && return (0, Int[])
   # The first keystroke only needs the earliest occurrence with the best bonus.
@@ -69,7 +71,10 @@ fuzzy_match(name::AbstractString, want::Vector{Char}, scratch=nothing) = begin
       end
       prev = c
     end
-    return at == 0 ? nothing : (score, [at])
+    at == 0 && return nothing
+    positions === nothing && return (score, [at])
+    resize!(positions, 1)[1] = at
+    return (score, positions)
   end
   # Reject misses before allocating any per-name storage.
   j = 1
@@ -79,21 +84,49 @@ fuzzy_match(name::AbstractString, want::Vector{Char}, scratch=nothing) = begin
     j > m && break
   end
   j > m || return nothing
+
+  # Score the earliest match. In any alternative its rightmost changed
+  # letter moves into the gap before the next one, or into the tail.
+  # Only a repeat there needs the full comparison of paths.
+  places = positions === nothing ? Vector{Int}(undef, m) : resize!(positions, m)
+  j, score, prev = 1, 0, nothing
+  for (i, c) in enumerate(name)
+    low = lowercase(c)
+    if j <= m && low == want[j]
+      places[j] = i
+      bonus = word_start(prev, c)
+      if j == 1
+        score = MATCH + FIRST * bonus
+      else
+        gap = i - places[j-1] - 1
+        score += MATCH + bonus + (gap == 0 ? SIDE : GAP + (gap-1) * GAP_MORE)
+      end
+      j += 1
+    elseif j > 1 && low == want[j-1]
+      return best_match!(places, name, want, scratch === nothing ? FuzzyScratch() : scratch)
+    end
+    prev = c
+  end
+  (score, places)
+end
+
+best_match!(places, name, want, work) = begin
+  m = length(want)
   n = length(name)
-  work = scratch === nothing ? FuzzyScratch() : scratch
   low = resize!(work.low, n)
   bonus = resize!(work.bonus, n)
   best = fill!(resize!(work.best, n), NONE)
   before_char = nothing
   for (i, c) in enumerate(name)
     low[i] = lowercase(c)
-    bonus[i] = word_start(before_char, c)
+    low[i] in want && (bonus[i] = word_start(before_char, c))
     before_char = c
     low[i] == want[1] && (best[i] = MATCH + FIRST * bonus[i])
   end
-  # Only the preceding column of scores is needed. Keep the path for backtracking.
+  # Only the preceding column of scores is needed. Keep the path in
+  # flat storage, one column of n predecessors for each letter after the first.
   next = resize!(work.next, n)
-  from = reshape(resize!(work.from, n * (m-1)), n, m-1)
+  from = resize!(work.from, n * (m-1))
   for j in 2:m
     # The best of the places for the letter before, with what the letters skipped since cost, as i goes on
     fill!(next, NONE)
@@ -108,17 +141,16 @@ fuzzy_match(name::AbstractString, want::Vector{Char}, scratch=nothing) = begin
       before, at = side >= gap ? (side, i - 1) : (gap, gap_at)
       before <= NONE ÷ 2 && continue
       next[i] = MATCH + bonus[i] + before
-      from[i, j-1] = at
+      from[i + n * (j-2)] = at
     end
     best, next = next, best
   end
   score, last = findmax(best)
   score <= NONE ÷ 2 && return nothing
-  places = zeros(Int, m)
   i = last
   for j in m:-1:1
     places[j] = i
-    j > 1 && (i = from[i, j-1])
+    j > 1 && (i = from[i + n * (j-2)])
   end
   (score, places)
 end

@@ -8,6 +8,8 @@
 
 @use Test: @test, @testset
 @use "../main" => K
+@use "../window/finder" candidate_name
+@use "../window/recent" recent_name
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey Typed ontype MouseMove onmouse
 @use GeometryBasics: Vec2
 @use "github.com/jkroso/UI.jl"...
@@ -352,6 +354,13 @@ end
   @test K.project_place(joinpath(homedir(), "Desktop", "Canon")) == "~/Desktop"
   @test K.project_place(joinpath(homedir(), "Notes")) == "~"
   @test K.project_place("/opt/work/thing") == "/opt/work"
+end
+
+@testset "The finder scores the name it displays" begin
+  for path in ("/", "/one/two/", "/one/é月.md", "/one/.hidden", "notes.md",
+               "https://example.com/notes", "C:\\Notes\\File.md")
+    @test candidate_name(path) == recent_name(path)
+  end
 end
 
 @testset "finder keeps order and notices in-place changes while filtering" begin

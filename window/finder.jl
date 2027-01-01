@@ -267,6 +267,7 @@ struct FinderMatches
   proj::Vector{String}
   query::String
   rows::Vector{String}
+  scores::Vector{NTuple{4,Int}}
 end
 
 "True when `path` is a project directory: a favourite, a known git repository, or a folder with `.git`"
@@ -294,14 +295,21 @@ finder_candidates(places, files, tree, proj, now) = begin
   out
 end
 
+# Most candidates are absolute local paths. Score the final component in
+# place, leaving URLs, roots and trailing separators to the display helper.
+candidate_name(path) = !Sys.iswindows() && startswith(path, '/') && !endswith(path, '/') ?
+  SubString(path, findlast('/', path) + 1) : recent_name(path)
+
 "Rank `candidates` matching `query`, biasing towards project directories and anything within `dir`"
-finder_rank(candidates, query, dir, proj_set, recent_rank) = begin
-  scored = Tuple{Int,Int,Int,String}[]
+finder_rank(candidates, query, dir, proj_set, recent_rank, scored) = begin
+  empty!(scored)
   prefix = dir * Base.Filesystem.path_separator
   scratch = FuzzyScratch()
-  for path in candidates
-    name = recent_name(path)
-    m = fuzzy_match(name, query, scratch)
+  # The picker needs the first position only until it has scored the name.
+  positions = Int[]
+  for (i, path) in enumerate(candidates)
+    name = candidate_name(path)
+    m = fuzzy_match(name, query, scratch, positions)
     m === nothing && continue
     base, at = m
     # Every local descendant already gets the project bonus. Only probe other paths for .git.
@@ -309,10 +317,11 @@ finder_rank(candidates, query, dir, proj_set, recent_rank) = begin
     biased = inside || is_project_dir(path, proj_set)
     score = base + (first(at) == 1 ? FINDER_PREFIX : 0) + (biased ? FINDER_BIAS : 0)
     rank = get(recent_rank, path, typemax(Int))
-    push!(scored, (score, rank, length(name), path))
+    push!(scored, (-score, rank, length(name), i))
   end
-  sort!(scored, by=x -> (-x[1], x[2], x[3]), alg=MergeSort)
-  String[x[4] for x in scored]
+  # The candidate index breaks ties in input order, even with an in-place sort.
+  sort!(scored, alg=QuickSort)
+  String[candidates[x[4]] for x in scored]
 end
 
 "The places, or the projects, whose names match what's typed, biased towards project directories and the current directory"
@@ -332,20 +341,21 @@ matches(e) = begin
   same && hit.query == txt && return hit.rows
   q = fuzzy_query(txt)
   narrow = same && startswith(txt, hit.query) && !isempty(fuzzy_query(hit.query))
+  scores = same ? hit.scores : NTuple{4,Int}[]
   if isempty(q)
     rows = projects ? copy(files) : finder_list(finder_files(files, links), places, now)
   elseif projects
     candidates = narrow ? hit.rows : files
-    rows = finder_rank(candidates, q, "", Set{String}(), Dict{String,Int}())
+    rows = finder_rank(candidates, q, "", Set{String}(), Dict{String,Int}(), scores)
   else
     candidates = narrow ? hit.rows : finder_candidates(places, finder_files(files, links), tree, proj, now)
     proj_set = isempty(proj) ? Set{String}() : Set(proj)
     recent_rank = Dict{String,Int}(p => i for (i, p) in enumerate(places))
-    rows = finder_rank(candidates, q, dir, proj_set, recent_rank)
+    rows = finder_rank(candidates, q, dir, proj_set, recent_rank, scores)
   end
   e.nodes[:finder_matches_cache] = FinderMatches(projects, now, dir,
     same ? hit.places : copy(places), same ? hit.files : copy(files), same ? hit.links : copy(links),
-    same ? hit.tree : copy(tree), same ? hit.proj : copy(proj), txt, rows)
+    same ? hit.tree : copy(tree), same ? hit.proj : copy(proj), txt, rows, scores)
   rows
 end
 
