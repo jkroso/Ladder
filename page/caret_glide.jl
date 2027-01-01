@@ -215,6 +215,12 @@ end
 
 folder_document(e) = e.buf.view == :file && haskey(e.nodes, (:folder_table, e.buf.path))
 
+# Keep the paint key's type stable as the caret leaves or enters the
+# viewport. Otherwise Julia compiles a new paint_dirty for each transition.
+struct CaretBounds
+  rect::Union{Nothing,NTuple{4,Float64}}
+end
+
 paint_key(d::Document, ui::ConcreteRect) = begin
   e = editor(d)
   b = e.buf
@@ -266,7 +272,7 @@ paint_key(d::Document, ui::ConcreteRect) = begin
    scroll=e.scroll.offset,
    marks=pointed_marks(e),
    caret_on=caret_on,
-   caret_rect=caret_rect,
+   caret_bounds=CaretBounds(caret_rect),
    glide_t=moving ? now : 0.0)
 end
 
@@ -293,32 +299,32 @@ end
 "What of the page's text is to be drawn again, less its marks of `pointed_marks`, or nothing when that's all of it"
 text_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
   (prev isa NamedTuple && cur isa NamedTuple && prev.env == cur.env) || return nothing
+  was, now = prev.caret_bounds.rect, cur.caret_bounds.rect
   same_doc_state = prev.ver == cur.ver && prev.caret == cur.caret && prev.anchor == cur.anchor && prev.has_pair == cur.has_pair
   if same_doc_state
     if prev.scroll == cur.scroll
       out = NTuple{4,Float64}[]
-      prev.caret_rect !== nothing && push!(out, prev.caret_rect)
-      cur.caret_rect !== nothing && cur.caret_rect != prev.caret_rect && push!(out, cur.caret_rect)
+      was !== nothing && push!(out, was)
+      now !== nothing && now != was && push!(out, now)
       return out
     end
     if prev.caret_on == cur.caret_on && prev.glide_t == 0.0 && cur.glide_t == 0.0
-      if cur.caret_rect !== nothing
+      if now !== nothing
         e = editor(d)
         w = window_of(e)
         if w !== nothing && isopen(w) && w.focus === e
-          r = cur.caret_rect
+          r = now
           set_ime_rect!(w, px(r[1] + 3.0), px(r[2] + 3.0), px(max(1.5, r[3] - 6.0)), px(max(1.0, r[4] - 6.0)))
         end
       end
       return NTuple{4,Float64}[]
     end
     out = NTuple{4,Float64}[]
-    cur.caret_rect !== nothing && push!(out, cur.caret_rect)
-    if prev.caret_rect !== nothing
+    now !== nothing && push!(out, now)
+    if was !== nothing
       dy = num(prev.scroll - cur.scroll)
-      r = prev.caret_rect
-      shifted = (r[1], r[2] + dy, r[3], r[4])
-      shifted != cur.caret_rect && push!(out, shifted)
+      shifted = (was[1], was[2] + dy, was[3], was[4])
+      shifted != now && push!(out, shifted)
     end
     return out
   end
@@ -336,8 +342,8 @@ text_dirty(d::Document, ui::ConcreteRect, prev, cur) = begin
     (ch !== nothing && !ch.lookback && ch.head + ch.tail >= cur.nlines - 1) || return nothing
   end
   out = NTuple{4,Float64}[]
-  prev.caret_rect !== nothing && push!(out, prev.caret_rect)
-  cur.caret_rect !== nothing && cur.caret_rect != prev.caret_rect && push!(out, cur.caret_rect)
+  was !== nothing && push!(out, was)
+  now !== nothing && now != was && push!(out, now)
   if prev.ver != cur.ver || prev.caret[1] != cur.caret[1]
     # The bands are kept from the top of the text: see `paint_key`. A page that moved has its whole box drawn again anyway.
     on_screen((x, y, wide, tall)) = (x, y + num(ui.top), wide, tall)

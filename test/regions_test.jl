@@ -2,7 +2,7 @@
 @use Test: @testset, @test
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window MouseMove onmouse
-@use "github.com/jkroso/UI.jl" px save_png frame_stats focus rect scene
+@use "github.com/jkroso/UI.jl" px save_png frame_stats focus rect scene paint_key
 @use "github.com/jkroso/UI.jl/Interface/draw" frame
 @use "github.com/jkroso/UI.jl/Interface/abstract" skipping version
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
@@ -247,6 +247,23 @@ end
     @test st_on.dirty_rects == 1 && st_on.dirty_area < 0.02 && !st_on.scroll_blitted
     compare_buffer(e, w, p_on)
     frame(w)
+
+    # Crossing the viewport boundary must not change the type of the
+    # document key. Keep the caret lit throughout the redraw comparisons.
+    e.blink = time() + 30
+    doc = e.nodes[:document]
+    visible = paint_key(doc, rect(doc))
+    @test visible.caret_bounds.rect !== nothing
+    for offset in (480px, 0px)
+      e.scroll.offset = offset
+      moved = copy(frame(w))
+      key = paint_key(doc, rect(doc))
+      @test typeof(key) === typeof(visible)
+      @test (key.caret_bounds.rect === nothing) == (offset > 0px)
+      compare_buffer(e, w, moved)
+      frame(w)
+    end
+    e.blink = time()
 
     # 3) Vertical scroll down & up uses scroll-blit and matches full redraw bit-for-bit
     e.buf.reading = true
