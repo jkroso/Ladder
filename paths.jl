@@ -8,9 +8,10 @@
 #     tilde("/Users/sam/notes")                                  # "~/notes", or "~\\notes" on Windows
 #     from_top("~/notes")                                        # true
 #     joined("/Users/sam", "notes/a.md")                         # "/Users/sam/notes/a.md"
+#     kept_name("localhost:3000")                                # the same, or "localhost%3A3000" on Windows
 #     has_scheme("https://julialang.org")                        # true, and false for "C:\\notes\\a.md"
 
-export inside_path, past_path, relative, slashed, from_top, tilde, joined, unended, has_scheme
+export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme
 
 "What's between the names of a path on this system"
 const BETWEEN = Base.Filesystem.path_separator
@@ -47,6 +48,26 @@ relative(path, from) = slashed(relpath(path, from))
 
 "The path of what `name` says in the folder `dir`. `name` has / between its names, as git and a web address have it."
 joined(dir, name) = Sys.iswindows() ? joinpath(dir, replace(name, '/' => '\\')) : joinpath(dir, name)
+
+"""
+`name`, a part of a web address, as the name of a file or a folder here. A Mac
+and Linux allow any name with no / in it. Windows reads `\\` as / and `C:` as
+another disk, allows some characters in no name, drops a dot or a space at the
+end, and takes `con.txt` for the keyboard. So there such a character is written
+as an address writes it: `a:b` is the file `a%3Ab`. `given_name` gives the
+name back.
+"""
+kept_name(name::AbstractString) = Sys.iswindows() ? windows_name(name) : String(name)
+given_name(name::AbstractString) = Sys.iswindows() ? name_of_windows(name) : String(name)
+
+const NOT_IN_WINDOWS = r"[<>:\"/\\|?*\x00-\x1f]|%(?=[0-9a-fA-F]{2})|[. ]$"   # a % that could be one of ours is written so too
+const WINDOWS_DEVICE = r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$) *(\.|$)"i
+percent(c) = "%" * uppercase(string(UInt8(only(c)), base=16, pad=2))
+windows_name(name::AbstractString) = begin
+  name = replace(name, NOT_IN_WINDOWS => percent)
+  occursin(WINDOWS_DEVICE, name) ? percent(name[1:1]) * name[2:end] : name
+end
+name_of_windows(name::AbstractString) = replace(name, r"%[0-9a-fA-F]{2}" => c -> string(Char(parse(UInt8, c[2:3], base=16))))
 
 "True when `name` starts as an address does, like https: or mailto:, so it isn't a path. A single letter is a drive of Windows: C:\\notes."
 has_scheme(name::AbstractString) = occursin(r"^[a-z][a-z0-9+.-]+:"i, name)

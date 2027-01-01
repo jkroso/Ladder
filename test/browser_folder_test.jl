@@ -79,7 +79,7 @@ const w = Window(e, size=(1000px, 800px))
 const (; frames) = drive(w, frames=3)
 frames()
 said() = something(K.said_result(e), ("", 0.0))[1]
-at(p) = joinpath(browser, p)
+at(p) = joinpath(browser, K.kept_name.(split(p, '/'))...)
 
 @testset "where each address goes, from the folder of its site" begin
   @test Remote.copy_path("https://example.com/a/b.html", page=true) == "a/b.md"
@@ -111,6 +111,16 @@ end
   @test K.browser_path("https://example.com/i/air%20cost.png") == at("example.com/i/air cost.png")
   @test K.browser_path("https://example.com:8080/a.md", page=true) == at("example.com:8080/a.md")
   @test K.browser_path("https://example.com/.ladder") === nothing && K.browser_path("notes.md") === nothing
+  # Whatever a site calls its files, they stay in its own folder. On Windows \\ separates folders too, and C: is a disk.
+  for name in ("a%5C..%5C..%5C..%5Cx.bat", "%5C%5Ccomputer%5Cfiles%5Cx.md", "C%3A%5Cx.md", "a/C%3Ax.md", "Talk%3AMain.md", "what%3F.md", "con.md", "a.%20")
+    path = K.browser_path("https://example.com/$name")
+    @test path !== nothing && dirname(path) in (at("example.com"), at("example.com/a")) && normpath(path) == path
+    mkpath(dirname(path))
+    write(path, "x")
+    @test basename(path) in readdir(dirname(path)) && K.web_address(path) != ""
+    rm(path)
+  end
+  @test basename(something(K.site_folder("https://example.com:8080/"), (path=at("example.com:8080"),)).path) == basename(at("example.com:8080"))
   # A file or a folder of the browser folder has a web address. Any other path has none.
   mkpath(at("example.com/x y"))
   write(at("example.com/x y/plain.md"), "# Plain\n")

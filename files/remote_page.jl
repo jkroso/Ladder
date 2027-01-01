@@ -180,7 +180,8 @@ end
 """
 The file of the browser folder that keeps what's at `address`, or nothing when
 no file can, as for a name that starts with a dot. A `page` of Markdown ends in
-.md, and a page of HTML (`html`) in .html. Any other file keeps its name.
+.md, and a page of HTML (`html`) in .html. Any other file keeps its name, as
+`kept_name` writes it. Whatever the address is, the file is in the site's folder.
 """
 browser_path(address::AbstractString; page=false, html=false) = begin
   host = lowercase(Remote.host(address))
@@ -188,7 +189,11 @@ browser_path(address::AbstractString; page=false, html=false) = begin
   rel = Remote.copy_path(address; page)
   rel === nothing && return nothing
   html && !(lowercase(splitext(rel)[2]) in HTMLS) && (rel *= ".html")
-  joined(joinpath(browser_folder(), host), rel)
+  names = kept_name.(split(rel, '/'))
+  any(n -> ncodeunits(n) > 250, names) && return nothing   # longer than a file's name can be
+  site = joinpath(browser_folder(), kept_name(host))
+  path = joinpath(site, names...)
+  inside_path(normpath(path), normpath(site)) ? path : nothing
 end
 
 """
@@ -202,7 +207,7 @@ web_address(path::AbstractString) = begin
   from = isfile(path) ? copied_from(path) : ""
   isempty(from) || return from
   # A file that has lost its mark, or a folder: its place in the folder says its address
-  parts = split(replace(relpath(path, browser_folder()), '\\' => '/'), '/')
+  parts = given_name.(split(slashed(relpath(path, browser_folder())), '/'))
   rest = join(parts[2:end], '/')
   isdir(path) ? (rest = isempty(rest) ? "" : rest * "/") : (rest = replace(rest, r"(^|/)index\.(md|html)$" => s"\1"))
   "https://" * parts[1] * "/" * replace(rest, '%' => "%25", ' ' => "%20", '#' => "%23", '?' => "%3F")
@@ -309,7 +314,7 @@ its object is of the kind that its path has.
 site_folder(address::AbstractString) = begin
   host = lowercase(Remote.host(address))
   (Remote.isaddress(address) && !isempty(host) && !startswith(host, '.') && !occursin('/', host)) || return nothing
-  path = joinpath(browser_folder(), host)
+  path = joinpath(browser_folder(), kept_name(host))
   # The folder's own page says its kind, and loads the code of the kind. It runs now if it hasn't.
   isdir(path) && folder_pages!(path)
   d = try

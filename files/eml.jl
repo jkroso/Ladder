@@ -35,7 +35,7 @@ flat(s) = replace(s, r"[\t\r\n]+" => " ")
 
 "`s` as part of a file's name: no more than `most` characters and `room` bytes, with nothing that a name can't hold"
 clean(s, most, room) = begin
-  s = strip(replace(replace(s, r"[/:\\\x00-\x1f\x7f]" => " "), r"\s+" => " "))
+  s = strip(replace(replace(s, Sys.iswindows() ? r"[/:\\<>\"|?*\x00-\x1f\x7f]" : r"[/:\\\x00-\x1f\x7f]" => " "), r"\s+" => " "))
   s = String(lstrip(first(s, most), '.'))
   while sizeof(s) > room
     s = String(chop(s))

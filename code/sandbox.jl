@@ -100,7 +100,7 @@ end
 
 "The site of the sandbox that the code of the pages of `site` runs in, with its own folder of the browser folder"
 sandbox_site(site::AbstractString) =
-  Guard.Site(site, joinpath(browser_folder(), lowercase(Remote.host(site))), key -> sandbox_answer(site, key))
+  Guard.Site(site, joinpath(browser_folder(), kept_name(lowercase(Remote.host(site)))), key -> sandbox_answer(site, key))
 
 "The sandbox of each module of a page's code, by the module (weak keys so reset modules are GC'd)"
 const SANDBOXES = WeakKeyDict{Module,Guard.Context}()

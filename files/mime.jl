@@ -1133,6 +1133,7 @@ write it. A part with no name gets one from its type, like "attachment.pdf".
 """
 filename(p::Part) = begin
   name = replace(p.name, r"[/\\:<>]|[\x00-\x1f\x7f]" => "-", r"\s" => " ", r"%(?=2[089])" => "-")
+  Sys.iswindows() && (name = replace(name, r"[\"|?*]|[. ]+$" => "-"))
   name = String(strip(lstrip(strip(name), '.')))
   known = findfirst(e -> first(e) == p.type, ENDINGS)
   isempty(name) && (name = p.type == "message/rfc822" ? "message" : "attachment")
