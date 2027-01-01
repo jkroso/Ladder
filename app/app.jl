@@ -2242,10 +2242,25 @@ delete a temporary file, and each of those would open a window of Ladder.
 """
 is_app() = isempty(PROGRAM_FILE) && all(c -> isempty(c[2]), Base.unsafe_load_commands(Base.JLOptions().commands))
 
+"""
+Say in a window that Ladder had to close, with the error `e` and where its
+record is. Only Windows needs it, where a program that ends by itself leaves
+nothing on the screen.
+"""
+say_crash(e, record) = begin
+  Sys.iswindows() || return nothing
+  why = replace(first(sprint(showerror, e), 400), '\0' => ' ')
+  words = "Ladder had to close.\n\n$why\n\nThe record of it is in $record"
+  ccall((:MessageBoxW, "user32"), Cint, (Ptr{Cvoid}, Cwstring, Cwstring, UInt32), C_NULL, words, "Ladder", 0x00010010)   # a red cross, in front of the other windows
+  nothing
+end
+
 function (@main)(args::Vector{String})
   is_app() || return 0
   run_app(open_ladder, args, self_test;
-          on_crash=(e, bt, a) -> log_crash!(e, bt; path=crash_log_path(support()),
-                                            version=APP_VERSION, args=a,
-                                            context=crash_context(editors)))
+          on_crash=(e, bt, a) -> begin
+            record = crash_log_path(support())
+            log_crash!(e, bt; path=record, version=APP_VERSION, args=a, context=crash_context(editors))
+            say_crash(e, record)
+          end)
 end
