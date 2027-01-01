@@ -450,5 +450,5 @@ Offer.tools(::ImageView) = Tool[
   Tool(redo!, "redo!(shown)", "Redo the last undone image edit."),
   Tool(save!, "save!(shown; flatten=false)", "Save `.art` project or raster file (set `flatten=true` to flatten layered raster)."),
   Tool(promote_to_project!, "promote_to_project!(shown; project_dir=nothing)", "Promote a raster file with edits into a full `ImageDirectory` containing `project.art` and assets."),
-  Tool(export_image!, "export_image!(shown, out; format=\"\", quality=90)", "Export the full-resolution composition to PNG, JPG, WebP, HEIC, or TIFF."),
+  Tool(export_image!, "export_image!(shown, out; format=\"\", quality=90)", "Export the full-resolution composition to PNG, JPG, WebP, $(Sys.isapple() ? "HEIC or TIFF" : "TIFF or BMP")."),
 ]

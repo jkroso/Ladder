@@ -512,19 +512,10 @@ function _encode_via_macos(png_bytes::Vector{UInt8}, uti::AbstractString; qualit
   end
 end
 
-"""
-Encode a `Ptr{Skia.sk_image_t}` into bytes for `format` (`png`, `jpg`, `webp`, `heic`, `tiff`, `bmp`).
-It's an error when nothing comes of it, so that a file is never written over with nothing.
-"""
-function encode_skimage(img::Ptr{Skia.sk_image_t}, format::AbstractString="png"; options...)::Vector{UInt8}
-  out = _encoded(img, format; options...)
-  isempty(out) && error("Ladder couldn't write the picture as $(uppercase(format)).")
-  out
-end
-
-function _encoded(img::Ptr{Skia.sk_image_t}, format::AbstractString;
-                  quality::Integer=90,
-                  ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
+"Encode a `Ptr{Skia.sk_image_t}` into bytes for `format` (`png`, `jpg`, `webp`, `heic`, `tiff`, `bmp`)."
+function encode_skimage(img::Ptr{Skia.sk_image_t}, format::AbstractString="png";
+                        quality::Integer=90,
+                        ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
   img == C_NULL && error("Cannot encode null SkImage.")
   fmt = lstrip(lowercase(strip(String(format))), '.')
   q = clamp(Int(quality), 1, 100)
