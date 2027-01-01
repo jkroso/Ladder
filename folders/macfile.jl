@@ -106,7 +106,8 @@ keep_extra!(path::AbstractString, name::AbstractString, value::AbstractString) =
     try
       was = mtime(path)
       write("$path:$name", value)
-      open(f -> Base.Filesystem.futime(f, was, was), path, "r+")
+      f = Base.Filesystem.open(path, Base.Filesystem.JL_O_RDWR)
+      try Base.Filesystem.futime(f, was, was) finally close(f) end
     catch
     end
   end
