@@ -871,6 +871,8 @@ const COMMAND_GROUPS = with_added([
     Command(:bigger, "Make the text bigger", :window, "cmd+equal", (e, w, _) -> zoom!(e, zoom_for(text_size(e) + 1))),
     Command(:smaller, "Make the text smaller", :window, "cmd+minus", (e, w, _) -> zoom!(e, zoom_for(text_size(e) - 1))),
     Command(:usual_size, "Put the text back to its usual size", :window, "cmd+0", (e, w, _) -> zoom!(e, 1.0)),
+    # On a Mac, it's in the menu of the system, and the green button does it
+    (Sys.isapple() ? () : (Command(:full_screen, "Fill the screen with the window, or put it back", :window, "f11", (e, w, _) -> fill_screen!(w, !fills_screen(w))),))...,
     # The app that's built has no layout inspector
     (BUILDING_APP ? () : (Command(:inspector, "Show or hide the layout inspector", :window, "cmd+opt+i", (e, w, _) -> toggle_inspector!(w)),))...],
   "The text" => [

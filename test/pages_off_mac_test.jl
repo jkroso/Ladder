@@ -9,7 +9,7 @@
 @use "../folders/macfile" => MacFiles
 @use "../files/pictures" => Pictures
 @use "../pdf/bridge" => Bridge
-@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress onkey
 @use "github.com/jkroso/UI.jl"...
 
 const dir = mktempdir()
@@ -79,6 +79,17 @@ end
   # A picture that's made smaller for the page still says how big it is
   how, key = finished(() -> Pictures.picture_async(joinpath(dir, "6d4b"), side=100))
   @test how == :ready && Pictures.natural(key) == (1024, 1024)
+end
+
+Sys.isapple() || @testset "F11 fills the screen with the window" begin
+  editor = K.build_editor(joinpath(dir, "marked.md"))
+  window = Window(editor, size=(900px, 700px))
+  frame(window)
+  keys = only(K.keys_now(editor).of[:full_screen])
+  @test only(keys).key == Keys.f11 && K.caps(keys) == "F11"
+  # A window that isn't on the screen stays as it is. MiniFB's input_test.jl fills a real one.
+  onkey(window, KeyPress{Keys.f11}(0, window)); frame(window)
+  @test !editor.full_screen && !isopen(window)
 end
 
 @testset "what the system keeps with a file, beside what's in it" begin

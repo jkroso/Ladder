@@ -594,7 +594,7 @@ leave_part!(e, by::Int=0) = begin
 end
 
 "Commands for the window that leave the keyboard in the part of another page that has it"
-const KEEP_PART = (:save, :bigger, :smaller, :usual_size, :inspector, :sidebar, :hidden_files, :settings, :commands)
+const KEEP_PART = (:save, :bigger, :smaller, :usual_size, :full_screen, :inspector, :sidebar, :hidden_files, :settings, :commands)
 
 """
 What a key does in a part of another page before the part's editor does what

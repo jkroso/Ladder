@@ -63,7 +63,7 @@ const BAR_ROOM = 64px    # the bottom of the window, where the bar of buttons is
 const MODEL_FOOT = 34px  # how tall the line under a model is, which says what the model is
 const MOST_ZOOM = 8.0    # the biggest a picture gets: this many times its own size, or the size that fits the window if that's bigger
 "The commands that do what they always do while a picture fills the window. The rest would change the page under it."
-const PAGE_COMMANDS = (:save, :open, :open_project, :print, :close, :settings, :sidebar, :sidebar_keys)
+const PAGE_COMMANDS = (:save, :open, :open_project, :print, :close, :settings, :sidebar, :sidebar_keys, :full_screen)
 
 "What fills the window, over the page"
 @def mutable struct ZoomView <: SemanticUI

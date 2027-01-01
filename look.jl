@@ -655,6 +655,7 @@ const OWN_SENTENCES = (
   " When photos say where they were taken, as a phone's photos do, a map over the grid has a dot for each one. Click a dot to go to its photo." => "",
   "- **The Trash.** Your home folder lists it. Each thing has the folder that it was in. Choose one and press ⌘⌫, or right-click it and choose Put Back, to move it back there. Ladder never empties the Trash. The Finder does that.\n" => "",
   "In Downloads, Pictures and the Trash, click" => "In Downloads and Pictures, click",
+  "For more room for the page, choose" => "Press F11 to have the window fill the screen, and F11 again to put it back. For more room for the page, choose",
   "the version of your macOS" => Sys.iswindows() ? "the version of your Windows" : "the name of your system",
   "Ladder's layout is its own: macOS doesn't let another app move the icons of the Mac's desktop, so those stay where they are." =>
     "Ladder's layout is its own, so the icons of your computer's own desktop stay where they are.",
