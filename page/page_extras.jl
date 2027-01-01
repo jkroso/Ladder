@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI GeometricUI describe window_of focus with_theme handled draw ui scene popup! close_popup! ishovered cursor redraw_in! TextInput Icon Mermaid click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring jstring with_pool
 @use "../spelling" misspelt learn!
+@use "../text_search" SHORT_QUERY ascii_lower ascii_match
 @use "../html" html footnotes NOTE escape inline_pictures
 @use "../html_runtime" RawHtml with_html_ctx need! wrap_live style!
 @use "../html_ui" ui_html
@@ -261,6 +262,9 @@ end
   action::Symbol = :next
 end
 
+const FindMatches = Vector{NTuple{3,Int}}
+const FIND_HISTORY_BYTES = 2 * 1024^2
+
 "What a window keeps of the bar that finds text in the page, between frames"
 @def mutable struct FindState
   open::Bool = false                           # the bar shows
@@ -268,8 +272,10 @@ end
   text::String = ""                            # the field's text when the page last went to a place that has it
   source::WeakRef = WeakRef(nothing)          # a reopened file can have the same path and version
   version::Int = -1
+  rows::Int = 0
   query::String = ""
-  found::Vector{NTuple{3,Int}} = NTuple{3,Int}[]
+  found::FindMatches = NTuple{3,Int}[]
+  prefixes::Vector{Tuple{String,FindMatches}} = Tuple{String,FindMatches}[]
 end
 
 finding(e) = state_of(e, FindState).open
@@ -298,6 +304,20 @@ close_find!(e) = (state_of(e, FindState).open = false; focus(e); touch!(e); noth
 
 "Append non-overlapping matches, counting each UTF-8 character only once on long lines."
 find_on_line!(out, i, line, q, n) = begin
+  if n <= SHORT_QUERY && isascii(line)
+    sizeof(q) == n || return
+    a = codeunit(q, 1)
+    col = 0
+    while col <= sizeof(line) - n
+      if ascii_lower(codeunit(line, col + 1)) == a && ascii_match(line, col, q, 2)
+        push!(out, (i, col, col + n))
+        col += n
+      else
+        col += 1
+      end
+    end
+    return
+  end
   # The first keystrokes visit most lines. Compare in place to avoid a lowercase copy.
   if n == 1
     want = first(q)
@@ -328,31 +348,103 @@ find_on_line!(out, i, line, q, n) = begin
   end
 end
 
+# Backspacing can restore an earlier result directly. Keep only ancestors
+# of the current query, up to eight results and 2 MiB of text and matches.
+find_prefix!(s, q, same) = begin
+  prior = s.prefixes
+  if !same || isempty(q)
+    empty!(prior)
+  elseif !isempty(s.query) && startswith(q, s.query)
+    size = sizeof(s.query) + sizeof(s.found)
+    if size <= FIND_HISTORY_BYTES
+      push!(prior, (s.query, s.found))
+      while length(prior) > 8 || sum(p -> sizeof(p[1]) + sizeof(p[2]), prior) > FIND_HISTORY_BYTES
+        popfirst!(prior)
+      end
+    end
+    return s.query, s.found
+  else
+    while !isempty(prior) && !startswith(q, last(prior)[1])
+      pop!(prior)
+    end
+    isempty(prior) || return last(prior)[1] == q ? pop!(prior) : last(prior)
+  end
+  "", s.found
+end
+
+# Matches never span lines. The edit journal identifies the unchanged
+# prefix and suffix, including when several edits arrive between frames.
+find_changed!(out, old, lines, q, n, change) = begin
+  before = searchsortedfirst(old, (change.head + 1, 0, 0)) - 1
+  after = searchsortedfirst(old, (change.old_length - change.tail + 1, 0, 0))
+  for i in change.head+1:change.new_length-change.tail
+    find_on_line!(out, i, lines[i], q, n)
+  end
+  shift = change.new_length - change.old_length
+  # Most typing leaves all matches in place. Compare just the edited
+  # lines before copying what can be a very long list of positions.
+  if (shift == 0 || after > length(old)) && out == @view(old[before+1:after-1])
+    return old
+  end
+  matches = FindMatches(undef, before + length(out) + length(old) - after + 1)
+  copyto!(matches, 1, old, 1, before)
+  copyto!(matches, before + 1, out, 1, length(out))
+  k = before + length(out)
+  if shift == 0
+    copyto!(matches, k + 1, old, after, length(old) - after + 1)
+  else
+    for (i, lo, hi) in @view old[after:end]
+      k += 1
+      matches[k] = (i + shift, lo, hi)
+    end
+  end
+  matches
+end
+
 "Each place in the document that has the bar's text: its line, and the columns where it starts and ends"
 found(e) = begin
   s = state_of(e, FindState)
   b = e.buf
   q = s.open ? lowercase(find_input(e).text) : ""
-  same = s.version == b.version && s.source.value === b
+  current = s.source.value === b
+  same = current && s.version == b.version
   (isempty(q) || same) && s.query == q && return s.found
+  prefix, matches = find_prefix!(s, q, same)
+  if !isempty(q) && prefix == q
+    s.query, s.found = q, matches
+    return matches
+  end
   out = NTuple{3,Int}[]
   n = length(q)
-  if same && !isempty(s.query) && startswith(q, s.query)
-    # Extending the query can only remove matching lines. Rescan the entire
-    # line, since the longer query can start inside an earlier match.
-    previous = 0
-    for (i, _, _) in s.found
-      i == previous && continue
-      find_on_line!(out, i, b.lines[i], q, n)
-      previous = i
+  if !isempty(prefix)
+    # When the first letter occurs only once in the old query, we know
+    # every possible start. Otherwise a match could have been hidden
+    # inside another one, as when extending "aa" to "aab" in "aaab".
+    extend = n <= SHORT_QUERY && sizeof(q) == n && count(==(first(q)), prefix) == 1
+    previous, check, stop = 0, false, 0
+    for (i, lo, hi) in matches
+      line = b.lines[i]
+      if i != previous
+        previous, check, stop = i, extend && isascii(line), 0
+        check || find_on_line!(out, i, line, q, n)
+      end
+      if check && stop <= lo && lo + n <= sizeof(line) && ascii_match(line, lo, q, hi - lo + 1)
+        stop = lo + n
+        push!(out, (i, lo, stop))
+      end
     end
   elseif n > 0
-    for (i, line) in enumerate(b.lines)
-      find_on_line!(out, i, line, q, n)
+    change = current && s.query == q ? change_since(b, s.version, s.rows) : nothing
+    if change === nothing
+      for (i, line) in enumerate(b.lines)
+        find_on_line!(out, i, line, q, n)
+      end
+    else
+      out = find_changed!(out, s.found, b.lines, q, n, change)
     end
   end
-  same || (s.source = WeakRef(b))
-  s.version, s.query, s.found = b.version, q, out
+  current || (s.source = WeakRef(b))
+  s.version, s.rows, s.query, s.found = b.version, length(b.lines), q, out
   out
 end
 

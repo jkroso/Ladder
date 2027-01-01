@@ -2,6 +2,8 @@
 
 @use Test: @test, @testset
 @use "../blocks/find" => F
+@use "../text_search" has_words
+@use "../markdown" classify
 
 const PAGE = ["---", "title: Call the plumber", "---",
               "# The **Kitchen** job", "",
@@ -145,4 +147,21 @@ end
   end
   @test !isempty(cache)
   @test F.found_runs("aaÄä界", ["aaä", "Ää"]) == [("aaÄä", true), ("界", false)]
+end
+
+@testset "Case-insensitive words and display limits preserve the full count" begin
+  for line in ("", "ABC [abc] _123", "Wörds Café", "Kelvin", "A"^64 * "b", "💡[AbC]"),
+      words in (String[], [""], ["abc"], ["abc", "["], ["@"], ["a"^32], ["a"^33 * "b"], ["café"], ["ke"])
+    @test has_words(line, words) == all(w -> occursin(w, lowercase(line)), words)
+  end
+  lines = repeat(["# Find", "A **test** line", "", "```julia", "Test()", "```", ""], 150)
+  kinds = classify(lines)
+  for wants in (Symbol[], [:code], [:paragraph])
+    all_rows = F.search(wants, ["TEST"], "a.md", lines, kinds)
+    for limit in (0, 1, 200, 500)
+      rows, total = F.limited_search(wants, ["TEST"], "a.md", lines, kinds, limit)
+      @test rows == first(all_rows, limit)
+      @test total == length(all_rows) == (isempty(wants) ? 300 : 150)
+    end
+  end
 end

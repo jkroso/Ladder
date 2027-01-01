@@ -13,7 +13,7 @@ function sample(label, search, before, after)
     push!(times, 1000run.time)
     push!(bytes, run.bytes)
   end
-  @printf("%-25s median %7.3f ms   p95 %7.3f ms   %9d bytes\n",
+  @printf("%-25s median %9.5f ms   p95 %9.5f ms   %9d bytes\n",
           label, median(times), quantile(times, 0.95), median(bytes))
   flush(stdout)
 end
@@ -37,6 +37,45 @@ function searches(dir)
   sample("Code first letter", find, "", "f")
   sample("Code next letter", find, "f", "fu")
   sample("Code refine query", find, "fun", "func")
+  sample("Code paste word", find, "", "function")
+  sample("Code backspace", find, "func", "fun")
+  sample("Code delete after paste", q -> (q == "func" && find(""); find(q)), "func", "fun")
+  function shorten(q)
+    if q == "function"
+      find("")
+      for i in 1:length(q)
+        find(first(q, i))
+      end
+    else
+      for i in length(q):-1:1
+        find(first(q, i))
+      end
+    end
+  end
+  sample("Code 7 backspaces", shorten, "function", "functio")
+  find("function")
+  # Include the edit, keeping Find open. Clear the journal for the
+  # comparison run so the search has to read the whole buffer.
+  function edit_search(insert, full)
+    K.edit!(e.buf, (10000, 0), (10000, insert ? 0 : 9), insert ? "function " : ""; typing=true)
+    full && empty!(e.buf.changes)
+    K.found(e)
+  end
+  edit_search(true, false)
+  for full in (true, false)
+    sample(full ? "Code edit, fresh scan" : "Code edit, journal", insert -> edit_search(insert, full), false, true)
+  end
+  # A common letter can have many thousands of matches. Appending a
+  # different letter at the end of a line leaves every position intact.
+  hits = find("e")
+  col = length(e.buf.lines[10000])
+  function edit_end(insert)
+    K.edit!(e.buf, (10000, col), (10000, insert ? col : col + 1), insert ? "!" : ""; typing=true)
+    K.found(e)
+  end
+  edit_end(true)
+  sample("Code edit, same matches", edit_end, false, true)
+  @assert K.found(e) == hits
   e.buf = K.Buffer(path="long.txt", lines=[repeat("éa", 20000)])
   sample("One long Unicode line", find, "", "a")
   @assert length(find("a")) == 20000

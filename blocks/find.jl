@@ -38,6 +38,7 @@
 
 @use "../markdown" Kind Line classify spans has_markup_char isdone isdivider MATTER TOML_MATTER PICTURE_ADDRESS
 @use "../fuzzy" match_runs
+@use "../text_search" has_words
 
 "The language of a code block that is a list of what was found"
 const FIND = "find"
@@ -319,11 +320,10 @@ matches(q::Query, path::AbstractString, lines, kinds=classify(lines)) = begin
     l.kind in (Kind.blank, Kind.fence, Kind.code, Kind.rule) && continue
     fits(want, lines[i], l) || continue
     # A line that hasn't the words as it's written hasn't them as it reads, and is quick to rule out
-    isempty(words) || (raw = lowercase(lines[i]); all(w -> occursin(w, raw), words)) || continue
+    has_words(lines[i], words) || continue
     text = line_words(lines[i], l)
     isempty(text) && continue
-    low = lowercase(text)
-    all(w -> occursin(w, low), words) || continue
+    has_words(text, words) || continue
     push!(out, Match(String(path), i, text, line_kind(lines[i], l)))
   end
   out
@@ -348,11 +348,16 @@ the heading over it is a line of its own.
 The search at the top of the window uses this. A `find` block lists one kind,
 with `matches`.
 """
-search(wants, words, path::AbstractString, lines, kinds=classify(lines); span=eachindex(kinds), cache=nothing) = begin
+search(wants, words, path::AbstractString, lines, kinds=classify(lines); span=eachindex(kinds), cache=nothing) =
+  first(limited_search(wants, words, path, lines, kinds, typemax(Int); span, cache))
+
+"Count every match but keep only the first `limit` rows for display."
+limited_search(wants, words, path, lines, kinds, limit; span=eachindex(kinds), cache=nothing) = begin
   words = lowercase.(words)
   every = isempty(wants)
   has(hay) = all(w -> occursin(w, hay), words)
   out = Tuple{Match,Symbol}[]
+  total = 0
   for i in span
     l = kinds[i]
     is = block_at(kinds, i)
@@ -363,7 +368,8 @@ search(wants, words, path::AbstractString, lines, kinds=classify(lines); span=ea
         own = lowercase(join(view(lines, block_span(kinds, i)), "\n"))
         has(every ? own : lowercase(text) * "\n" * own) || continue
       end
-      push!(out, (Match(String(path), i, text, is), is))
+      total += 1
+      total <= limit && push!(out, (Match(String(path), i, text, is), is))
       continue
     end
     l.kind in (Kind.blank, Kind.fence, Kind.code, Kind.rule) && continue
@@ -372,13 +378,14 @@ search(wants, words, path::AbstractString, lines, kinds=classify(lines); span=ea
     fit === nothing && continue
     as = fit isa Symbol ? fit : wants[fit]
     # A line that hasn't the words as it's written hasn't them as it reads, and is quick to rule out
-    isempty(words) || has(lowercase(line)) || continue
+    has_words(line, words) || continue
     text = line_words(line, l, cache)
     isempty(text) && continue
-    isempty(words) || has(lowercase(text)) || continue
-    push!(out, (Match(String(path), i, text, line_kind(line, l)), as))
+    has_words(text, words) || continue
+    total += 1
+    total <= limit && push!(out, (Match(String(path), i, text, line_kind(line, l)), as))
   end
-  out
+  out, total
 end
 
 "True when the list of `q` counts `m` as one of its own. A list of to-do items doesn't count an item that was ticked in it, though it still shows it."

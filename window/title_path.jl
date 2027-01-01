@@ -1464,9 +1464,8 @@ search_rows!(s::TitleSearch) = begin
     end
     total = length(rows)
   else
-    for (m, as) in Searches.search(s.wants, words, s.page, lines, ks; span, cache=s.read_lines)
-      things += 1
-      length(rows) < TS_MOST || continue
+    visible, things = Searches.limited_search(s.wants, words, s.page, lines, ks, TS_MOST; span, cache=s.read_lines)
+    for (m, as) in visible
       # A block shows as the heading over it. When the words are in the block's own lines, the row shows the line that has them too.
       over, said = "", m.text
       if Searches.isblock(m.kind) && !isempty(words) && !all(x -> occursin(x, lowercase(m.text)), words)
