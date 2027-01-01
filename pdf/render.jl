@@ -12,6 +12,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/UI.jl" skia_font has_image image_source
 @use "../files/pictures" => Pictures
+@use "../image/io" decode_image_file
 @use "./document" => PDFDoc
 @use "./pdfium" => Pdfium
 
@@ -373,22 +374,7 @@ function _load_annotation_image!(cache::Union{Nothing,TileCache}, image_path::Ab
       delete!(cache.loaded_image_ticks, ap)
     end
   end
-  bytes = try
-    read(ap)
-  catch
-    UInt8[]
-  end
-  isempty(bytes) && return (C_NULL, false)
-  img = GC.@preserve bytes begin
-    data = Skia.sk_data_new_with_copy(pointer(bytes), UInt64(length(bytes)))
-    if data == C_NULL
-      C_NULL
-    else
-      im = Skia.sk_image_new_from_encoded(data)
-      Skia.sk_data_unref(data)
-      im
-    end
-  end
+  img = decode_image_file(ap)   # a phone's HEIC photo and a TIFF picture too
   img == C_NULL && return (C_NULL, false)
   if cache !== nothing
     cache.tick += 1

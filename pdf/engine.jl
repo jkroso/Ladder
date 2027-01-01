@@ -10,6 +10,7 @@
 @use "./objects" => O
 @use "./objects" Name Ref_ Text Stream Dict_ look follow add! number
 @use "../system/words_in" finder
+@use "../image/io" decode_image_file
 @use "github.com/jkroso/JSON.jl" parse_json write_json
 @use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/UI.jl" skia_font
@@ -906,13 +907,10 @@ encoded(encode, pixels::Vector{UInt32}, w, h) = begin
 end
 jpeg_picture(bytes, w, h) = Stream(merge(picture_dict(w, h), Dict_("Filter" => Name("DCTDecode"), "Length" => length(bytes))), bytes)
 
-"The picture in the file at `path` as an object of a PDF file, with how see-through it is beside it. It's nothing when Skia can't read it."
+"The picture in the file at `path` as an object of a PDF file, with how see-through it is beside it. It's nothing when Ladder can't read it."
 picture_file!(file, path) = begin
   isfile(path) || return nothing
-  bytes = read(path)
-  data = GC.@preserve bytes Skia.sk_data_new_with_copy(pointer(bytes), Csize_t(length(bytes)))
-  image = Skia.sk_image_new_from_encoded(data)
-  Skia.sk_data_unref(data)
+  image = decode_image_file(path)
   image == C_NULL && return nothing
   w, h = Int(Skia.sk_image_get_width(image)), Int(Skia.sk_image_get_height(image))
   pixels = Vector{UInt32}(undef, w * h)
@@ -921,8 +919,10 @@ picture_file!(file, path) = begin
   Skia.sk_image_unref(image)
   ok || return nothing
   clear = any(c -> c >> 24 != 0xff, pixels)
-  # A photo goes in as the file that it is
-  made = !clear && length(bytes) > 3 && bytes[1:3] == UInt8[0xff, 0xd8, 0xff] ? jpeg_picture(jpeg(pixels, w, h, 0.92), w, h) : exact_picture(pixels, w, h)
+  # A photo stays packed as a photo is
+  head = open(io -> read(io, 12), path)
+  photo = length(head) == 12 && (head[1:3] == UInt8[0xff, 0xd8, 0xff] || head[5:8] == b"ftyp")
+  made = !clear && photo ? jpeg_picture(jpeg(pixels, w, h, 0.92), w, h) : exact_picture(pixels, w, h)
   if clear
     about = merge(picture_dict(w, h), Dict_("ColorSpace" => Name("DeviceGray")))
     made.about["SMask"] = add!(file, O.stream(UInt8[c >> 24 for c in pixels], about))

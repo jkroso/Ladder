@@ -13,6 +13,9 @@
 @use "../image/view" => View
 @use "../image/render" => Render
 @use "../image/commands" => Cmds
+@use "../pdf/render" => PDFRender
+@use "../pdf/engine" => Engine
+@use "../pdf/objects" => Objects
 
 const dir = mktempdir()
 
@@ -98,6 +101,20 @@ end
   write(kept, "a picture")
   @test_throws ErrorException Render.export_art(doc.art, kept; base_dir=dir)
   @test read(kept, String) == "a picture"
+end
+
+@testset "a PDF file takes a picture of each kind, and a sideways photo stands upright in it" begin
+  tiff = joinpath(dir, "in-pdf.tiff")
+  write(tiff, tiff_file(repeat(UInt8[10, 200, 30, 255], 20 * 10), 20, 10))
+  for (path, size) in (tiff => (20, 10), joinpath(dir, "held.jpg") => (48, 64), joinpath(dir, "held.heic") => (48, 64))
+    image, ours = PDFRender._load_annotation_image!(nothing, path)
+    @test image != C_NULL && ours
+    @test (Skia.sk_image_get_width(image), Skia.sk_image_get_height(image)) == size
+    Skia.sk_image_unref(image)
+    file = Objects.File()
+    found = Engine.picture_file!(file, path)
+    @test found !== nothing && found[2:3] == size
+  end
 end
 
 Sys.isapple() || @testset "an edited HEIC photo asks for a file of another kind" begin
