@@ -201,7 +201,7 @@ end
   @test K.right_part(e) == ()
   b = e.nodes[:right_panel]
   @test rect(b) !== nothing && K.num(rect(b).left) > 1000
-  @test K.tip(b) == "Hide git's panel  Right ⌘\\"
+  @test K.tip(b) == (Sys.isapple() ? "Hide git's panel  Right ⌘\\" : "Hide git's panel  Right Ctrl+\\")
   # A writable folder in a repository has no "Read only" lock in the top bar; a read-only one does
   has_lock(node) = (hasproperty(node, :from) && node.from isa K.ReadOnly) || (node isa K.GeometricUI && any(has_lock, node.children))
   @test !has_lock(K.describe(e.nodes[:topbar]))
@@ -310,7 +310,7 @@ end
   b = e.nodes[:right_panel]
   @test rect(b) !== nothing
   @test K.num(rect(b).left) > 1000   # at the right end
-  @test K.tip(b) == "Hide git's panel  Right ⌘\\"
+  @test K.tip(b) == (Sys.isapple() ? "Hide git's panel  Right ⌘\\" : "Hide git's panel  Right Ctrl+\\")
   wide = K.num(rect(e.nodes[(:repo, repo)]).width)
   table = K.num(rect(e.nodes[(:folder_table, repo)]).width)
   click(middle(b))

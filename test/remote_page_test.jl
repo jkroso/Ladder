@@ -803,7 +803,7 @@ end
   # A path from the page's folder, and one with other capitals, which goes to the file as the Finder names it
   K.navigate!(e, "other.md"); frames()
   @test e.buf.path == other
-  K.navigate!(e, replace(plan, "Local Notes" => "local notes")); frames()
+  K.navigate!(e, Sys.islinux() ? plan : replace(plan, "Local Notes" => "local notes")); frames()   # Linux has each way to write a name as a name of its own
   @test e.buf.path == plan
   # A folder shows as a link to it shows it
   K.navigate!(e, "../"); frames()

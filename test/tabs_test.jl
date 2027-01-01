@@ -678,8 +678,8 @@ end
   @test all(item -> (p = only(drawn_at(rect(item), "Preview")); abs(p.width / p.height - shape(item)) < 0.02 && shape(item) > 1.59), tree.children)
   # Each row shows the keys that show its tab, at its right end, with ⌘ held or not
   keys_of(item) = only(texts(item.firstchild)[end:end])
-  @test [keys_of(item) for item in tree.children] == ["⌘1", "⌘2", "⌘3"]
-  @test all(item -> K.num(only(drawn_at(rect(item), "Keys")).left) > K.num(rect(item).left + rect(item).width) - 40, tree.children)
+  @test [keys_of(item) for item in tree.children] == map(K.key_tip, ["⌘1", "⌘2", "⌘3"])
+  @test all(item -> K.num(only(drawn_at(rect(item), "Keys")).left) > K.num(rect(item).left + rect(item).width) - (Sys.isapple() ? 40 : 60), tree.children)
   shot(w, "tabs-drop.png")
   # Tab goes down, with ⌥ held or not, round to the top. ⇧Tab and ↑ go up.
   key(w, Keys.tab, opt); @test picked() == "b.md"
