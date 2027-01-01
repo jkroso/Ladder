@@ -88,7 +88,7 @@ gather(to, licences) = begin
     from = pop!(left)
     copy = joinpath(to, basename(from))
     isfile(copy) && continue
-    cp(realpath(from), copy)
+    write(copy, read(from))   # cp would make it a file that only reads, as Julia's own copy is, and some shared disks don't let that change
     chmod(copy, 0o755)
     append!(left, [found[name(n)] for n in needs(copy) if haskey(found, name(n))])
     Sys.islinux() && pack!(copy)
