@@ -46,7 +46,7 @@ check_media() = begin
     Media.pause!(p)
     Media.close!(p)
     # Nothing is left running when the build saves the image
-    wait_for(() -> istaskdone(p.film.task) && !Engine.guarding[]) || error("A video that was closed plays on")
+    wait_for(() -> p.film.task === nothing && !Engine.guarding[]) || error("A video that was closed plays on")
     rm(dir; recursive=true, force=true)
   end
   nothing

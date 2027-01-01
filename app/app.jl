@@ -1989,6 +1989,7 @@ scrub_for_image!() = begin
   scrub_names!(MathsMod, (:set_formulas,))
   scrub_names!(VideoViewMod, (:FILMSTRIPS, :THUMBNAILS, :TOASTS))
   VideoPlaybackMod.__init__()
+  FfmpegMod.leave_all!()   # a page that's still held can have a video, and its player a task
   foreach(m -> m.__init__(), (MediaLibsMod, FfmpegMod, MediaRecorderMod, VideoProgramsMod))
   VideoMetalSurfaceMod.reset!()
   lock(VideoSceneMod.drawing) do
