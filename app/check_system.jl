@@ -13,6 +13,7 @@
 @use "../system/words_in" => WordsIn
 @use "../system/dbus" => DBus
 @use "../image/tiff" tiff_pixels
+@use Dates
 
 "An error says what didn't work"
 check_system() = begin
@@ -34,6 +35,18 @@ check_system() = begin
     bus === nothing || DBus.close_bus(bus)
   end
   check_tiff()
+  check_clock()
+end
+
+"Check that `time()` tells two moments apart that are close together. Each frame needs that: see start.jl."
+check_clock() = begin
+  step = minimum(1:5) do _
+    at = time()
+    while time() == at end
+    time() - at
+  end
+  step < 0.001 || error("The clock goes in steps of $(1000 * step) ms")
+  abs(time() - Dates.datetime2unix(Dates.now(Dates.UTC))) < 2 || error("The clock has the wrong time")
 end
 
 "Read a picture of 2 × 1 pixels, red then blue, from a TIFF file"

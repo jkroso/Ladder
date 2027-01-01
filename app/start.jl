@@ -10,6 +10,19 @@
 
 using Kip
 
+# Julia's `time()` asks Windows for a clock that goes in steps of 2 to 16 ms, and of more on a busy computer. Ladder
+# and UI.jl move things by it and stop a frame's slow work by it, so steps that long show. Windows' other clock has
+# the same time without steps, and asking takes as long. Only the app has this: it's made before its code compiles.
+if Sys.iswindows()
+  Base.Libc.eval(quote
+    function time()
+      at = Ref{Int64}(0)   # tenths of a microsecond since 1601
+      ccall((:GetSystemTimePreciseAsFileTime, "kernel32"), Cvoid, (Ref{Int64},), at)
+      at[] / 1e7 - 11644473600
+    end
+  end)
+end
+
 # When you double-click a file, macOS starts the app and sends it a message
 # with the file to open. It doesn't pass the file as an argument. The message
 # goes to an object that GLFW makes as it starts, and that object has no
