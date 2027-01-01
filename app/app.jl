@@ -94,6 +94,7 @@ include("extensions.jl")
 @use "../cad/design_view" => DesignViewMod
 @use "../cad/engine" => Engines
 @use "../pdf/view" => PdfViewMod
+@use "../pdf/pdf_view" => PdfPageMod
 @use "../pdf/bridge" => PdfBridgeMod
 @use "../pdf/pdfium" => PdfiumMod
 @use "../window/developer" => DeveloperMod
@@ -422,6 +423,8 @@ unpack(dir) = begin
     SOURCE_FILES[file] = real
   end
   pages_dir[] = welcome
+  # The welcome page links to the page of your details for PDF forms
+  PdfPageMod.profile_page!(joinpath(welcome, "settings", "pdf-profile.md"))
   joinpath(welcome, "welcome.md")
 end
 

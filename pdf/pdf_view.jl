@@ -81,8 +81,8 @@ const DEFAULT_PROFILE_TEMPLATE = """
 ## Signatures
 """
 
-"Ensure `path` exists and has starter autofill field prompts if its Autofill section is empty."
-function _ensure_profile_template_file!(p::AbstractString)
+"Make the page of the person's details at `p`, with a line for each detail, unless it's there and has some. The welcome page links to it."
+function profile_page!(p::AbstractString)
   if !isfile(p)
     dir = dirname(p)
     isdir(dir) || mkpath(dir)
@@ -99,7 +99,7 @@ function _ensure_profile_template_file!(p::AbstractString)
       prof.fields[k] = ""
       push!(prof.field_order, k)
     end
-    PDFForms.save_profile(prof, p)
+    PDFForms.save_profile(p, prof)
   end
   p
 end
@@ -438,7 +438,7 @@ end
 
 function PDFViews.open_profile_file!(v::PDFViews.PDFEditorView, path::AbstractString)
   p = abspath(String(path))
-  _ensure_profile_template_file!(p)
+  profile_page!(p)
   e = _pdf_editor(v)
   if e !== nothing
     open!(e, p)
@@ -850,7 +850,7 @@ end
 "Open `pdf-profile.md` (creating a starter template if missing) to edit PDF autofill values and signatures."
 function open_pdf_autofill_profile!(e)
   p = abspath(PDFForms.default_profile_path())
-  _ensure_profile_template_file!(p)
+  profile_page!(p)
   open!(e, p)
   p
 end

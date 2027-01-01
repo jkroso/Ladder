@@ -113,6 +113,23 @@ function _pdf_view_for(e, path::AbstractString)
   error("No PDFEditorView open for $(path)")
 end
 
+@testset "the page of your details for PDF forms" begin
+  P = Kip.modules[realpath(joinpath(@__DIR__, "..", "pdf", "pdf_view.jl"))]
+  mktempdir() do dir
+    path = joinpath(dir, "settings", "pdf-profile.md")
+    P.profile_page!(path)
+    @test occursin("- Full Name:", read(path, String))
+    # One that has your details stays as it is, and one with an empty list gets the lines again
+    write(path, "# PDF Profile\n\n## Autofill\n\n- Full Name: Ann Example\n")
+    was = read(path, String)
+    P.profile_page!(path)
+    @test read(path, String) == was
+    write(path, "# PDF Profile\n\n## Autofill\n")
+    P.profile_page!(path)
+    @test occursin("Full Name", read(path, String)) && occursin("Website", read(path, String))
+  end
+end
+
 @testset "PDF Editor Headless Ladder Integration" begin
   saved_profile_path = PDFForms.PROFILE_PATH[]
   tmpdir = mktempdir()
