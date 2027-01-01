@@ -342,7 +342,8 @@ end
   ]
     write(victim, "keep")
     got = run(code)
-    @test (code, got isa Guard.Stopped || got isa Exception && occursin("sandbox", sprint(showerror, got))) == (code, true)
+    # A name that's Julia's own can be gone in another version of it
+    @test (code, got isa Guard.Stopped || got isa UndefVarError || got isa Exception && occursin("sandbox", sprint(showerror, got))) == (code, true)
     @test (code, isfile(victim) && read(victim, String)) == (code, "keep")
   end
 end
