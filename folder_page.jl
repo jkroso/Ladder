@@ -23,6 +23,7 @@
 @use "./files/pictures" picture
 @use "github.com/jkroso/URI.jl/FS" => FS FSObject
 @use "./files/remote" => Remote
+@use "./system/opener" opener_name
 @use "./files/database" DATABASES
 @use "./trace/profile" TRACES
 @use "./trace/logs" LOGS
@@ -217,13 +218,14 @@ url_path(url::Ptr{Cvoid}) = url == C_NULL ? "" : jstring(msg(url, "path"))
 """
 The app that opens the file at `path` when you double-click the file in the
 Finder: where that app is, or an empty string when macOS has no app for the file.
+Windows and Linux give the app's name: see system/opener.jl.
 """
 opener(path) = begin
-  (Sys.isapple() && isfile(path)) || return ""
-  # The top bar asks in each frame, and macOS looks through its list of apps each time
+  isfile(path) || return ""
+  # The top bar asks in each frame, and the system looks through its list of apps each time
   got = get(OPENERS, path, nothing)
   got !== nothing && time() - got[2] < 5 && return got[1]
-  app = with_pool(() -> url_path(msg(workspace(), "URLForApplicationToOpenURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(path)))))
+  app = !Sys.isapple() ? opener_name(path) : with_pool(() -> url_path(msg(workspace(), "URLForApplicationToOpenURL:", msg(cls("NSURL"), "fileURLWithPath:", nsstring(path)))))
   OPENERS[path] = (app, time())
   app
 end
@@ -238,8 +240,8 @@ outside_app(path) = (app = opener(path); app_name(app) == "Ladder" ? "" : app)
 "The app that `opener` last found for each file, and when it asked macOS"
 const OPENERS = Dict{String,Tuple{String,Float64}}()
 
-"The name of the app at `path`, like Ladder for /Applications/Ladder.app"
-app_name(path) = splitext(basename(path))[1]
+"The name of the app at `path`, like Ladder for /Applications/Ladder.app. On Windows and Linux `opener` gives the name itself."
+app_name(path) = Sys.isapple() ? splitext(basename(path))[1] : path
 
 "What the top bar calls the page that shows: `f(e)` gives the words, or nothing to leave the file's name"
 const PAGE_TITLES = SyncDict{Symbol,Any}()

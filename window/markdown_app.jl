@@ -4,6 +4,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe window_of open_url redraw_in!
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring with_pool
 @use "../app/facts" APP_ID
+@use "../system/opener" opener_name is_installed ask_default!
 @use "../base" exports...
 @use "../blocks/live_view" DefaultAsked
 @use "../files/webpage_view" html_page
@@ -28,12 +29,13 @@ markdown_type() = begin
   msg(cls("UTType"), "typeWithIdentifier:", nsstring(MARKDOWN_TYPE))
 end
 
-"Where the Ladder app is on this Mac, or an empty string when it isn't installed"
-app_path() = Sys.isapple() ? with_pool(() -> url_path(msg(workspace(), "URLForApplicationWithBundleIdentifier:", nsstring(APP_ID)))) : ""
+"Where the Ladder app is on this Mac, or its name on Windows and Linux, or an empty string when it isn't installed"
+app_path() = Sys.isapple() ? with_pool(() -> url_path(msg(workspace(), "URLForApplicationWithBundleIdentifier:", nsstring(APP_ID)))) :
+             is_installed() ? "Ladder" : ""
 
 "The app that opens a Markdown file when you double-click one, or an empty string when macOS can't say"
 markdown_app() = begin
-  Sys.isapple() || return ""
+  Sys.isapple() || return opener_name("page.md")
   with_pool() do
     type = markdown_type()
     type == C_NULL ? "" : url_path(msg(workspace(), "URLForApplicationToOpenContentType:", type))
@@ -67,9 +69,11 @@ Ask macOS to make Ladder the app that opens Markdown files. macOS shows a
 dialog of its own that asks you to confirm, and changes the app when you say
 yes. It's true when macOS was asked. It's false when the Ladder app isn't
 installed on this Mac, because macOS would then ask about an app with no name.
+Linux changes the app at once, and Windows shows the page of its settings for it.
 """
 make_default!() = begin
-  (Sys.isapple() && !isempty(app_path())) || return false
+  Sys.isapple() || return ask_default!(open_url)
+  isempty(app_path()) && return false
   with_pool() do
     # 0xffffffff is every way of opening a file: to read it, to change it and so on
     ccall((:LSSetDefaultRoleHandlerForContentType, "/System/Library/Frameworks/CoreServices.framework/CoreServices"), Int32,

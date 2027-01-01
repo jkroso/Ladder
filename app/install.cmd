@@ -57,6 +57,11 @@ rem Windows offers @NAME@ in Open with, and what opened these files before still
 reg add "%TYPES%\@NAME@.File" /ve /d "@NAME@ page" /f >nul
 reg add "%TYPES%\@NAME@.File\shell\open\command" /ve /d "\"%EXE%\" \"%%1\"" /f >nul
 for %%t in (.md .markdown .pdf) do reg add "%TYPES%\%%t\OpenWithProgids" /v "@NAME@.File" /t REG_NONE /f >nul
+rem Windows' settings list @NAME@ under Default apps, where you can choose it for these files
+reg add "HKCU\Software\@NAME@\Capabilities" /v ApplicationName /d "@NAME@" /f >nul
+reg add "HKCU\Software\@NAME@\Capabilities" /v ApplicationDescription /d "Write pages with sums, tables, diagrams and code that runs" /f >nul
+for %%t in (.md .markdown .pdf) do reg add "HKCU\Software\@NAME@\Capabilities\FileAssociations" /v %%t /d "@NAME@.File" /f >nul
+reg add "HKCU\Software\RegisteredApplications" /v "@NAME@" /d "Software\@NAME@\Capabilities" /f >nul
 
 rem The list of installed apps in Windows' settings, which can take it away
 reg add "%LISTED%" /v DisplayName /d "@NAME@" /f >nul
@@ -80,6 +85,8 @@ del "%LINK%" 2>nul
 for %%t in (.md .markdown .pdf) do reg delete "%TYPES%\%%t\OpenWithProgids" /v "@NAME@.File" /f >nul 2>nul
 reg delete "%TYPES%\@NAME@.File" /f >nul 2>nul
 reg delete "%LISTED%" /f >nul 2>nul
+reg delete "HKCU\Software\@NAME@\Capabilities" /f >nul 2>nul
+reg delete "HKCU\Software\RegisteredApplications" /v "@NAME@" /f >nul 2>nul
 echo @NAME@ is gone. Your pages and settings are still there.
 rem This file goes too. The goto with no place ends the script, and the rest of its line still runs.
 (goto) 2>nul & rd /s /q "%APP%"
