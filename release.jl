@@ -50,7 +50,8 @@ ok(cmd) = success(pipeline(setenv(cmd, dir=Facts.ROOT), stdout=devnull, stderr=d
 "How to install each file of a release, for the page of the release on GitHub"
 install_notes(zip, windows, linux) = begin
   lines = ["- **Mac**: open `$(basename(zip))` and move Ladder to your Applications folder. It updates itself after that."]
-  isempty(windows) || push!(lines, "- **Windows 10 and 11**: unpack `$(basename(windows))` where you want to keep it, and open `Ladder\\bin\\ladder.exe`.")
+  isempty(windows) || push!(lines, "- **Windows 10 and 11**: unpack `$(basename(windows))` where you want to keep it, and open `Ladder\\bin\\ladder.exe`. " *
+                                      "It isn't signed, so Windows may say that it protected your PC. Click More info, then Run anyway.")
   for f in linux
     push!(lines, "- **Linux, $(occursin("ARM", basename(f)) ? "with an ARM processor" : "with an Intel or AMD processor")**: run `tar xzf $(basename(f))`, then `Ladder/install.sh`. " *
                  "It needs Ubuntu 22.04, Debian 12, Fedora 36 or a later one.")
