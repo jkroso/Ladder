@@ -18,6 +18,7 @@
 @use Base64: base64decode
 @use "./drive" drive middle
 const px = K.px
+const CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # the key of most shortcuts
 const M = K.Maps
 
 M.HELPER[] = Fake.helper
@@ -156,7 +157,7 @@ end
 @testset "Open in Maps" begin
   empty!(Fake.opened)
   button(:open)
-  @test Fake.opened == ["maps://?q=8%20Wattle%20Street%2C%20Brunswick%20VIC%203056"] && block() == [WATTLE]
+  @test Fake.opened == [(Sys.isapple() ? "maps://" : "https://maps.apple.com/") * "?q=8%20Wattle%20Street%2C%20Brunswick%20VIC%203056"] && block() == [WATTLE]
 end
 
 @testset "a drag moves the map" begin
@@ -192,11 +193,11 @@ end
   c3 = M.rounded(M.moved(c2, 30, 30, 15))
   @test block()[3] == "centre: " * M.text(c3) && e.buf.caret == caret && e.buf.anchor == caret && e.scroll.offset == scrolled
   # ⌘Z takes back each drag, and then the two changes of zoom and the first drag
-  key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD)
   @test block() == [WATTLE, "zoom: 15", "centre: " * M.text(c2)] && shows(c2)
-  key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD)
   @test block() == [WATTLE, "zoom: 15", "centre: " * M.text(c)] && shows(c)
-  key(Keys.z, Keys.cmd); key(Keys.z, Keys.cmd); key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD); key(Keys.z, CMD); key(Keys.z, CMD)
   @test block() == [WATTLE] && shows(HOME) && pinned(m) && v.data.centre === nothing
 end
 
@@ -224,13 +225,13 @@ end
   @test v.shown.file == file && length(Fake.calls) == n && pinned(p) && K.map_pin(v) == M.coordinates(clicked) && K.map_middle(v) == HOME
   shot("map-moved.png")
   # ⌘Z brings the old place back, with the place in the middle. Nothing is asked for: the place and the picture are kept.
-  key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD)
   @test block() == [WATTLE] && shows(HOME) && pinned(m) && !pinned(p) && length(Fake.calls) == n && length(Fake.finds) == f + 1
   # A click on the same point again asks Apple for nothing: what it said of the point is kept
   click(p)
   @test block()[1] == clicked && pinned(p) && K.map_address(v) == "1 Found Street, Brunswick VIC 3056, Australia"
   @test length(Fake.finds) == f + 1 && length(Fake.calls) == n
-  key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD)
   # A block that has a centre line keeps it. A press and a release 2 px apart are still a click.
   drag(m, m .+ (90, 0))
   c = v.data.centre
@@ -238,7 +239,7 @@ end
   @test c == M.rounded(M.moved(HOME, 90, 0, 15)) && pinned(m .+ (90, 0))
   press(p); at(p .+ (2, 1)); release()
   @test block() == [M.text(under(p, c)), "zoom: 15", "centre: " * M.text(c)] && pinned(p) && !pinned(m .+ (90, 0)) && length(Fake.calls) == n
-  key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD)
   @test block() == [WATTLE, "zoom: 15", "centre: " * M.text(c)] && pinned(m .+ (90, 0))
   # With ⌥ held, a click shows the block's lines, as it does on any block
   s = K.block_lines(e.buf, K.MAP, 1)[1]
@@ -262,7 +263,7 @@ end
   button(:home)
   @test block() == [WATTLE, "zoom: 15"] && v.data.centre === nothing && shows(HOME) && pinned(m)
   @test rect(v.parts[(:button, :home)]) === nothing
-  key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD)
   @test block() == [WATTLE, "zoom: 15", "centre: " * M.text(c)] && rect(v.parts[(:button, :home)]) !== nothing
   rewrite(WATTLE)
 end
@@ -464,7 +465,7 @@ end
   drag(m, m .+ (-50, 40))
   @test block() == [WATTLE, "zoom: 15", "centre: " * M.text(M.rounded(M.moved(HOME, -50, 40, 15)))] && pinned(m .+ (-50, 40))
   shot("map-narrow-dragged.png")
-  key(Keys.z, Keys.cmd)
+  key(Keys.z, CMD)
   @test block() == [WATTLE]
   # Paper has another width again. The page prints with the picture that's kept, and asks for no other.
   n = length(Fake.calls)

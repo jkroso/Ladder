@@ -229,7 +229,7 @@ map_words(v::MapView) = begin
   p, runs = v.got
   # Without a middle, the map waits for the place. With one, it waits for the picture.
   waits = p === nothing ? v.place.found : p
-  waits.state == :lost ? waits.problem : waits.state == :failed ? waits.problem * (runs ? " It tries again in a minute." : "") :
+  waits.state == :lost || waits.problem == Maps.NO_SWIFT && !Sys.isapple() ? waits.problem : waits.state == :failed ? waits.problem * (runs ? " It tries again in a minute." : "") :
   waits.state == :none && !runs ? Maps.FAILED : "Finding the place…"
 end
 
@@ -346,7 +346,7 @@ describe(v::MapView) = begin
       Row(width(grow=grow), padding(own ? 5px : 9px, 6px, own ? 5px : 9px, 12px), child_gap=8px, Alignment.Center,
         Box(Icon("geo-alt", size=14px, color=colours.dim)),
         Box(width(grow=grow), Alignment.Start, clip_x=true, Text(under, size=12.5px, family=SANS, color=colours.dim, wrap=WrapMode.words)),
-        (own ? (block_button!(v, :open, :open, words="Open in Maps", icon="box-arrow-up-right", tip="Open the Maps app at this place"),) : ())...))
+        (own ? (block_button!(v, :open, :open, words="Open in Maps", icon="box-arrow-up-right", tip=Sys.isapple() ? "Open the Maps app at this place" : "Show this place on a map in your browser"),) : ())...))
   end
 end
 

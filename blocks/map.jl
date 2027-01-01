@@ -269,9 +269,10 @@ command(args; dir=programs()) = Swift.command(SOURCE, "map-program-", args; app=
 """
 Start the program that makes the picture of the map whose middle is `centre`.
 It writes the picture to the file `png`, and why it failed to the file `err`.
-This gives the program as it runs.
+This gives the program as it runs. Windows and Linux have no such maps.
 """
 run_program(centre, zoom, wide, tall, dark, png, err; style::Symbol=:standard, pois::Bool=true) = begin
+  Sys.isapple() || return NO_PROGRAM
   flags = String[]
   dark && push!(flags, "--dark")
   style === :satellite && push!(flags, "--satellite")
@@ -287,7 +288,7 @@ the latitude, the longitude and the address that Apple has for the place,
 with a tab between each two. It writes why it failed to the file `err`. This
 gives the program as it runs.
 """
-find_program(place, out, err) = run(pipeline(command(["--find", query(place)]), stdout=out, stderr=err), wait=false)
+find_program(place, out, err) = !Sys.isapple() ? NO_PROGRAM : run(pipeline(command(["--find", query(place)]), stdout=out, stderr=err), wait=false)
 
 """
 The function that makes a picture. It takes what `run_program` takes. It gives
@@ -311,14 +312,17 @@ open_app(url) = open_url(url)
 "The function that opens the Maps app at a place, given the place's `app_link`. A test puts a function of its own here."
 const OPENER = Ref{Any}(open_app)
 
-"Open the Maps app of the Mac at `place`"
-open_place(place::AbstractString) = try OPENER[](app_link(place)) catch; nothing end
+"Open the Maps app of the Mac at `place`. Windows and Linux have no such app, so there the browser shows the place."
+open_place(place::AbstractString) = try OPENER[](Sys.isapple() ? app_link(place) : link(place)) catch; nothing end
 
 "What to say when Apple's maps have no such place"
 const LOST = "Ladder can't find this place. Check the address."
 "What to say when the picture can't be made for now"
 const FAILED = "Ladder can't get this map now."
-const NO_SWIFT = "Ladder needs Swift to make a map. It comes with Xcode's command line tools."
+const NO_SWIFT = Sys.isapple() ? "Ladder needs Swift to make a map. It comes with Xcode's command line tools." :
+                                 "Ladder gets its maps from macOS, so it can't show one here. Open in Maps shows the place in your browser."
+"The number that a shell ends with when it finds no program, which `kept!` answers with `NO_SWIFT`"
+const NO_PROGRAM = 127
 
 """
 The picture of the map whose middle is the latitude and the longitude

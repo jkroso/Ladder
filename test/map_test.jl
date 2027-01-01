@@ -72,7 +72,7 @@ end
   @test M.escaped("a&b=c?d#e/f+g\"h<i>") == "a%26b%3Dc%3Fd%23e%2Ff%2Bg%22h%3Ci%3E"
   @test M.escaped("Café 5%") == "Caf%C3%A9%205%25" && M.escaped("A-z_0.9~") == "A-z_0.9~"
   M.open_place(WATTLE)
-  @test Fake.opened == [M.app_link(WATTLE)]
+  @test Fake.opened == [Sys.isapple() ? M.app_link(WATTLE) : M.link(WATTLE)]
 end
 
 @testset "the names of the files that are kept" begin
