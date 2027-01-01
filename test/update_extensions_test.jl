@@ -27,7 +27,7 @@ end
 origin(dir) = (LibGit2.close(LibGit2.init(dir)); commit!(dir, "one\n"); dir)
 
 "The text of the extension's main file in the clone at `dir`"
-code(dir) = read(joinpath(dir, "main.jl"), String)
+code(dir) = replace(read(joinpath(dir, "main.jl"), String), "\r\n" => "\n")   # git on Windows gives a file Windows' line ends
 
 "The commit that the repository at `dir` is at"
 at(dir) = LibGit2.with(LibGit2.head_oid, LibGit2.GitRepo(dir))
@@ -86,7 +86,7 @@ end
   # A link to your own folder isn't fetched
   mine = joinpath(repos, "sam", "Mine.lad")
   @test Update.fetch_all(repos) == []
-  @test LibGit2.with(r -> LibGit2.GitHash(LibGit2.lookup_branch(r, "origin/main", true)), LibGit2.GitRepo(mine)) == at(mine)
+  @test LibGit2.with(r -> LibGit2.GitHash(LibGit2.lookup_branch(r, "origin/" * LibGit2.branch(r), true)), LibGit2.GitRepo(mine)) == at(mine)
   # A change of your own, which a move would lose
   ext = joinpath(repos, "sam", "Ext.lad")
   write(joinpath(ext, "main.jl"), "mine\n")
