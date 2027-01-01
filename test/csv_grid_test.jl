@@ -11,6 +11,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 "The words of each `Text` in `node`, a node that `describe` made"
 texts(node, out=String[]) = begin
@@ -99,11 +100,20 @@ end
   key(Keys.down, Keys.shft); key(Keys.right, Keys.shft)
   @test picked() == ((3, 2), (4, 3))
   # ⌘ goes to the last row or column, and ⌘⇧ selects to there
-  key(Keys.down, Keys.cmd)
+  key(Keys.down, HOLD_CMD)
   @test picked() == ((6, 3), (6, 3))
-  key(Keys.left, Keys.cmd, Keys.shft)
+  key(Keys.left, HOLD_CMD, Keys.shft)
   @test picked() == ((6, 3), (6, 1))
-  key(Keys.up, Keys.cmd)
+  # Home and End go to the ends of the row, and with ⌘ to the ends of the table
+  key(Keys._end)
+  @test picked() == ((6, 4), (6, 4))
+  key(Keys.home, Keys.shft)
+  @test picked() == ((6, 4), (6, 1))
+  key(Keys.home, HOLD_CMD)
+  @test picked() == ((2, 1), (2, 1))
+  key(Keys._end, HOLD_CMD, Keys.shft)
+  @test picked() == ((2, 1), (6, 4))
+  key(Keys.up, HOLD_CMD); key(Keys.left, HOLD_CMD)
   @test picked() == ((2, 1), (2, 1))
   # Up from the first row, it stays
   key(Keys.up)

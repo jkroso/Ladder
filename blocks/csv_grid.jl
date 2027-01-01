@@ -22,7 +22,8 @@
 #     from the one that was selected first to that one. A click on a row's
 #     number selects the row, and a drag down the numbers selects rows. The
 #     arrow keys move the selection, and ⇧ with them makes it bigger. ⌘ with
-#     an arrow goes to the first or the last row or column. Tab goes right,
+#     an arrow goes to the first or the last row or column. Home and End go to
+#     the ends of the row, and with ⌘ to the ends of the table. Tab goes right,
 #     and from the end of a row to the start of the next. ⇧Tab goes back. ⌘A
 #     selects every cell. Esc selects only the cell that the selection ends
 #     at, and then nothing.
@@ -944,6 +945,11 @@ grid_key!(v, e, K, w, command) = begin
   if K in (Keys.up, Keys.down, Keys.left, Keys.right) && (plain || shift || cmd || both)
     way = K == Keys.up ? :up : K == Keys.down ? :down : K == Keys.left ? :left : :right
     return move_pick!(v, way; far=cmd || both, grow=shift || both)
+  end
+  # As in a spreadsheet: Home and End go to the first and the last column, and with Ctrl, or ⌘ on a Mac, to the first and the last cell
+  if K in (Keys.home, Keys._end) && (plain || shift || cmd || both)
+    (cmd || both) && move_pick!(v, K == Keys.home ? :up : :down; far=true, grow=both)
+    return move_pick!(v, K == Keys.home ? :left : :right; far=true, grow=shift || both)
   end
   K == Keys.tab && (plain || shift) && return tab_pick!(v, plain ? :right : :left)
   if K == Keys.escape && plain
