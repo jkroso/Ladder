@@ -20,6 +20,7 @@
 @use "../folders/folder_theme" theme_here!
 @use "../notices" => Notices
 @use "../app/facts" support_dir
+@use "../files/whole_file" write_whole
 
 export adopt_settings!, pages_dir, settings_dir, show_settings!,
        share_settings!, Setting, SETTINGS, SHARED, FOLLOWED, HIDINGS, on_unless_false, off_unless_true,
@@ -421,7 +422,7 @@ save_settings!(e) = begin
   e.remember || return
   try
     mkpath(dirname(settings_file()))
-    write(settings_file(), settings_text(e))
+    write_whole(settings_file(), settings_text(e))
   catch
     # A file that can't be written only means the settings last as long as the window
   end

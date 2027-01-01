@@ -50,6 +50,7 @@
 @use "../term/terminal_view" term_page
 @use "../files/pictures" pdf_page
 @use "../files/toml" exports...
+@use "../files/whole_file" write_whole
 
 export JSONS, TOMLS, TREES, toml_value, toml_copy, MOST_JSON, JSON_STEP, JSON_ARROW, JSON_PAD, MOST_STRING, JSON_READ, json_of, json_page,
        json_items, json_length, json_holder, json_count, json_copy, JSONRow, JSONTree, plant!, json_rows,
@@ -442,7 +443,7 @@ kept_undo!(e, again::Bool) = begin
   isempty(from) && return false
   lines = convert(Vector{String}, pop!(from)[1])
   push!(to, step_to(now, lines))
-  write_over(b.path, join(lines, crlf(b.path) ? "\r\n" : "\n"))
+  write_whole(b.path, join(lines, crlf(b.path) ? "\r\n" : "\n"))
   held[b.path] = (buf=b, lines=lines, undo=undo, redo=redo)
   true
 end

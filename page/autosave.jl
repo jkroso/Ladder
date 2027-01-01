@@ -12,6 +12,7 @@
 @use "../blocks/schedule_view" exports...
 @use "../code/run_code" exports...
 @use "../window/last_place" exports...
+@use "../window/toasts" save_or_say!
 
 export PAGE_AREA_W, autosave!, left!
 
@@ -35,7 +36,7 @@ page of the window that has changes is written to its file.
 """
 left!(e) = begin
   e.autosave || return e
-  save_pages!(e)
+  save_or_say!(save_pages!, e)   # a page that can't be written stays as it is, with its changes
   redraw_in!(e, 0)   # the top bar no longer says that the page has changes
   e
 end
@@ -62,7 +63,7 @@ watch_front!(e, w) = begin
     try
       Base.invokelatest(left!, e)
     catch
-      # A page that can't be written stays as it is, with its changes, for ⌘S to try
+      # A window goes to the back whatever fails here
     end
     nothing
   end

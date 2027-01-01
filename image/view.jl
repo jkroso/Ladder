@@ -24,6 +24,7 @@
 @use "./commands" => Cmds
 @use "./io" => ImageIO
 @use "./holds_more" holds_more
+@use "../files/whole_file" write_beside
 @use "./filters" => Filters
 @use "./render" => Render
 @use "./vision" => Vision
@@ -742,7 +743,7 @@ function save!(v::ImageView; force_flatten::Bool=false)::Bool
 
   if doc.mode === :art
     text = Docs.format_art(doc.art)
-    ImageIO.write_bytes_atomic(v.path, Vector{UInt8}(codeunits(text)))
+    write_beside(v.path, Vector{UInt8}(codeunits(text)))
     Cmds.mark_saved!(doc)
     v.disk_mtime = Float64(mtime(v.path))
     toast!(v, "Saved $(basename(v.path))")
@@ -850,7 +851,7 @@ function promote_to_project!(v::ImageView; project_dir::Union{Nothing,AbstractSt
   end
 
   proj_file = joinpath(target_dir, "project.art")
-  ImageIO.write_bytes_atomic(proj_file, Vector{UInt8}(codeunits(Docs.format_art(new_art))))
+  write_beside(proj_file, Vector{UInt8}(codeunits(Docs.format_art(new_art))))
 
   # Switch this view onto the new project.art
   _free_cached_images!(v)

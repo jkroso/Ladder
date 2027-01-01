@@ -6,6 +6,7 @@
 @use "github.com/jkroso/JSON.jl" => JSON
 @use "./cut" => Cuts
 @use "../files/transcribe" => Transcribe
+@use "../files/whole_file" write_beside
 @use "./programs" tool
 
 # --- constants & path helpers --------------------------------------------------------
@@ -74,23 +75,6 @@ function list_project_media(dir::AbstractString)::Vector{String}
     end
   end
   sort!(out)
-end
-
-"Write `content` atomically to `path`, creating parent directories as needed"
-function _write_atomic(path::AbstractString, content::AbstractString)
-  parent = dirname(abspath(path))
-  !isdir(parent) && mkpath(parent)
-  tmp_path, tmp_io = mktemp(parent)
-  try
-    write(tmp_io, content)
-    close(tmp_io)
-    mv(tmp_path, path; force=true)
-  catch
-    try isopen(tmp_io) && close(tmp_io) catch end
-    isfile(tmp_path) && rm(tmp_path; force=true)
-    rethrow()
-  end
-  path
 end
 
 # --- media probing -------------------------------------------------------------------
@@ -284,7 +268,7 @@ function probe(path::AbstractString; cache_dir=nothing)::MediaInfo
   end
 
   if cache_file !== nothing
-    _write_atomic(cache_file, _media_info_to_json(info))
+    write_beside(cache_file, _media_info_to_json(info))
   end
   info
 end
@@ -411,7 +395,7 @@ function waveform(path::AbstractString; bins::Int=200, cache_dir=nothing)::Vecto
 
   if cache_file !== nothing
     payload = JSON.json(JSON.Object("bins" => bins, "peaks" => Float64[Float64(x) for x in peaks]))
-    _write_atomic(cache_file, payload)
+    write_beside(cache_file, payload)
   end
   peaks
 end
@@ -670,7 +654,7 @@ function save_cached_transcript(store::TranscriptStore, path::AbstractString, ph
   payload = JSON.json(JSON.Object(
     "phrases" => Any[JSON.Object("start" => ph.start, "stop" => ph.stop, "text" => ph.text) for ph in phrases]
   ))
-  _write_atomic(cpath, payload)
+  write_beside(cpath, payload)
 end
 
 """

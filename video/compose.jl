@@ -11,6 +11,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "./cut" => Cuts
 @use "./media" => Media
+@use "../files/whole_file" write_beside
 
 # --- sampling & constants ------------------------------------------------------------
 
@@ -854,24 +855,6 @@ end
 
 # --- offscreen PNG rendering & pixel inspection --------------------------------------
 
-"Write raw bytes atomically to `path`, creating parent directories as needed."
-function _write_bytes_atomic(path::AbstractString, bytes::Vector{UInt8})::String
-  target = abspath(String(path))
-  parent = dirname(target)
-  !isdir(parent) && mkpath(parent)
-  tmp_path, tmp_io = mktemp(parent)
-  try
-    write(tmp_io, bytes)
-    close(tmp_io)
-    mv(tmp_path, target; force=true)
-  catch
-    try isopen(tmp_io) && close(tmp_io) catch end
-    isfile(tmp_path) && rm(tmp_path; force=true)
-    rethrow()
-  end
-  target
-end
-
 "Snapshot `surface` and encode it as PNG bytes."
 function _encode_surface_png(surface::Ptr{Skia.sk_surface_t},
                              gpu_ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::Vector{UInt8}
@@ -893,7 +876,7 @@ end
 "Snapshot `surface`, encode it as PNG, and write it atomically to `out_png`."
 function _save_surface_png(surface::Ptr{Skia.sk_surface_t}, out_png::AbstractString;
                            gpu_ctx::Ptr{Skia.gr_direct_context_t}=Ptr{Skia.gr_direct_context_t}(C_NULL))::String
-  _write_bytes_atomic(out_png, _encode_surface_png(surface, gpu_ctx))
+  write_beside(out_png, _encode_surface_png(surface, gpu_ctx))
 end
 
 "Run `f(surface, canvas, gpu_ctx)` on a warm Metal offscreen surface when available, falling back to CPU raster."
@@ -978,7 +961,7 @@ function render_frame(cut::Cuts.Cut, t::Real, out_png::AbstractString;
                         frame_provider=provider, image_cache=cache, base_dir=base_dir, clear_bg=true)
       _encode_surface_png(surface, gpu_ctx)
     end
-    return _write_bytes_atomic(out_png, bytes)
+    return write_beside(out_png, bytes)
   finally
     for img in owned_frames
       img != C_NULL && Skia.sk_image_unref(img)
@@ -1009,7 +992,7 @@ function render_overlay_png(clip::Cuts.Clip, cut::Cuts.Cut, out_png::AbstractStr
     end
     _encode_surface_png(surface, gpu_ctx)
   end
-  _write_bytes_atomic(out_png, bytes)
+  write_beside(out_png, bytes)
 end
 
 """

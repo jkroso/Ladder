@@ -9,6 +9,7 @@
 @use "../agent/for_agents" Tool on_main
 @use "../agent/session" agent_looks
 @use "../image/io" => ImageIO
+@use "../files/whole_file" write_beside
 @use "./sketch" => Sketches
 @use "./canvas" => Canvases
 @use "./sketch_view" exports...
@@ -213,7 +214,7 @@ function _render_snapshot(v::DrawingView; region=nothing, grid::Bool=true, grid_
     bytes = ImageIO.encode_skimage(img, "png")
     dir = mkpath(agent_looks())
     out = joinpath(dir, "drawing-$(objectid(v) % 100000)-$(round(Int, time() * 1000) % 100000).png")
-    ImageIO.write_bytes_atomic(out, bytes)
+    write_beside(out, bytes)
     Dict{String,Any}(
       "path" => out,
       "region" => [round(x1; digits=1), round(y1; digits=1), round(x2; digits=1), round(y2; digits=1)],

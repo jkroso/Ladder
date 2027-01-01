@@ -12,6 +12,7 @@
 @use "./doc" => Docs
 @use "./io" => ImageIO
 @use "./filters" => Filters
+@use "../files/whole_file" write_beside
 
 const SAMPLING_LINEAR = Skia.sk_sampling_options_t(
   Int32(0), false,
@@ -1083,5 +1084,5 @@ function export_art(art::Docs.Art, out_path::AbstractString;
   isempty(fmt) && (fmt = "png")
   bytes = encode_art_bytes(art; format=fmt, quality=quality, base_dir=base_dir, image_cache=image_cache, max_side=max_side, backend=backend)
   isempty(bytes) && error("Ladder couldn't write the picture as $(uppercase(fmt)).")   # so a file is never written over with nothing
-  ImageIO.write_bytes_atomic(out_path, bytes)
+  write_beside(out_path, bytes)
 end

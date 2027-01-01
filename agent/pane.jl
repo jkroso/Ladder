@@ -34,6 +34,7 @@
 @use "../page/caret_span" caret_span caret_left
 @use "../app/facts" caches_dir
 @use "../markdown" Kind words words_in
+@use "../files/whole_file" write_whole
 
 export PaneField, PaneReply, PaneWaiting, PaneSaid, said_editor, said_wide, at_rest, ended_badly, gives_now, waiting_editor, give!, unwait!, waiting_tick!,
        pane_waiting, waiting_row, waiting_about, waiting_changed, context_mark, changed_words, WAITING_LINES, WAITING_ABOUT,
@@ -3925,7 +3926,7 @@ keep_talk!(p::AgentPane) = begin
   (s === nothing || isempty(p.file) || s.version == p.kept) && return p
   # A disk that says no is asked again with the next thing that the session has
   try
-    write(p.file, talk_text(s, get(p.parts, :before, "")))
+    write_whole(p.file, talk_text(s, get(p.parts, :before, "")))
     p.stamp = mtime(p.file)
   catch
   end

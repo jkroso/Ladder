@@ -7,6 +7,7 @@
 @use "./cut" => Cuts
 @use "./media" => Media
 @use "./compose" => Compose
+@use "../files/whole_file" write_beside
 @use "./programs" tool mp4_encoder encoder_options about_encoder
 
 # --- presets & data types ------------------------------------------------------------
@@ -775,7 +776,7 @@ function start_export(cut::Cuts.Cut, out_path::AbstractString;
     )
   elseif p_norm == "srt"
     cues = _collect_srt_cues(cut, base_dir, work_only)
-    Media._write_atomic(target, Cuts.format_srt(cues))
+    write_beside(target, Cuts.format_srt(cues))
     return ExportJob(
       out_path=target, preset="srt", process=nothing,
       progress_file="", err_file="", temp_dir="",

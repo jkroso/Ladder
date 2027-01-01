@@ -7,6 +7,7 @@
 @use "../main" => K
 @use "../look" page_words key_tip
 @use "../folders/macfile" => MacFiles
+@use "../files/whole_file" write_whole
 @use "../files/pictures" => Pictures
 @use "../pdf/bridge" => Bridge
 @use "github.com/jkroso/MiniFB.jl" Window Keys KeyPress onkey
@@ -105,7 +106,7 @@ end
   @test read(path, String) == "# Words\n" && abs(mtime(path) - was) < 0.01
   # A page keeps it when Ladder writes the page again, longer and shorter
   for words in ("# Many more words\n", "# W\n")
-    K.write_over(path, words)
+    write_whole(path, words)
     @test read(path, String) == words && String(MacFiles.extra(path, "software.ladder.test")) == "short"
   end
   @test Sys.isapple() || MacFiles.finder_kind(path) == "MD file"

@@ -7,6 +7,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "./cut" => Cuts
+@use "../files/whole_file" write_beside
 
 const MAX_HISTORY = 500
 const EPS = 1e-6
@@ -175,20 +176,7 @@ end
 function save!(doc::Document, path::AbstractString=doc.path)::Document
   target = String(path)
   isempty(target) && error("Cannot save document without a file path")
-  dir = dirname(target)
-  parent_dir = isempty(dir) ? "." : dir
-  !isdir(parent_dir) && mkpath(parent_dir)
-  content = Cuts.format_cut(doc.cut)
-  tmp_path, tmp_io = mktemp(parent_dir)
-  try
-    write(tmp_io, content)
-    close(tmp_io)
-    mv(tmp_path, target; force=true)
-  catch
-    try isopen(tmp_io) && close(tmp_io) catch end
-    isfile(tmp_path) && rm(tmp_path; force=true)
-    rethrow()
-  end
+  write_beside(target, Cuts.format_cut(doc.cut))
   doc.path = target
   mark_saved!(doc)
 end

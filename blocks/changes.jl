@@ -44,6 +44,7 @@
 # side by side. It draws nothing.
 
 @use "../paths" joined
+@use "../files/whole_file" write_whole
 
 "The language of a code block that holds changes"
 const CHANGES = "changes"
@@ -333,7 +334,7 @@ apply!(path, h::Hunk; back=false) = begin
     there && rm(path)
   else
     mkpath(dirname(path))
-    write(path, join(out, eol) * (isempty(out) || !ends ? "" : eol))
+    write_whole(path, join(out, eol) * (isempty(out) || !ends ? "" : eol))
   end
   :made
 end

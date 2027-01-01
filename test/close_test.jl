@@ -200,6 +200,24 @@ end
   close(w)
 end
 
+@testset "⌘S says why when a page can't be written, and the page keeps its changes" begin
+  e, w, folder = window("a.md")
+  said() = [(it.title, it.words) for it in K.TOASTS if it.key == :save]
+  for save in (() -> key(w, Keys.s, cmd), () -> (e.autosave = true; K.left!(e); frames(w)))
+    type!(e, w, "New ")
+    mv(folder, folder * " gone")   # the page's folder goes, so there's nowhere to write it
+    save()
+    @test K.dirty(e.buf) && length(said()) == 1 && said()[1][1] == "Ladder couldn't save your changes"
+    @test occursin("They're still in this window.", said()[1][2])
+    save == first && shot(w, "save-failed.png")
+    mv(folder * " gone", folder)
+    save()
+    @test !K.dirty(e.buf) && isempty(said()) && startswith(saved(joinpath(folder, "a.md")), "# New ")
+  end
+  e.autosave = false
+  close(w)
+end
+
 @testset "with autosave on, a window saves its pages as it closes, and asks nothing" begin
   e, w, folder = window("a.md", "b.md")
   a, b = joinpath(folder, "a.md"), joinpath(folder, "b.md")

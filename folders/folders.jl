@@ -24,6 +24,7 @@
 @use "../app/facts" support_dir
 @use "../paths" slashed from_top
 @use "./deep_watch" BETWEEN inside is_under watch_deep also!
+@use "../files/whole_file" write_whole
 
 "Order names case-insensitively, folding each name only once. Ties keep their original order."
 by_name(names) = names[sortperm(lowercase.(names))]
@@ -235,7 +236,7 @@ Base.isempty(i::Ignored) = isempty(i.lines)
 changed_at(path) = try isfile(path) ? mtime(path) : 0.0 catch; 0.0 end
 
 "Write `lines` to the page at `path`"
-write_page(path, lines) = (mkpath(dirname(path)); write(path, join(lines, '\n') * '\n'))
+write_page(path, lines) = (mkpath(dirname(path)); write_whole(path, join(lines, '\n') * '\n'))
 
 "What was read from the page: its path, when it had changed then, and what it lists"
 const LISTED = Ref(("", -1.0, Ignored()))

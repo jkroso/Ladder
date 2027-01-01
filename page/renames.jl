@@ -7,6 +7,7 @@
 @use "../markdown" Kind classify escapable link_text_end link_end
 @use "../blocks/sheet" parts known shown
 @use "../merge" changes combine
+@use "../files/whole_file" write_whole
 @use "../base" exports...
 @use "../blocks/sheet_view" exports...
 @use "../blocks/find_view" exports...
@@ -281,7 +282,7 @@ relink!(e, found, old, new) = begin
     b = t.buffer
     if b === nothing
       try
-        write(page, join(lines, "\n"))
+        write_whole(page, join(lines, "\n"))
         push!(written, page)
       catch
         continue   # the disk said no, so the file stays as it was

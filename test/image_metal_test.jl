@@ -8,6 +8,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" => MiniFBSkia
 @use "../image/doc" => Docs
 @use "../image/io" => ImageIO
+@use "../files/whole_file" write_beside
 @use "../image/filters" => Filters
 @use "../image/render" => Render
 @use "../image/view" => ImageViews
@@ -209,7 +210,7 @@ if Sys.isapple() && MiniFBSkia.metal_available()
       bytes = Render.encode_art_bytes(art; format=fmt, quality=88, backend=:metal)
       @test !isempty(bytes)
       out_path = joinpath(TMP, "mtl_out.$(fmt)")
-      ImageIO.write_bytes_atomic(out_path, bytes)
+      write_beside(out_path, bytes)
       pr = ImageIO.probe_image(out_path)
       @test pr == (320, 240, fmt)
     end

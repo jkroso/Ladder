@@ -9,6 +9,7 @@
 @use "./tiff" istiff tiff_pixels
 @use "./by_ffmpeg" needs_ffmpeg as_png
 @use "./write" tiff_file bmp_file
+@use "../files/whole_file" write_beside
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const ImageIO = "/System/Library/Frameworks/ImageIO.framework/ImageIO"
@@ -37,23 +38,6 @@ function resolve_path(src::AbstractString, base_dir::AbstractString="")::String
   abspath(joinpath(String(base_dir), s))
 end
 
-"Atomically write `bytes` to `target_path` via a sibling temp file."
-function write_bytes_atomic(target_path::AbstractString, bytes::AbstractVector{UInt8})::String
-  target = abspath(String(target_path))
-  mkpath(dirname(target))
-  tmp_path, tmp_io = mktemp(dirname(target))
-  try
-    write(tmp_io, bytes)
-    close(tmp_io)
-    mv(tmp_path, target; force=true)
-  catch
-    try isopen(tmp_io) && close(tmp_io) catch end
-    isfile(tmp_path) && rm(tmp_path; force=true)
-    rethrow()
-  end
-  target
-end
-
 """
 Save generated or pasted asset bytes inside `assets/` under `project_dir` with a
 unique filename, returning the relative path (e.g. `"assets/mask-1.png"`).
@@ -68,7 +52,7 @@ function save_asset_bytes!(project_dir::AbstractString, prefix::AbstractString,
     fname = "$(prefix)-$(n).$(clean_ext)"
     full = joinpath(assets_dir, fname)
     if !isfile(full)
-      write_bytes_atomic(full, bytes)
+      write_beside(full, bytes)
       return joinpath("assets", fname)
     end
     n += 1

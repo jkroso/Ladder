@@ -62,6 +62,7 @@
 @use "./load_view" exports...
 @use "./rows_from" exports...
 @use "../page/page_extras" save_panel
+@use "../files/whole_file" write_whole
 
 export CHIP_H, HIDDEN_KEY, KIND_KEY, FilterKind, KindMenu, KindPick, column_kinds, filter_kind, filter_field_to, menu_words!, HiddenMenu, HiddenPick, ChipCross, FILTER_COLUMNS, FILTER_KEY, FILTER_ROWS, FilterChip, FilterFound,
        FilterGrid, FilterHead, FilterMenu, FilterMore, FilterPick, chip_problem, chip_width,
@@ -1257,11 +1258,11 @@ save_rows(v::FilterView, path) = begin
   d, s = filter_shown!(v)
   s === nothing && return 0
   if lowercase(splitext(path)[2]) in JSONS && !isempty(d.things)
-    write(path, sprint(write_json, Any[d.things[r-1] for r in s.rows], 0) * "\n")
+    write_whole(path, sprint(write_json, Any[d.things[r-1] for r in s.rows], 0) * "\n")
   else
     mark = lowercase(splitext(path)[2]) == ".tsv" ? '\t' : ','
     quoted(cell) = occursin(mark, cell) || occursin('"', cell) || occursin('\n', cell) ? "\"" * replace(cell, "\"" => "\"\"") * "\"" : cell
-    write(path, join((join(quoted.(row), mark) for row in filter_table(d, s)), "\n") * "\n")
+    write_whole(path, join((join(quoted.(row), mark) for row in filter_table(d, s)), "\n") * "\n")
   end
   length(s.rows)
 end

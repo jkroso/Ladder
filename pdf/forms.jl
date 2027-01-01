@@ -12,6 +12,7 @@
 @use "../blocks/signature" => Signatures
 @use "./document" => PDFDoc
 @use "./commands" => PDFCmd
+@use "../files/whole_file" write_beside
 
 export SavedSignature, PDFProfile, PROFILE_PATH, LINES_FN,
        default_profile_path, parse_profile, format_profile,
@@ -394,17 +395,7 @@ end
 
 "Save `profile` atomically to `path`, creating parent directories as needed. Returns `path`."
 function save_profile(path::AbstractString, profile::PDFProfile)::String
-  abs_path = abspath(String(path))
-  dir = dirname(abs_path)
-  isempty(dir) || mkpath(dir)
-  tmp = joinpath(dir, ".pdf-profile.$(getpid()).$(time_ns()).tmp")
-  try
-    write(tmp, format_profile(profile))
-    mv(tmp, abs_path; force=true)
-  catch
-    isfile(tmp) && rm(tmp; force=true)
-    rethrow()
-  end
+  write_beside(path, format_profile(profile))
   String(path)
 end
 

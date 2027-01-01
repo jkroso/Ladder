@@ -31,6 +31,7 @@
 @use "./rows_from" exports...
 @use "./filter_view" exports...
 @use "../files/media_view" table_file
+@use "../files/whole_file" write_beside
 
 export SAVE_SENDER, SEND_SCRIPT, asks_where, heard!, json_cell_of, same_file, save_chosen,
        save_data, save_folder, save_here!, save_html, save_name_field, save_picker,
@@ -154,13 +155,10 @@ end
 "Write `d`, the rows of `v`, into the file that `v` names. It's written beside it first, so the file is never half there."
 write_rows!(v::SaveView, d) = begin
   path = save_target(v)
-  part = path * ".part"
   try
-    write(part, save_text(d, Saves.format(v.spec)))
-    mv(part, path, force=true)
+    write_beside(path, save_text(d, Saves.format(v.spec)))
     v.said, v.failed = "Saved $(Saves.rows_words(length(d.rows) - 1)) to $(basename(path)) at $(Libc.strftime("%H:%M", time())).", false
   catch err
-    rm(part, force=true)
     v.said, v.failed = "Ladder couldn't write $(basename(path)): $(error_words(err)).", true
   end
   v

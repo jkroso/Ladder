@@ -17,6 +17,7 @@
 # only the links of its lists, and leaves the other lines as they are.
 
 @use "github.com/jkroso/UI.jl/Interface/Web/url" site_name
+@use "../files/whole_file" write_whole
 
 "The name of the page that keeps the favourite sites, at the top of the browser folder"
 const NAME = "Favourites.md"
@@ -124,7 +125,7 @@ add!(file::AbstractString, name::AbstractString, address::AbstractString) = begi
   text = isfile(file) ? read(file, String) : TOP
   isempty(text) || endswith(text, '\n') || (text *= "\n")
   mkpath(dirname(file))
-  write(file, text * "- [" * escaped(isempty(name) ? host(address) : name) * "](" * address * ")\n")
+  write_whole(file, text * "- [" * escaped(isempty(name) ? host(address) : name) * "](" * address * ")\n")
   true
 end
 
@@ -134,6 +135,6 @@ remove!(file::AbstractString, address::AbstractString) = begin
   lines = readlines(file, keep=true)
   gone = Set(i for (i, m) in links(lines) if same(m[2]) == same(address))
   isempty(gone) && return false
-  write(file, join(line for (i, line) in enumerate(lines) if !(i in gone)))
+  write_whole(file, join(line for (i, line) in enumerate(lines) if !(i in gone)))
   true
 end

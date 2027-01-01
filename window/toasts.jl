@@ -21,7 +21,7 @@
 
 export TOASTS, TOAST_SHADE, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGHT, TOAST_WARN_DARK, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
        toast_kind, news_card, error_card, toasts_in, shows_in, clear_toasts!, said_result, unsay_result!, toasts_moved!,
-       open_editor, toast_colours, toast_lines, toasts_tick!
+       open_editor, toast_colours, toast_lines, toasts_tick!, save_or_say!
 
 # --- toasts ---------------------------------------------------------------------------
 #
@@ -158,6 +158,22 @@ untoast!(key; in_window=nothing) = begin
   filter!(!gone, TOASTS)
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
+end
+
+"""
+Do `save(e)`, which writes the page that the window of `e` shows, or each of its
+pages with changes. When a page can't be written, as on a full disk, a toast
+says why. The page keeps its changes, and the toast goes once they're saved.
+"""
+save_or_say!(save, e) = begin
+  try
+    save(e)
+  catch err
+    toast!(:save, "Ladder couldn't save your changes", "$(trouble(err)). They're still in this window."; in_window=e)
+    return false
+  end
+  untoast!(:save; in_window=e)
+  true
 end
 
 "The toasts that the window of `e` shows in the tab that shows, the oldest first"
