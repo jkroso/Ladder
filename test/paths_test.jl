@@ -1,7 +1,7 @@
 # Tests for the paths of files. Run them with `julia --project=. test/paths_test.jl`.
 
 @use Test: @test, @testset
-@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme
+@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme kept_name given_name windows_name name_of_windows
 
 at(names...) = joinpath(homedir(), names...)
 
@@ -37,3 +37,12 @@ end
   @test !has_scheme("C:\\notes\\a.md") && !has_scheme("c:/notes/a.md") && !has_scheme("notes/a.md") && !has_scheme("/a:b")
 end
 
+
+@testset "a name from a web address as a file of Windows can have it, and back" begin
+  for (name, there) in ("localhost:3000" => "localhost%3A3000", "a\\..\\..\\x.md" => "a%5C..%5C..%5Cx.md", "C:\\x.md" => "C%3A%5Cx.md", "what?.md" => "what%3F.md",
+                        "a/b" => "a%2Fb", "trail." => "trail%2E", "a b " => "a b%20", "con.md" => "%63on.md", "COM1" => "%43OM1", "50%25" => "50%2525",
+                        "plan.md" => "plan.md", "100% é.md" => "100% é.md", "console.md" => "console.md", "a\nb" => "a%0Ab")
+    @test windows_name(name) == there && name_of_windows(there) == name
+    @test kept_name(name) == (Sys.iswindows() ? there : name) && given_name(kept_name(name)) == name
+  end
+end

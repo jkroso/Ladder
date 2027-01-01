@@ -216,6 +216,15 @@ bytes(path::AbstractString, en::Entry) = begin
   end
 end
 
+# What Windows allows in no file's name. It drops a dot or a space at the end.
+const NOT_IN_WINDOWS = r"[<>:\"|?*\x00-\x1f]|[. ]+$"
+
+"The names in the path `name` of a zip file, as a file here can have them"
+names_here(name::AbstractString) = begin
+  parts = split(rstrip(name, '/'), '/')
+  Sys.iswindows() ? [replace(p, NOT_IN_WINDOWS => "_") for p in parts] : parts
+end
+
 """
 Write the file `en` of the zip file at `path` under the folder `dir`, in the
 folders that it has in the zip file, and give its path. The file can't be
@@ -223,7 +232,7 @@ changed there, since a change wouldn't go into the zip file. A file that's
 there from an earlier time, and as new as the zip file, is kept.
 """
 keep(path::AbstractString, en::Entry, dir::AbstractString) = begin
-  to = joinpath(dir, split(en.name, '/')...)
+  to = joinpath(dir, names_here(en.name)...)
   isfile(to) && mtime(to) >= mtime(path) && filesize(to) == en.size && return to
   data = bytes(path, en)
   mkpath(dirname(to))
@@ -233,9 +242,6 @@ keep(path::AbstractString, en::Entry, dir::AbstractString) = begin
   to
 end
 
-"The characters that Windows allows in no file's name"
-const NOT_IN_WINDOWS = r"[<>:\"|?*\x00-\x1f]"
-
 """
 Write all that the zip file at `path` holds under the folder `into`, each file
 with the time that it last changed. A Mac has a program of its own for this. It
@@ -244,9 +250,7 @@ throws at the first file that it can't write, like one with a password.
 unpack(path::AbstractString, into::AbstractString) = begin
   mkpath(into)
   for en in contents(path).entries
-    parts = split(rstrip(en.name, '/'), '/')
-    Sys.iswindows() && (parts = [replace(p, NOT_IN_WINDOWS => "_") for p in parts])
-    to = joinpath(into, parts...)
+    to = joinpath(into, names_here(en.name)...)
     isfolder(en) && (mkpath(to); continue)
     data = bytes(path, en)
     mkpath(dirname(to))

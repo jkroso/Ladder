@@ -664,7 +664,7 @@ const SITE_KINDS = SyncDict{String,Any}()
 found_kind(path::AbstractString) = begin
   k = get(PLACE_KINDS, path, nothing)
   k === nothing || return k
-  k = isempty(SITE_KINDS) || dirname(path) != browser_folder() ? nothing : get(SITE_KINDS, basename(path), nothing)
+  k = isempty(SITE_KINDS) || dirname(path) != browser_folder() ? nothing : get(SITE_KINDS, given_name(basename(path)), nothing)
   k === nothing || return k
   path == browser_folder() && return BrowserDirectory
   k = mac_kind(path)

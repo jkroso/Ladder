@@ -400,7 +400,7 @@ vcards(list::Vector{Contact}) = join(vcard(c) for c in list if !isblank(c))
 
 "A name for the vCard file of a contact: the contact's name with no character that a file name can't have"
 filename(c::Contact) = begin
-  name = strip(replace(title(c), r"[/\\:\x00-\x1f]" => " "))
+  name = strip(replace(title(c), Sys.iswindows() ? r"[/\\:<>\"|?*\x00-\x1f]" : r"[/\\:\x00-\x1f]" => " "))
   (isempty(name) ? "Contact" : first(name, 80)) * ".vcf"
 end
 
