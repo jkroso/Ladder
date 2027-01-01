@@ -236,7 +236,7 @@ kip_file(m::Module) = begin
   mods = Kip.modules
   n, files = KIP_FILES[]
   if n != length(mods)
-    files = IdDict{Module,String}(v => k for (k, v) in mods)
+    files = IdDict{Module,String}(v => slashed(k) for (k, v) in mods)
     KIP_FILES[] = (length(mods), files)
   end
   get(files, m, "")
@@ -251,7 +251,7 @@ method_files(m::Module) = begin
     # Kip writes an `eval` and an `include` in each module that it makes, which the sandbox never lets code call
     v isa Function && parentmodule(v) === m && !(n in (:eval, :include)) || continue
     for meth in methods(v)
-      meth.module === m && push!(files, string(meth.file))
+      meth.module === m && push!(files, slashed(string(meth.file)))
     end
   end
   files
