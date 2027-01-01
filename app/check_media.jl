@@ -15,11 +15,10 @@
 """
 Write a second of sound and video with the app's own `ffmpeg`, and play it with
 its libraries: a picture of it, how loud it is, and both together. An error
-says what didn't work. `folder` has the libraries when the app isn't built yet.
+says what didn't work.
 """
-check_media(folder="") = begin
+check_media() = begin
   Sys.isapple() && return
-  isempty(folder) || (ENV["UI_FFMPEG"] = folder)
   withenv("UI_SOUND" => "none") do
     Libs.open!() || error("The app didn't find FFmpeg's libraries")
     dir = mktempdir()
@@ -50,7 +49,6 @@ check_media(folder="") = begin
     wait_for(() -> istaskdone(p.film.task) && !Engine.guarding[]) || error("A video that was closed plays on")
     rm(dir; recursive=true, force=true)
   end
-  isempty(folder) || delete!(ENV, "UI_FFMPEG")
   nothing
 end
 

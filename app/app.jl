@@ -98,7 +98,7 @@ include("extensions.jl")
 @use "github.com/jkroso/MiniFB.jl/harfbuzz" => HarfBuzzMod
 @use "./check_media" check_media
 @use "./check_system" check_system
-@use "./find_task" find_task
+@use "./find_task" find_tasks
 @use "../system/com" => ComMod
 @use "../system/dbus" => DBusMod
 @use "../system/dictionary" => DictionaryMod
@@ -2071,6 +2071,9 @@ end
 
 was_keep_open = CadViewMod.KEEP_OPEN[]
 CadViewMod.KEEP_OPEN[] = 0.01
+# build.jl says where FFmpeg's libraries are until the app has them. They're looked for once, and a page here can be the first to ask.
+const FFMPEG = get(ENV, "APP_FFMPEG", "")
+isempty(FFMPEG) || (ENV["UI_FFMPEG"] = FFMPEG)
 try
   warm_up()
   warm_up_startup()
@@ -2078,9 +2081,10 @@ try
   check_pages(PAGES)
   check_terminal()
   check_system()
-  check_media(get(ENV, "APP_FFMPEG", ""))   # build.jl says where the libraries are until the app has them
+  check_media()
 finally
   CadViewMod.KEEP_OPEN[] = was_keep_open
+  isempty(FFMPEG) || delete!(ENV, "UI_FFMPEG")
 end
 # The welcome page shows a design, so SolidCraft's program runs, and the build waits for it forever
 Engines.stop_all!()
@@ -2091,9 +2095,8 @@ if building
   # Cleanly shut down the active windowing backend before saving the image.
   MiniFB.terminate!()
   scrub_for_image!()
-  # Julia's own modules have the task that runs this, which it leaves out of the image
-  held = find_task([collect(values(Kip.modules)); filter(m -> !(m in (Base, Core, Main)), collect(values(Base.loaded_modules)))])
-  held === nothing || error("The image of the app can't have a task in it, and this leads to one: ", held)
+  held = find_tasks([collect(values(Kip.modules)); collect(values(Base.loaded_modules))]; but=(Base.roottask, current_task()))
+  isempty(held) || println("Each of these leads to a task. If Julia can't save the image now, one of them is why. Julia empties the ones of Base.\n  ", join(held, "\n  "))
 end
 
 """

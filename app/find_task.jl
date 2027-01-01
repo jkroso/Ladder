@@ -1,25 +1,26 @@
 # Julia can't save a task in the image of an app. When one is left, it says only
-# "Task cannot be serialized", after minutes of compiling. This finds the task
-# before that, and says what holds it.
+# "Task cannot be serialized", after minutes of compiling. This finds the tasks
+# before that, and says what holds each of them.
 #
-#     find_task(modules)   # "L/player.playing.film.task", or nothing when no global of `modules`, or of a module in one, leads to a task
+#     find_tasks(modules)   # ["L/player.playing.film.task, which runs play_on"], or an empty list when no global of `modules`, or of a module in one, leads to a task
 
 """
-How to get from a global of one of `modules` to a task, as the names on the
-way there, or nothing when there's no such way
+How to get from a global of one of `modules` to each task, as the names on the
+way there, with the function that the task runs. It doesn't look at the things in `but`.
 """
-find_task(modules) = begin
+find_tasks(modules; but=()) = begin
   seen = Base.IdSet{Any}()
+  foreach(x -> push!(seen, x), but)
   # Each thing to look in, with the place in `steps` of what it was found in
   steps = Tuple{Int,String}[]
   todo = Tuple{Any,Int}[]
-  found = 0
+  found = Tuple{Task,Int}[]
   meet(x, from, name) = begin
-    (found == 0 && !isbits(x) && !(x isa Union{String,Symbol,Module,Type,Method,Core.MethodInstance,Core.CodeInstance,Core.CodeInfo,Core.TypeName,Core.MethodTable,Core.SimpleVector,Expr,BigInt})) || return
+    (!isbits(x) && !(x isa Union{String,Symbol,Module,Type,Method,Core.MethodInstance,Core.CodeInstance,Core.CodeInfo,Core.TypeName,Core.MethodTable,Core.SimpleVector,Expr,BigInt})) || return
     x in seen && return
     push!(seen, x)
     push!(steps, (from, name))
-    x isa Task ? (found = length(steps)) : push!(todo, (x, length(steps)))
+    push!(x isa Task ? found : todo, (x, length(steps)))
     nothing
   end
   left = Module[modules...]
@@ -35,7 +36,7 @@ find_task(modules) = begin
       x isa Module ? parentmodule(x) === m && push!(left, x) : meet(x, 0, "$(m).$name")
     end
   end
-  while found == 0 && !isempty(todo)
+  while !isempty(todo)
     x, at = pop!(todo)
     if x isa Union{Array,Memory}
       isbitstype(eltype(x)) && continue
@@ -48,13 +49,14 @@ find_task(modules) = begin
       end
     end
   end
-  found == 0 && return nothing
-  way = String[]
-  while found != 0
-    found, name = steps[found]
-    pushfirst!(way, name)
+  map(found) do (task, at)
+    way = String[]
+    while at != 0
+      at, name = steps[at]
+      pushfirst!(way, name)
+    end
+    "$(join(way)), which runs $(task.code)$(istaskdone(task) ? " and has ended" : "")"
   end
-  join(way)
 end
 
-export find_task
+export find_tasks
