@@ -75,11 +75,41 @@ mark(l, icon; size=13px) =
   # The box never shrinks, so a name too long for the sidebar doesn't shrink it to nothing
   Box(fixed(18px), height(grow=grow), Alignment.Center, (isempty(icon) ? () : (Icon(icon, size=size, color=colours.dim),))...)
 
+const ENTRY_ICON = HookCache(Tuple{FS.FSObject})
+const ENTRY_MARKS_2 = HookCache(Tuple{Any,FS.FSObject})
+const ENTRY_MARKS_3 = HookCache(Tuple{Any,Any,Any})
+
+"""
+What follows the name of `o` in its row of the sidebar, like how many emails of
+a folder aren't read: nodes, or `()`. A kind of folder has a method with three
+arguments to say it for each thing that it holds: `entry_marks(e, d, o)`,
+where `d` is the directory that holds `o`.
+"""
+entry_marks(e, @nospecialize(o::FS.FSObject)) =
+  hook_is_default(ENTRY_MARKS_3, entry_marks, typeof(e), typeof(o.parent), typeof(o)) ? () : Base.invokelatest(entry_marks, e, o.parent, o)
+entry_marks(e, @nospecialize(d), @nospecialize(o)) = ()
+
+file_changed(e, path) = haskey(e.buffers, path) && dirty(e.buffers[path])
+file_awaited(e, path) = ismarkdown(path) && !isempty(agents(e, path))
+
+# A plain file's label can survive scrolling and moving the keyboard
+# selection. Extensions and the rename field can change independently.
+inputs(l::FileLabel) = begin
+  e = editor(l)
+  o = get(e.entries, l.path, nothing)
+  o isa FS.File && renaming(e, :sidebar) != l.path || return nothing
+  hook_is_default(ENTRY_ICON, entry_icon, typeof(o)) &&
+    hook_is_default(ENTRY_MARKS_2, entry_marks, typeof(e), typeof(o)) &&
+    hook_is_default(ENTRY_MARKS_3, entry_marks, typeof(e), typeof(o.parent), typeof(o)) || return nothing
+  (l.path, l.path == e.buf.path, ignored_shown(e, l.path), file_changed(e, l.path),
+   file_awaited(e, l.path), colours.ink, colours.dim, colours.accent)
+end
+
 describe(l::FileLabel) = begin
   e = editor(l)
   o = object(e, l.path)
   folder = o isa AbstractDirectory
-  changed = haskey(e.buffers, l.path) && dirty(e.buffers[l.path])
+  changed = file_changed(e, l.path)
   # While the file is renamed, a text field with its name is where the name was
   name = renaming(e, :sidebar) == l.path ?
     Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start, background(colours.bg),
@@ -93,7 +123,7 @@ describe(l::FileLabel) = begin
     Box(width(grow=grow), Alignment.Start, label(basename(l.path), color=l.path == e.buf.path ? colours.ink : colours.dim,
                                                  weight=l.path == e.buf.path ? "Semibold" : ""))
   # A page that an agent waits for has a dot in the colour of the Nudge button
-  awaited = ismarkdown(l.path) && !isempty(agents(e, l.path))
+  awaited = file_awaited(e, l.path)
   Row(width(grow=grow), height(grow=grow), padding(0px, 8px, 0px, 0px), child_gap=4px, clip=true, name="File",
     mark(l, o === nothing ? file_icon(l.path) : entry_icon(o)),
     name,

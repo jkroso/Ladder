@@ -463,10 +463,13 @@ mutable struct HookCache
   default_method::Any
   a1::Any; a2::Any; a3::Any; av::Bool
   b1::Any; b2::Any; b3::Any; bv::Bool
+  signatures::IdDict{DataType,Bool}
 end
-HookCache(fallback_tt::DataType) = HookCache(UInt(0), fallback_tt, nothing, nothing, nothing, nothing, false, nothing, nothing, nothing, false)
+HookCache(fallback_tt::DataType) = HookCache(UInt(0), fallback_tt, nothing, nothing, nothing, nothing, false, nothing, nothing, nothing, false, IdDict{DataType,Bool}())
 
-@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}) where {T1}
+# A list of heterogeneous files supplies types at runtime. Accept the type
+# values directly so checking a cached entry doesn't dispatch on each one.
+@inline function hook_is_default(c::HookCache, @nospecialize(f), T1::Type)
   w = Base.get_world_counter()
   if c.world == w
     c.a1 === T1 && return c.av
@@ -475,7 +478,7 @@ HookCache(fallback_tt::DataType) = HookCache(UInt(0), fallback_tt, nothing, noth
   resolve_hook!(c, w, f, Tuple{T1}, T1, nothing, nothing)
 end
 
-@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}, ::Type{T2}) where {T1,T2}
+@inline function hook_is_default(c::HookCache, @nospecialize(f), T1::Type, T2::Type)
   w = Base.get_world_counter()
   if c.world == w
     (c.a1 === T1 && c.a2 === T2) && return c.av
@@ -484,7 +487,7 @@ end
   resolve_hook!(c, w, f, Tuple{T1,T2}, T1, T2, nothing)
 end
 
-@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}, ::Type{T2}, ::Type{T3}) where {T1,T2,T3}
+@inline function hook_is_default(c::HookCache, @nospecialize(f), T1::Type, T2::Type, T3::Type)
   w = Base.get_world_counter()
   if c.world == w
     (c.a1 === T1 && c.a2 === T2 && c.a3 === T3) && return c.av
@@ -493,7 +496,7 @@ end
   resolve_hook!(c, w, f, Tuple{T1,T2,T3}, T1, T2, T3)
 end
 
-@inline function hook_is_default(c::HookCache, @nospecialize(f), ::Type{T1}, ::Type{T2}, ::Type{T3}, ::Type{Int}, ::Type{Int}) where {T1,T2,T3}
+@inline function hook_is_default(c::HookCache, @nospecialize(f), T1::Type, T2::Type, T3::Type, ::Type{Int}, ::Type{Int})
   w = Base.get_world_counter()
   if c.world == w
     (c.a1 === T1 && c.a2 === T2 && c.a3 === T3) && return c.av
@@ -508,7 +511,12 @@ end
     c.world = w
     c.a1 = c.a2 = c.a3 = nothing
     c.b1 = c.b2 = c.b3 = nothing
+    empty!(c.signatures)
   end
+  # Each file extension has its own type. Keep the common one- and
+  # two-type cases inline, but don't repeat method lookup for a mixed list.
+  known = get(c.signatures, tt, nothing)
+  known === nothing || return known
   dm = c.default_method
   if dm === nothing
     dm = c.default_method = try Base.invokelatest(which, f, c.fallback_tt) catch; nothing end
@@ -516,6 +524,8 @@ end
   is_def = dm !== nothing && try Base.invokelatest(which, f, tt) === dm catch; false end
   c.b1, c.b2, c.b3, c.bv = c.a1, c.a2, c.a3, c.av
   c.a1, c.a2, c.a3, c.av = t1, t2, t3, is_def
+  length(c.signatures) >= 256 && empty!(c.signatures)
+  c.signatures[tt] = is_def
   is_def
 end
 

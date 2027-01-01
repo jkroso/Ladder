@@ -303,6 +303,17 @@ end
     @test length(rows) == length(paths)
     @test rect(first(rows)) !== nothing && rect(last(rows)) === nothing
     @test K.num(rect(tree).height) ≈ length(rows) * K.num(K.Tree.ROW_HEIGHT)
+    current, nearby = rows[1].firstchild, rows[4].firstchild
+    previous = version(nearby)
+    @test previous > 0
+    d.key(Keys.down)
+    @test version(nearby) == previous
+    saved = version(current)
+    K.edit!(ed.buf, (1, 0), (1, 0), "edit")
+    d.frames()
+    @test version(current) != saved && version(nearby) == previous
+    K.undo!(ed.buf)
+    d.frames()
     K.rename!(ed, paths[120])
     d.frames()
     @test win.focus === K.renamer(ed) && rect(K.renamer(ed)) !== nothing

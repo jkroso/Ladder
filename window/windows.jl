@@ -334,8 +334,10 @@ entry_name(@nospecialize(o::FSObject)) = isempty(o.path.path) ? "" : o.path.name
 
 "The icon that `o` has in the sidebar"
 entry_icon(@nospecialize(o::AbstractDirectory)) = "folder"
-entry_icon(@nospecialize(o::FSObject)) = file_icon(string(o.path))
-entry_icon(o::FS.SymLink) = web_link(o) === nothing ? file_icon(string(o.path)) : "globe"
+# The extension is in the last path component. Don't join the whole
+# directory chain for every file in a table or sidebar frame.
+entry_icon(@nospecialize(o::FSObject)) = file_icon(o.path.name)
+entry_icon(o::FS.SymLink) = web_link(o) === nothing ? file_icon(o.path.name) : "globe"
 
 "A click on a link to a web page shows the page in the window, as a favourite site does. What isn't a page of Markdown or HTML opens in your browser."
 open!(e, o::FS.SymLink; record=true) = begin
@@ -343,22 +345,11 @@ open!(e, o::FS.SymLink; record=true) = begin
   address === nothing ? open!(e, string(o.path); record) : get_page!(e, address; record, else_browser=true)
 end
 
-"""
-What follows the name of `o` in its row of the sidebar, like how many emails of
-a folder aren't read: nodes, or `()`. A kind of folder has a method with three
-arguments to say it for each thing that it holds: `entry_marks(e, d, o)`,
-where `d` is the directory that holds `o`.
-"""
-const ENTRY_MARKS_3 = HookCache(Tuple{Any,Any,Any})
 const PAGE_COVERS_HOOK = HookCache(Tuple{Any,Any})
 const PAGE_EDITED_HOOK = HookCache(Tuple{Any,Any})
 const PAGE_FOOT_HOOK = HookCache(Tuple{Any,Any,Any})
 const WINDOW_VIEW_2 = HookCache(Tuple{Any,Any})
 const WINDOW_VIEW_3 = HookCache(Tuple{Any,Any,Any})
-
-entry_marks(e, @nospecialize(o::FSObject)) =
-  hook_is_default(ENTRY_MARKS_3, entry_marks, typeof(e), typeof(o.parent), typeof(o)) ? () : Base.invokelatest(entry_marks, e, o.parent, o)
-entry_marks(e, @nospecialize(d), @nospecialize(o)) = ()
 
 """
 What the line under the name of the tab of `o` says in place of the folder
