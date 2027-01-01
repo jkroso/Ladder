@@ -134,7 +134,16 @@ texts(data::Vector{UInt8}) = begin
 end
 
 "The addresses that the file at `path` was downloaded from, as the browser wrote them: the file's own address, and the page that had the link"
-sources(path::AbstractString) = (data = Sys.isapple() ? extra(path, "com.apple.metadata:kMDItemWhereFroms") : nothing; data === nothing ? String[] : texts(data))
+sources(path::AbstractString) = begin
+  data = extra(path, Sys.isapple() ? "com.apple.metadata:kMDItemWhereFroms" : Sys.iswindows() ? "Zone.Identifier" : "xdg.origin.url")
+  data === nothing && return String[]
+  Sys.isapple() && return texts(data)
+  text = String(data)
+  isvalid(text) || return String[]
+  Sys.iswindows() || return [text]   # few browsers on Linux write it
+  # Lines like HostUrl=https://…, which a browser on Windows writes beside the mark that the file came from the web
+  [String(strip(m[1])) for name in ("HostUrl", "ReferrerUrl") for m in eachmatch(Regex("^$name=(.*)\$", "m"), text)]
+end
 
 "The site that the file at `path` was downloaded from: the site of the page that had the link, or else of the file's own address. It's \"\" for a file that wasn't downloaded."
 site(path::AbstractString) = begin

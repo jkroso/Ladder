@@ -238,7 +238,7 @@ end
   @test chosen(bin) == ["stray.txt"]
 end
 
-@testset "a Trash that macOS doesn't let Ladder read shows a note, and the window goes on" begin
+Sys.isapple() && @testset "a Trash that macOS doesn't let Ladder read shows a note, and the window goes on" begin
   # Until the Mac's owner gives Ladder Full Disk Access, macOS refuses each read of
   # the Trash. A folder that nobody may read acts the same, and so does a plain one.
   locked = mkpath(joinpath(dir, "Locked Trash"))

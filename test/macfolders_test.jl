@@ -110,6 +110,6 @@ end
   @test isfile(joinpath(trash, "lost.txt"))
 end
 
-@testset "the folder of the screenshots is a folder that's there" begin
+Sys.isapple() && @testset "the folder of the screenshots is a folder that's there" begin
   @test isdir(M.screenshots())
 end

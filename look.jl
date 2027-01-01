@@ -652,6 +652,9 @@ const OWN_SENTENCES = (
     "On a Mac, Ladder can write down what's said in a clip. In a video that has such a transcript, right-click the clip and choose Show Transcript to list the phrases with their times.",
   "Move the mouse over the player and click the button beside its top right corner, and macOS writes down what's said in the file. While macOS works, a note under the player says how far it has got. The words go into a paragraph under the player, and you can change them as you would any text. macOS does this on your Mac, so the sound stays there. It needs macOS 26 or later." =>
     "On a Mac, Ladder can also write down what's said in the file.",
+  " When photos say where they were taken, as a phone's photos do, a map over the grid has a dot for each one. Click a dot to go to its photo." => "",
+  "- **The Trash.** Your home folder lists it. Each thing has the folder that it was in. Choose one and press ⌘⌫, or right-click it and choose Put Back, to move it back there. Ladder never empties the Trash. The Finder does that.\n" => "",
+  "In Downloads, Pictures and the Trash, click" => "In Downloads and Pictures, click",
   "the version of your macOS" => Sys.iswindows() ? "the version of your Windows" : "the name of your system",
   "Ladder's layout is its own: macOS doesn't let another app move the icons of the Mac's desktop, so those stay where they are." =>
     "Ladder's layout is its own, so the icons of your computer's own desktop stay where they are.",

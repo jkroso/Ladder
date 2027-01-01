@@ -18,6 +18,7 @@
 @use "./zip" => Zips
 @use "../blocks/map" => Maps
 @use "./macfolders" => Mac
+@use "../system/folders" own_folder
 @use "./macfile" => MacFiles
 @use "../files/picture_words" => PictureWords
 @use "./trash" => Trash
@@ -85,9 +86,10 @@ screenshots_place() = begin
   found
 end
 
-"The kind of the folder at `path` when it's one of the Mac's own folders, or nothing"
+"The kind of the folder at `path` when it's one of the system's own folders for the person, or nothing. Only the Mac's Trash has a page."
 mac_kind(path::AbstractString) = begin
-  Sys.isapple() || return nothing
+  Sys.isapple() || return isempty(path) ? nothing : path == own_folder(:downloads) ? DownloadsDirectory : path == own_folder(:pictures) ? PicturesDirectory :
+                          path == own_folder(:screenshots) ? ScreenshotsDirectory : nothing
   home = homedir()
   path == joinpath(home, "Downloads") ? DownloadsDirectory :
   path == joinpath(home, "Pictures") ? PicturesDirectory :

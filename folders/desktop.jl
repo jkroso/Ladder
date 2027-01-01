@@ -23,6 +23,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 @use "./macfile" resource date_of
 @use "../paths" slashed
+@use "github.com/jkroso/UI.jl/Interface/Web/url" file_path
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const Object = Ptr{Cvoid}
@@ -71,9 +72,9 @@ finder_look() = begin
   end
 end
 
-"The file of the picture behind the Mac's own desktop, or \"\" when macOS doesn't name one"
+"The file of the picture behind the system's own desktop, or \"\" when the system doesn't name one"
 wallpaper() = begin
-  Sys.isapple() || return ""
+  Sys.isapple() || return Sys.iswindows() ? windows_wallpaper() : gnome_wallpaper()
   try
     Base.Libc.Libdl.dlopen(AppKit)
     with_pool() do
@@ -85,6 +86,31 @@ wallpaper() = begin
   catch
     ""
   end
+end
+
+windows_wallpaper() = begin
+  room = zeros(UInt16, 1024)
+  # 0x73 asks for the file of the wallpaper, which is "" for a plain colour
+  (@ccall "user32".SystemParametersInfoW(0x73::UInt32, length(room)::UInt32, room::Ptr{UInt16}, 0::UInt32)::Cint) == 0 && return ""
+  transcode(String, room[1:something(findfirst(iszero, room), length(room) + 1)-1])
+end
+
+# GNOME says it through a program, so another thread asks, once a minute, and the next look has the answer
+const gnome_said = Ref("")
+const gnome_asked = Ref(0.0)
+gnome_wallpaper() = begin
+  if time() - gnome_asked[] > 60
+    gnome_asked[] = time()
+    Threads.@spawn gnome_said[] = asked_gnome()
+  end
+  gnome_said[]
+end
+asked_gnome() = try
+  ask(key) = strip(readchomp(pipeline(`gsettings get org.gnome.desktop.$key`, stderr=devnull)), '\'')
+  url = ask(ask("interface color-scheme") == "prefer-dark" ? "background picture-uri-dark" : "background picture-uri")
+  startswith(url, "file://") ? file_path(url) : ""
+catch
+  ""   # another desktop
 end
 
 # What reads the Finder's settings and the wallpaper. A test puts functions of its own here, so it doesn't depend on the Mac that runs it.

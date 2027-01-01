@@ -10,6 +10,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
+const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const D = K.Desks
 
@@ -136,9 +137,9 @@ end
   click(icon("notes.md"))
   @test chosen() == ["notes.md"]
   @test w.focus === view()
-  w.keys |= Keys.cmd
+  w.keys |= HOLD_CMD
   click(icon("Projects"))
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= HOLD_CMD
   @test chosen() == ["Projects", "notes.md"]
   shot("desktop-chosen")
   # A click on one of the two, with no drag, chooses only that one
@@ -328,7 +329,7 @@ end
 @testset "the Mac's wallpaper covers the desktop" begin
   # A picture that's twice as wide as it's tall, for a desktop that's less wide: its sides are cut off
   file = joinpath(dir, "wall.png")
-  run(pipeline(`sips -z 100 200 $(joinpath(@__DIR__, "..", "app", "icon.png")) --out $file`, stdout=devnull, stderr=devnull))
+  save_png(file, Window(K.Box(width(200px), height(100px), K.background("#336699")), size=(200px, 100px)))
   D.papers[] = () -> file
   K.WALLPAPER[] = (0.0, "", nothing)
   part = K.wallpaper_part(900.0, 600.0)
