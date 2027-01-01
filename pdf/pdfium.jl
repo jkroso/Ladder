@@ -34,11 +34,14 @@ mutable struct Doc
   const pages::Dict{Int,Object}
   const order::Vector{Int}           # the open pages, the one used longest ago first
   const sizes::Dict{Int,NTuple{2,Float64}}
+  users::Int                         # how many use it now: see `keep`
+  over::Bool                         # it closes once nobody uses it
 end
 
 const DOCS = Dict{String,Union{Doc,Nothing}}()
 const DOC_TIMES = Dict{String,Float64}()
 const DOC_ORDER = String[]
+const WHY = Dict{String,Int}()       # why a file couldn't be opened, as the library says it
 const MOST_DOCS = 16
 const MOST_PAGES = 12                # an open page holds all its parts, which a plan can have a million of
 const PASSWORDS = Dict{String,String}()
@@ -51,7 +54,7 @@ __init__() = begin
   LIB[] = C_NULL
   LOOKED[] = false
   USED[] = !Sys.isapple() || get(ENV, "LADDER_PDF", "") == "pdfium"
-  foreach(empty!, (FUNCTIONS, DOCS, DOC_TIMES, DOC_ORDER, PASSWORDS, TEXTS, TEXT_ORDER))
+  foreach(empty!, (FUNCTIONS, DOCS, DOC_TIMES, DOC_ORDER, WHY, PASSWORDS, TEXTS, TEXT_ORDER))
   nothing
 end
 
@@ -96,11 +99,27 @@ f(name::Symbol) = get!(() -> Libdl.dlsym(LIB[], name), FUNCTIONS, name)
 
 # --- open files -----------------------------------------------------------------------
 
+"Close the open file `d`, now or as soon as nobody uses it"
 close!(d::Doc) = begin
+  d.over = true
+  d.users > 0 && return nothing
   foreach(p -> ccall(f(:FPDF_ClosePage), Cvoid, (Object,), p), values(d.pages))
   empty!(d.pages); empty!(d.order)
   ccall(f(:FPDF_CloseDocument), Cvoid, (Object,), d.handle)
   nothing
+end
+
+"""
+Do `f` with the open file `d`. It stays open for that, also when `f` lets go of
+the lock for a moment and another thread writes the file again meanwhile.
+"""
+keep(f, d::Doc) = begin
+  lock(() -> d.users += 1, LOCK)
+  try
+    f()
+  finally
+    lock(() -> (d.users -= 1) == 0 && d.over && close!(d), LOCK)
+  end
 end
 
 "Let go of the file at `path`. The next question about it reads it again."
@@ -109,6 +128,7 @@ forget!(path::AbstractString) = lock(LOCK) do
   d = pop!(DOCS, path, nothing)
   d === nothing || close!(d)
   delete!(DOC_TIMES, path)
+  delete!(WHY, path)
   filter!(!=(path), DOC_ORDER)
   nothing
 end
@@ -120,7 +140,7 @@ open. It's nothing when the library can't read it, with why in `why`.
 load(bytes::Vector{UInt8}, password::AbstractString=""; why=Ref(0)) = begin
   handle = GC.@preserve bytes ccall(f(:FPDF_LoadMemDocument64), Object, (Ptr{UInt8}, Csize_t, Cstring), bytes, length(bytes), password)
   handle == C_NULL && (why[] = Int(ccall(f(:FPDF_GetLastError), Culong, ())); return nothing)
-  Doc(0.0, bytes, handle, Dict(), Int[], Dict())
+  Doc(0.0, bytes, handle, Dict(), Int[], Dict(), 0, false)
 end
 
 const WRONG_PASSWORD = 4
@@ -138,7 +158,7 @@ doc(path::AbstractString, password::AbstractString=""; why=Ref(0))::Union{Doc,No
     isempty(password) || get(PASSWORDS, path, "") == password || (haskey(DOCS, path) && DOCS[path] === nothing && forget!(path))
     if get(DOC_TIMES, path, NaN) == at
       found = DOCS[path]
-      found === nothing && (why[] = WRONG_PASSWORD)
+      found === nothing && (why[] = get(WHY, path, 0))
       i = findfirst(==(path), DOC_ORDER)
       i === nothing || i == length(DOC_ORDER) || push!(deleteat!(DOC_ORDER, i), path)
       return found
@@ -152,13 +172,23 @@ doc(path::AbstractString, password::AbstractString=""; why=Ref(0))::Union{Doc,No
     bytes = try read(path) catch; return nothing end
     word = isempty(password) ? get(PASSWORDS, path, "") : String(password)
     made = load(bytes, word; why)
-    made === nothing || isempty(word) || (PASSWORDS[path] = word)
-    DOCS[path] = made === nothing ? nothing : Doc(at, made.bytes, made.handle, made.pages, made.order, made.sizes)
+    if made === nothing && isempty(password) && !isempty(word)
+      # Another file is there now, or its password went
+      delete!(PASSWORDS, path)
+      word = ""
+      made = load(bytes, word; why)
+    end
+    made === nothing ? (WHY[path] = why[]) : isempty(word) || (PASSWORDS[path] = word)
+    DOCS[path] = made === nothing ? nothing : Doc(at, made.bytes, made.handle, made.pages, made.order, made.sizes, 0, false)
     DOC_TIMES[path] = at
     push!(DOC_ORDER, path)
     DOCS[path]
   end
 end
+
+"The password that opened the file at `path`, or that the next one there opens with: \"\" for none"
+password(path::AbstractString) = get(PASSWORDS, abspath(path), "")
+password!(path::AbstractString, word::AbstractString) = (isempty(word) ? delete!(PASSWORDS, abspath(path)) : (PASSWORDS[abspath(path)] = String(word)); nothing)
 
 count(d::Doc) = Int(ccall(f(:FPDF_GetPageCount), Cint, (Object,), d.handle))
 
@@ -273,9 +303,8 @@ draw!(out::Vector{UInt32}, d::Doc, n::Integer, wide::Real, tall::Real, x::Real, 
             ccall(f(:FPDF_RenderPage_Close), Cvoid, (Object,), p)
           end
         else
-          # The library first fits the page to a whole number of points, so the scale makes up for what that drops
           pw, ph = size(d, n)
-          scale = Ref((Cfloat(wide / max(1, trunc(pw))), Cfloat(0), Cfloat(0), Cfloat(tall / max(1, trunc(ph))), Cfloat(-x), Cfloat(-y)))
+          scale = Ref((Cfloat(wide / pw), Cfloat(0), Cfloat(0), Cfloat(tall / ph), Cfloat(-x), Cfloat(-y)))
           clip = Ref((Cfloat(0), Cfloat(0), Cfloat(w), Cfloat(h)))
           render = f(:FPDF_RenderPageBitmapWithMatrix)
           @ccall gc_safe=true $render(paper::Object, p::Object, scale::Ref{NTuple{6,Cfloat}}, clip::Ref{NTuple{4,Cfloat}}, flags::Cint)::Cvoid
@@ -321,7 +350,7 @@ draw(path::AbstractString, n::Integer, wide::Integer; clear::Bool=false, patient
   (room === nothing || wide <= 0) && return nothing
   tall = max(1, round(Int, wide * room[2] / room[1]))
   out = Vector{UInt32}(undef, Int(wide) * tall)
-  draw!(out, d, n, wide, tall, 0, 0, wide, tall; clear, patient) ? (out, Int(wide), tall) : nothing
+  keep(() -> draw!(out, d, n, wide, tall, 0, 0, wide, tall; clear, patient), d) ? (out, Int(wide), tall) : nothing
 end
 
 # --- the lines of a page ---------------------------------------------------------------

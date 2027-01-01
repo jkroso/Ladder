@@ -11,6 +11,7 @@
 @use "./objects" Name Ref_ Text Stream Dict_ look follow add! number
 @use "../system/words_in" finder
 @use "../image/io" decode_image_file
+@use "../files/whole_file" write_beside
 @use "github.com/jkroso/JSON.jl" parse_json write_json
 @use "github.com/jkroso/MiniFB.jl/skia" => SkiaDraw
 @use "github.com/jkroso/UI.jl" skia_font
@@ -72,13 +73,26 @@ end
 
 orders(path) = isfile(path) ? parse_json(read(path, String)) : fail("File not found: $path")
 
+"""
+Is the open file `d` of `path` one that `password` opens? It can be open with
+another one: the drawing of the pages has the password that was given before.
+"""
+opens(d, path, password) = begin
+  (!P.locked(d) || P.password(path) == password) && return true
+  again = P.load(d.bytes, password)
+  again === nothing && return false
+  P.close!(again)
+  P.password!(path, password)
+  true
+end
+
 "The open file at `path`. It's nothing when it's locked and `maybe` says that's fine."
 open_file(path, password; maybe=false) = begin
   isfile(path) || fail("File not found: $path")
   why = Ref(0)
   d = P.doc(path, password; why)
-  d === nothing || return d
-  why[] == P.WRONG_PASSWORD || fail("Could not load PDF: $path")
+  d !== nothing && opens(d, path, password) && return d
+  d !== nothing || why[] == P.WRONG_PASSWORD || fail("Could not load PDF: $path")
   maybe ? nothing : fail("PDF is password-protected and could not be unlocked: $path")
 end
 
@@ -89,24 +103,42 @@ objects(d) = (bytes = P.clean_copy(d); isempty(bytes) ? fail("The PDF engine cou
 
 const PASSED_DOWN = ("Resources", "MediaBox", "CropBox", "Rotate")
 
-"Every page of the file, in order. What a page takes from the groups that it's in is put on the page itself."
+"""
+Every page of the file, in order. What a page takes from the groups that it's
+in is put on the page itself. A page that's listed twice is two pages, as it is
+when it shows, so what changes on one of them stays off the other.
+"""
 page_list(file) = begin
-  out, seen = Ref_[], Set{Int}()
+  out, seen, twice = Ref_[], Set{Int}(), false
   walk(ref, given) = begin
     d = follow(file, ref)
     d isa Dict_ || return
-    ref isa Ref_ && (ref.n in seen && return; push!(seen, ref.n))
-    given = merge(given, Dict_(k => d[k] for k in PASSED_DOWN if haskey(d, k)))
     kids = look(file, d, "Kids")
+    again = ref isa Ref_ && ref.n in seen
+    ref isa Ref_ && push!(seen, ref.n)
     if kids isa Vector
+      again && return          # a group that's in itself
+      given = merge(given, Dict_(k => d[k] for k in PASSED_DOWN if haskey(d, k)))
       foreach(k -> walk(k, given), kids)
+    elseif again
+      push!(out, twin!(file, ref))
+      twice = true
     else
-      merge!(d, given)
+      merge!(d, merge(given, Dict_(k => d[k] for k in PASSED_DOWN if haskey(d, k))))
       push!(out, ref isa Ref_ ? ref : add!(file, d))
     end
   end
   walk(get(O.root(file), "Pages", nothing), Dict_())
+  twice && set_pages!(file, out)
   out
+end
+
+"Stop when the library shows other pages of the open file `d` than `pages`, so that nothing is done to the wrong page"
+same_pages(d, pages) = begin
+  n, most = length(pages), P.count(d)
+  # A file can say that it has more pages than there are
+  n == most || (n < most && P.page(d, n + 1) == C_NULL) || fail("This PDF file lists its pages in a way that Ladder can't follow, so it stays as it was")
+  nothing
 end
 
 "Make `pages` the pages of the file"
@@ -407,7 +439,10 @@ end
 named_place(file, name::String) = begin
   old = look(file, O.root(file), "Dests")
   old isa Dict_ && haskey(old, name) && return follow(file, old[name])
-  walk(node, depth) = begin
+  seen = Set{Int}()
+  walk(ref, depth) = begin
+    ref isa Ref_ && (ref.n in seen && return nothing; push!(seen, ref.n))
+    node = follow(file, ref)
     node isa Dict_ && depth < 32 || return nothing
     names = look(file, node, "Names")
     if names isa Vector
@@ -418,7 +453,7 @@ named_place(file, name::String) = begin
     kids = look(file, node, "Kids")
     kids isa Vector || return nothing
     for k in kids
-      found = walk(follow(file, k), depth + 1)
+      found = walk(k, depth + 1)
       found === nothing || return found
     end
   end
@@ -434,9 +469,9 @@ goes_to(file, d) = begin
   to isa Dict_ && (to = look(file, to, "D"))
   to isa Vector && !isempty(to) ? to : nothing
 end
-"Each entry under `d` of the outline"
-entries(file, d) = begin
-  out, seen = Ref_[], Set{Int}()
+"Each entry under `d` of the outline that isn't in `seen` yet. An entry can point back to one that it's in."
+entries(file, d, seen::Set{Int}) = begin
+  out = Ref_[]
   next = d isa Dict_ ? get(d, "First", nothing) : nothing
   while next isa Ref_ && !(next.n in seen)
     push!(seen, next.n)
@@ -446,21 +481,21 @@ entries(file, d) = begin
   end
   out
 end
-outline(file, d, at::Dict{Int,Int}, depth=0)::Vector{Any} = map(filter(r -> follow(file, r) isa Dict_, entries(file, d))) do r
+outline(file, d, at::Dict{Int,Int}, depth=0, seen=Set{Int}())::Vector{Any} = map(filter(r -> follow(file, r) isa Dict_, entries(file, d, seen))) do r
   e = follow(file, r)
   to = goes_to(file, e)
   page = to === nothing ? 1 : to[1] isa Ref_ ? get(at, to[1].n, 1) : to[1] isa Int ? to[1] + 1 : 1
-  Dict{String,Any}("title" => O.words(look(file, e, "Title")), "page" => page, "children" => depth < 32 ? outline(file, e, at, depth + 1) : Any[])
+  Dict{String,Any}("title" => O.words(look(file, e, "Title")), "page" => page, "children" => depth < 32 ? outline(file, e, at, depth + 1, seen) : Any[])
 end
 
 "Take out the entries of the outline that go to a page which isn't in the file now. One with entries of its own that stay keeps them."
 prune_outline!(file, pages::Vector{Ref_}) = begin
   top = look(file, O.root(file), "Outlines")
   top isa Dict_ || return
-  there = Set(p.n for p in pages)
+  there, seen = Set(p.n for p in pages), Set{Int}()
   prune(d, ref, depth) = begin
     stay = Ref_[]
-    for r in entries(file, d)
+    for r in entries(file, d, seen)
       e = follow(file, r)
       e isa Dict_ || continue
       inner = depth < 32 ? prune(e, r, depth + 1) : 0
@@ -1224,84 +1259,154 @@ find_field(file, fields::Vector, used::Set{Int}, spec) = begin
   i !== nothing && far(at(i), r) < 10 ? i : nothing
 end
 
-"Put the values that `specs` say in the form fields of a page. One that Ladder found on a flat form becomes text on the page."
-fill_fields!(pen::Pen, page_ref::Ref_, specs) = begin
+"""
+Put the values that `specs` say in the form fields of the file. A field that has
+its value already isn't touched, so what Ladder can't show of it stays, like the
+second thing that's chosen in a list. One that Ladder found on a flat form
+becomes text on the page.
+"""
+fill_form!(pen::Pen, pages::Vector{Ref_}, specs) = begin
   file = pen.file
-  page = follow(file, page_ref)
-  fields = Dict_[follow(file, a) for a in notes(file, page) if kind_of(file, follow(file, a)) == "Widget"]
-  used = Set{Int}()
-  button(f) = str(f, "kind", "text") in ("radio", "checkbox")
-  # The ones that are off go first, so that none of them clears the value that the one that's on sets
-  for f in sort(specs; by=f -> !(button(f) && !yes(f, "checked")), alg=MergeSort)
-    kind, value, checked = str(f, "kind", "text"), str(f, "value"), yes(f, "checked")
-    if yes(f, "synthetic")
-      r = something(box_of(get(f, "rect", nothing)), (0.0, 0.0, 0.0, 0.0))
-      made = button(f) ? (checked ? Dict{String,Any}("kind" => "check", "stroke_width" => 2.0) : nothing) :
-             isempty(value) ? nothing : Dict{String,Any}("kind" => "freetext", "text" => value, "font_name" => "Helvetica", "font_size" => clamp(r[4] * 0.65, 9.0, 14.0))
-      made === nothing && continue
-      merge!(made, Dict{String,Any}("id" => str(f, "id"), "rect" => Any[r...], "color" => "#000000"))
-      set_notes!(page, Any[notes(file, page); make_mark!(pen, made, page_ref)])
-      continue
-    end
-    i = find_field(file, fields, used, f)
-    i === nothing && continue
-    push!(used, i)
-    w = fields[i]
-    top = holder(file, w)
-    real = field_kind(file, w)
-    if real in ("checkbox", "radio")
-      on = on_state(file, w)
-      same_ap = look(file, w, "AP", "N") isa Dict_
-      w["AS"] = Name(checked ? on : "Off")
-      if checked
-        top["V"] = Name(on)
-      else
-        v = look(file, top, "V")
-        (v === nothing || v isa Name && v.text == on) && (top["V"] = Name("Off"))
+  form = look(file, O.root(file), "AcroForm")
+  # What each field says now. Two places can show one field, so this is read before any of them changes.
+  was, drawn, new, filled = IdDict{Any,Any}(), Base.IdSet{Any}(), Base.IdSet{Any}(), false
+  for p in pages, a in notes(file, follow(file, p))
+    w = follow(file, a)
+    kind_of(file, w) == "Widget" && (was[w] = field(file, w, 0, 0))
+  end
+  draw(w, kind) = (push!(drawn, w); draw_field!(pen, w, kind))
+  asked = Dict{Int,Vector{Any}}()
+  foreach(f -> push!(get!(() -> Any[], asked, round(Int, num(f, "page", 1.0))), f), specs)
+  for (n, fs) in asked
+    1 <= n <= length(pages) || continue
+    page = follow(file, pages[n])
+    fields = Dict_[follow(file, a) for a in notes(file, page) if kind_of(file, follow(file, a)) == "Widget"]
+    used = Set{Int}()
+    button(f) = str(f, "kind", "text") in ("radio", "checkbox")
+    # The ones that are off go first, so that none of them clears the value that the one that's on sets
+    for f in sort(fs; by=f -> !(button(f) && !yes(f, "checked")), alg=MergeSort)
+      value, checked = str(f, "value"), yes(f, "checked")
+      if yes(f, "synthetic")
+        r = something(box_of(get(f, "rect", nothing)), (0.0, 0.0, 0.0, 0.0))
+        made = button(f) ? (checked ? Dict{String,Any}("kind" => "check", "stroke_width" => 2.0) : nothing) :
+               isempty(value) ? nothing : Dict{String,Any}("kind" => "freetext", "text" => value, "font_name" => "Helvetica", "font_size" => clamp(r[4] * 0.65, 9.0, 14.0))
+        made === nothing && continue
+        merge!(made, Dict{String,Any}("id" => str(f, "id"), "rect" => Any[r...], "color" => "#000000"))
+        set_notes!(page, Any[notes(file, page); make_mark!(pen, made, pages[n])])
+        continue
       end
-      same_ap || draw_field!(pen, w, real)
-    elseif real in ("text", "choice")
-      kept = value
-      if real == "choice"
-        j = findfirst(o -> o[1] == value, choices(file, w))
-        j === nothing || (kept = choices(file, w)[j][2])
-        delete!(top, "I")
+      i = find_field(file, fields, used, f)
+      i === nothing && continue
+      push!(used, i)
+      w = fields[i]
+      top = holder(file, w)
+      real = field_kind(file, w)
+      if real in ("checkbox", "radio")
+        was[w]["checked"] == checked && continue
+        filled = true
+        on = on_state(file, w)
+        same_ap = look(file, w, "AP", "N") isa Dict_
+        w["AS"] = Name(checked ? on : "Off")
+        if checked
+          top["V"] = Name(on)
+        else
+          v = look(file, top, "V")
+          (v === nothing || v isa Name && v.text == on) && (top["V"] = Name("Off"))
+        end
+        same_ap || draw(w, real)
+      elseif was[w]["value"] == value
+        continue
+      elseif real in ("text", "choice")
+        filled = true
+        kept = value
+        if real == "choice"
+          j = findfirst(o -> o[1] == value, choices(file, w))
+          j === nothing || (kept = choices(file, w)[j][2])
+          delete!(top, "I")
+        end
+        top["V"] = O.text(kept)
+        delete!(top, "RV")
+        push!(new, top)
+        draw(w, real)
+      elseif real == "signature" && !isempty(value) && !(passed(file, w, "V") isa Dict_)
+        # Words in a signature's place. A real signature isn't a thing to write over.
+        filled = true
+        w["Contents"] = O.text(value)
+        draw(w, real)
       end
-      old = passed(file, w, "V")
-      same = O.words(old) == kept && look(file, w, "AP", "N") isa Stream
-      isempty(kept) && old === nothing || (top["V"] = O.text(kept))
-      delete!(top, "RV")
-      same || draw_field!(pen, w, real)
-    elseif real == "signature" && !isempty(value) && !(passed(file, w, "V") isa Dict_)
-      # Words in a signature's place. A real signature isn't a thing to write over.
-      w["Contents"] = O.text(value)
-      draw_field!(pen, w, real)
     end
   end
+  # The form can leave it to the reader to draw the fields. The ones that changed are drawn here, so the rest are too.
+  waits = look(file, form, "NeedAppearances") === true
+  for w in keys(was)
+    kind = field_kind(file, w)
+    kind in ("text", "choice") && !(w in drawn) || continue
+    v = passed(file, w, "V")
+    (waits && !(v isa Vector && length(v) > 1) || holder(file, w) in new) && draw(w, kind)
+  end
+  form isa Dict_ || return
+  delete!(form, "NeedAppearances")
+  filled && delete!(form, "XFA")        # the old form of the form would still show what it said before
+  nothing
 end
 
-"Take the fields that no page shows any more out of the form, with their values"
-prune_form!(file, pages::Vector{Ref_}) = begin
+"""
+Take the fields that aren't there any more out of the form. With `shown`, the
+numbers of all that lies on the pages, a field that's on none of them goes too.
+"""
+prune_form!(file, shown=nothing) = begin
   form = look(file, O.root(file), "AcroForm")
   form isa Dict_ || return
-  shown = Set{Int}()
-  for p in pages, a in notes(file, follow(file, p))
-    a isa Ref_ && push!(shown, a.n)
-  end
+  seen = Set{Int}()
   stays(r, depth) = begin
+    r isa Ref_ && (r.n in seen && return false; push!(seen, r.n))
     d = follow(file, r)
-    (d isa Dict_ && depth < 32) || return false
+    (d isa Dict_ && depth < 200) || return false
     kids = look(file, d, "Kids")
-    if kids isa Vector
+    if kids isa Vector && !isempty(kids)
       left = Any[k for k in kids if stays(k, depth + 1)]
       d["Kids"] = left
-      return !isempty(left)
+      isempty(left) || return true
+    elseif shown === nothing || r isa Ref_ && r.n in shown
+      return true
     end
-    r isa Ref_ && r.n in shown
+    # Something else can still point to it, like the order that the fields are worked out in
+    r isa Ref_ && (file.objects[r.n] = nothing)
+    false
   end
   fields = look(file, form, "Fields")
   form["Fields"] = fields isa Vector ? Any[f for f in fields if stays(f, 0)] : Any[]
   nothing
+end
+
+"The numbers of all that lies on `pages`"
+on_pages(file, pages) = Set{Int}(a.n for p in pages for a in notes(file, follow(file, p)) if a isa Ref_)
+
+"""
+Take the marks and fields with the numbers `gone` out of the file for good, with
+the little windows of their notes. Something that stays can still point to one,
+like an answer to a note.
+"""
+forget_marks!(file, pages, gone::Set{Int}) = begin
+  isempty(gone) && return
+  gone = copy(gone)
+  for n in collect(gone)
+    up = get(something(follow(file, Ref_(n)), Dict_()), "Popup", nothing)
+    up isa Ref_ && push!(gone, up.n)
+  end
+  for p in pages
+    page = follow(file, p)
+    stay = filter(notes(file, page)) do a
+      d = follow(file, a)
+      up = get(d, "Parent", nothing)
+      kind_of(file, d) == "Popup" && up isa Ref_ && up.n in gone && a isa Ref_ && push!(gone, a.n)
+      to = get(d, "IRT", nothing)
+      to isa Ref_ && to.n in gone && (delete!(d, "IRT"); delete!(d, "RT"))
+      !(a isa Ref_ && a.n in gone)
+    end
+    set_notes!(page, convert(Vector{Any}, stay))
+  end
+  foreach(n -> file.objects[n] = nothing, gone)
 end
 
 "Put the form fields of the page `ref`, which came from another file, in the form"
@@ -1405,25 +1510,102 @@ blank_page!(file, w, h) = add!(file, Dict_("Type" => Name("Page"), "MediaBox" =>
 "Take the pages that aren't among `pages` out of the file, with all that's only on them"
 drop_others!(file, old::Vector{Ref_}, pages::Vector{Ref_}) = begin
   stay = Set(p.n for p in pages)
-  foreach(p -> p.n in stay || (file.objects[p.n] = nothing), old)
+  away = [p for p in old if !(p.n in stay)]
+  gone = setdiff!(on_pages(file, away), on_pages(file, pages))
+  foreach(p -> file.objects[p.n] = nothing, away)
   set_pages!(file, pages)
-  prune_form!(file, pages)
+  forget_marks!(file, pages, gone)
+  isempty(gone) || prune_form!(file)
   prune_outline!(file, pages)
 end
 
 # --- saving ------------------------------------------------------------------------------------------------------
 
-"Write the file, locked as it was before unless the command says otherwise"
-finish(file, d, path, password; owner="", lock_with=nothing) = begin
-  word = lock_with === nothing ? (d !== nothing && P.locked(d) ? password : "") : lock_with
+"The password that locks the open file `d` of `path`, or \"\" when it has none. It's asked before anything changes, as the file can be closed later."
+lock_word(d, path) = P.locked(d) ? P.password(path) : ""
+
+"Write the file at `path`, locked with the password `word` unless that's empty"
+finish(file, path, word=""; owner="") = begin
   bytes = O.write_file(file; password=word, owner)
-  O.put(path, bytes)
+  write_beside(path, bytes)
   P.forget!(path)
+  P.password!(path, word)      # the pages are drawn from the new file
   bytes
+end
+
+alike(a::Real, b::Real) = abs(a - b) <= 1e-6 * max(1, abs(a))
+alike(a::AbstractVector, b::AbstractVector) = length(a) == length(b) && all(alike(x, y) for (x, y) in zip(a, b))
+alike(a, b) = a == b
+"What's different in `spec` from what the mark in the file says, `was`. Its name and its page don't count."
+changed(was, spec) = [k for (k, v) in was if !(k in ("id", "page")) && !alike(v, get(spec, k, nothing))]
+
+"""
+Make the marks on the page `ref` the ones that `specs` say, where `n` is which
+page of the file it was. A mark that's as it was isn't touched, so one of
+another program keeps its look and all that it says. A stamp of another program
+that only moved keeps its picture.
+"""
+set_marks!(pen::Pen, ref::Ref_, n::Int, specs) = begin
+  file = pen.file
+  page = follow(file, ref)
+  there = notes(file, page)
+  spots, were, j = Int[], Any[], 0
+  for (i, a) in enumerate(there)
+    d = follow(file, a)
+    kind_of(file, d) == "Widget" && continue
+    said = note(file, d, n, j += 1)
+    said === nothing || (push!(spots, i); push!(were, said))
+  end
+  made, free = Vector{Any}(nothing, length(specs)), trues(length(were))
+  places = fill(typemax(Int), length(specs))       # where each goes, and a new one at the end
+  named(k, i) = were[i]["id"] == str(specs[k], "id")
+  take(which) = for k in eachindex(specs)
+    made[k] === nothing || continue
+    i = findfirst(i -> free[i] && which(k, i), eachindex(were))
+    i === nothing && continue
+    free[i] = false
+    d = follow(file, there[spots[i]])
+    # It keeps the name that the window has for it, as its place among the others can change
+    haskey(d, "NM") || isempty(str(specs[k], "id")) || (d["NM"] = O.text(str(specs[k], "id")))
+    made[k], places[k] = there[spots[i]], spots[i]
+  end
+  take((k, i) -> named(k, i) && isempty(changed(were[i], specs[k])))
+  take((k, i) -> isempty(changed(were[i], specs[k])))
+  next, taken = Dict{Int,Any}(), falses(length(were))
+  for (k, spec) in enumerate(specs)
+    made[k] === nothing || continue
+    i = findfirst(i -> free[i] && !taken[i] && named(k, i), eachindex(were))
+    old = i === nothing ? nothing : there[spots[i]]
+    i === nothing || (places[k] = spots[i])
+    d = follow(file, old)
+    if d isa Dict_ && kind_of(file, d) == "Stamp" && kept(file, d) === nothing && look(file, d, "AP", "N") isa Stream &&
+       changed(were[i], spec) ⊆ ("rect", "text", "modified") && (r = box_of(get(spec, "rect", nothing)); r !== nothing && r[3] > 0 && r[4] > 0)
+      free[i] = false
+      made[k] = old
+      d["Rect"], d["Contents"] = corners(r), O.text(str(spec, "text"))
+      isempty(str(spec, "modified")) || (d["M"] = O.text(pdf_date(str(spec, "modified"))))
+      continue
+    end
+    made[k] = make_mark!(pen, spec, ref)
+    i === nothing || (taken[i] = true)
+    old isa Ref_ && (next[old.n] = made[k])
+  end
+  # Each stays over and under the same things, unless the person changed which is over which
+  issorted(places) || (places = [get(spots, k, typemax(Int)) for k in eachindex(made)])
+  out = copy(there)
+  foreach((p, m) -> p <= length(there) ? (out[p] = m) : push!(out, m), places, made)
+  deleteat!(out, sort!(setdiff(spots, places)))
+  for a in out
+    to = get(follow(file, a), "IRT", nothing)
+    to isa Ref_ && haskey(next, to.n) && (follow(file, a)["IRT"] = next[to.n])
+  end
+  set_notes!(page, out)
+  forget_marks!(file, [ref], Set{Int}(a.n for (i, a) in zip(free, there[spots]) if i && a isa Ref_))
 end
 
 save(from, to, orders, password) = lock(P.LOCK) do
   d = open_file(from, password)
+  word = lock_word(d, from)
   file = objects(d)
   old = page_list(file)
   pages, used, guests = Ref_[], Set{Int}(), Dict{String,Guest}()
@@ -1457,33 +1639,15 @@ save(from, to, orders, password) = lock(P.LOCK) do
   end
   pen = Pen(file)
   if get(orders, "annotations", nothing) isa AbstractVector
-    for p in pages
-      page = follow(file, p)
-      gone = Set(a.n for a in notes(file, page) if a isa Ref_ && ours(file, follow(file, a)))
-      set_notes!(page, Any[a for a in notes(file, page) if !ours(file, follow(file, a)) &&
-                           !(kind_of(file, follow(file, a)) == "Popup" && (up = get(follow(file, a), "Parent", nothing); up isa Ref_ && up.n in gone))])
-    end
-    for spec in orders["annotations"]
-      n = round(Int, num(spec, "page", 1.0))
-      1 <= n <= length(pages) || continue
-      page = follow(file, pages[n])
-      set_notes!(page, Any[notes(file, page); make_mark!(pen, spec, pages[n])])
+    asked = Dict{Int,Vector{Any}}()
+    foreach(a -> push!(get!(() -> Any[], asked, round(Int, num(a, "page", 1.0))), a), orders["annotations"])
+    for (n, p) in enumerate(pages)
+      set_marks!(pen, p, isempty(specs) ? n : round(Int, num(specs[n], "source_index")), get(asked, n, Any[]))
     end
   end
-  by_page = Dict{Int,Vector{Any}}()
-  foreach(f -> push!(get!(() -> Any[], by_page, round(Int, num(f, "page", 1.0))), f), list(orders, "fields"))
-  for (n, fields) in by_page
-    1 <= n <= length(pages) && fill_fields!(pen, pages[n], fields)
-  end
-  form = look(file, O.root(file), "AcroForm")
-  if form isa Dict_
-    # Every field that changed was drawn again, and the old form of the form would still show what it said before
-    delete!(form, "NeedAppearances")
-    isempty(by_page) || delete!(form, "XFA")
-  end
+  fill_form!(pen, pages, list(orders, "fields"))
   user, owner = str(orders, "user_password"), str(orders, "owner_password")
-  lock_with = yes(orders, "remove_password") ? "" : isempty(user) && isempty(owner) ? nothing : user
-  finish(file, d, to, password; owner=yes(orders, "remove_password") ? "" : owner, lock_with)
+  yes(orders, "remove_password") ? finish(file, to) : isempty(user) && isempty(owner) ? finish(file, to, word) : finish(file, to, user; owner)
   Dict{String,Any}("ok" => true, "pages" => length(pages))
 end
 
@@ -1516,7 +1680,7 @@ flatten(from, to, password) = lock(P.LOCK) do
     set_notes!(follow(out, p), Any[copied!(c, a) for a in l])
   end
   delete!(O.root(out), "AcroForm")
-  finish(out, nothing, to, "")
+  finish(out, to)
   Dict{String,Any}("ok" => true, "pages" => length(made))
 end
 
@@ -1536,7 +1700,7 @@ extract(from, to, csv, password) = lock(P.LOCK) do
   used = Set{Int}()
   pages = Ref_[n in used ? twin!(file, old[n]) : (push!(used, n); old[n]) for n in page_numbers(csv, length(old))]
   drop_others!(file, old, pages)
-  finish(file, nothing, to, "")
+  finish(file, to)
   Dict{String,Any}("ok" => true, "pages" => length(pages))
 end
 
@@ -1611,8 +1775,21 @@ hidden_words!(s::Steps, w::P.Words, gone=_ -> false) = begin
   s
 end
 
-"What the file would still say of a page that something was taken off: a list of its words for screen readers"
-forget_structure!(file) = (foreach(k -> delete!(O.root(file), k), ("StructTreeRoot", "MarkInfo")); nothing)
+"""
+Take out what the file would still say of a page that something was taken off: a
+list of its words for screen readers. The outline can point into that list, so
+each part of it goes.
+"""
+forget_structure!(file) = begin
+  todo = Any[get(O.root(file), "StructTreeRoot", nothing)]
+  while !isempty(todo)
+    x = pop!(todo)
+    d = follow(file, x)
+    x isa Ref_ && (file.objects[x.n] = nothing)
+    d isa Vector ? append!(todo, d) : d isa Dict_ && push!(todo, get(d, "K", nothing))
+  end
+  foreach(k -> delete!(O.root(file), k), ("StructTreeRoot", "MarkInfo"))
+end
 
 """
 The file with only the marks on its pages that `which(page number, box)` picks,
@@ -1664,47 +1841,54 @@ end
 redact(from, to, orders, password) = lock(P.LOCK) do
   isempty(str(orders, "password")) || (password = str(orders, "password"))
   d = open_file(from, password)
+  word = lock_word(d, from)
   file = objects(d)
   pages = page_list(file)
+  same_pages(d, pages)
   boxes = by_page(list(orders, "redactions"), length(pages), "Redaction")
   hit(n, r) = haskey(boxes, n) && any(b -> meets(b[1], r), boxes[n])
   pen = Pen(file)
-  made = with_marks(file, pages, hit) do with
-    Dict(n => raster(with, n, 300.0) for n in keys(boxes))
-  end
-  for (n, (pixels, w, h)) in made
-    page = follow(file, pages[n])
-    s = Steps(pen)
-    for (r, item) in boxes[n]
-      c = something(rgb(str(item, "color", "#000000")), (0.0, 0.0, 0.0))
-      value = 0xff000000 | UInt32(round(Int, 255c[1])) << 16 | UInt32(round(Int, 255c[2])) << 8 | UInt32(round(Int, 255c[3]))
-      xs, ys = pixels_of(file, page, r, w, h)
-      for y in ys, x in xs
-        pixels[(y-1)*w+x] = value
+  gone = Set{Int}()
+  # One page after the other, as the picture of each takes 35 MB
+  isempty(boxes) || with_marks(file, pages, hit) do with
+    for n in sort!(collect(keys(boxes)))
+      pixels, w, h = raster(with, n, 300.0)
+      page = follow(file, pages[n])
+      s = Steps(pen)
+      for (r, item) in boxes[n]
+        c = something(rgb(str(item, "color", "#000000")), (0.0, 0.0, 0.0))
+        value = 0xff000000 | UInt32(round(Int, 255c[1])) << 16 | UInt32(round(Int, 255c[2])) << 8 | UInt32(round(Int, 255c[3]))
+        xs, ys = pixels_of(file, page, r, w, h)
+        for y in ys, x in xs
+          pixels[(y-1)*w+x] = value
+        end
       end
+      lay_picture!(s, file, page, add!(file, exact_picture(pixels, w, h)))
+      for (r, item) in boxes[n]
+        label = String(strip(str(item, "label")))
+        (isempty(label) || r[3] <= 4 || r[4] <= 4) && continue
+        c = something(rgb(str(item, "color", "#000000")), (0.0, 0.0, 0.0))
+        ink = 0.299c[1] + 0.587c[2] + 0.114c[3] < 0.5 ? (1.0, 1.0, 1.0) : (0.0, 0.0, 0.0)
+        size = clamp(r[4] * 0.72, 4.0, 18.0)
+        long = wide("Helvetica-Bold", size, label)
+        long > 0.9r[3] && (size = max(4.0, size * 0.9r[3] / long))
+        up, down = reach("Helvetica-Bold") .* size
+        write!(s, label, "Helvetica-Bold", size, r[1] + (r[3] - wide("Helvetica-Bold", size, label)) / 2, r[2] + (r[4] - up + down) / 2, ink)
+      end
+      under(a) = hit(n, something(rect(file, get(follow(file, a), "Rect", nothing)), (0.0, 0.0, 0.0, 0.0)))
+      union!(gone, (a.n for a in notes(file, page) if a isa Ref_ && under(a)))
+      replace_page!(file, pages[n], s, Any[a for a in notes(file, page) if !under(a)])
     end
-    lay_picture!(s, file, page, add!(file, exact_picture(pixels, w, h)))
-    for (r, item) in boxes[n]
-      label = String(strip(str(item, "label")))
-      (isempty(label) || r[3] <= 4 || r[4] <= 4) && continue
-      c = something(rgb(str(item, "color", "#000000")), (0.0, 0.0, 0.0))
-      ink = 0.299c[1] + 0.587c[2] + 0.114c[3] < 0.5 ? (1.0, 1.0, 1.0) : (0.0, 0.0, 0.0)
-      size = clamp(r[4] * 0.72, 4.0, 18.0)
-      long = wide("Helvetica-Bold", size, label)
-      long > 0.9r[3] && (size = max(4.0, size * 0.9r[3] / long))
-      up, down = reach("Helvetica-Bold") .* size
-      write!(s, label, "Helvetica-Bold", size, r[1] + (r[3] - wide("Helvetica-Bold", size, label)) / 2, r[2] + (r[4] - up + down) / 2, ink)
-    end
-    replace_page!(file, pages[n], s, Any[a for a in notes(file, page) if !hit(n, something(rect(file, get(follow(file, a), "Rect", nothing)), (0.0, 0.0, 0.0, 0.0)))])
   end
-  if !isempty(made)
+  if !isempty(boxes)
     forget_structure!(file)
-    prune_form!(file, pages)
+    forget_marks!(file, pages, gone)
+    prune_form!(file, on_pages(file, pages))
     form = look(file, O.root(file), "AcroForm")
     form isa Dict_ && delete!(form, "XFA")
   end
-  finish(file, d, to, password)
-  Dict{String,Any}("ok" => true, "pages_redacted" => Any[sort!(collect(keys(made)))...])
+  finish(file, to, word)
+  Dict{String,Any}("ok" => true, "pages_redacted" => Any[sort!(collect(keys(boxes)))...])
 end
 
 "The colour round a box of a picture: the middle one of what lies just outside it"
@@ -1723,8 +1907,10 @@ end
 edit_text(from, to, orders, password) = lock(P.LOCK) do
   isempty(str(orders, "password")) || (password = str(orders, "password"))
   d = open_file(from, password)
+  word = lock_word(d, from)
   file = objects(d)
   pages = page_list(file)
+  same_pages(d, pages)
   edits = by_page(list(orders, "edits"), length(pages), "Text edit")
   pen = Pen(file)
   for (n, items) in edits
@@ -1755,7 +1941,7 @@ edit_text(from, to, orders, password) = lock(P.LOCK) do
     replace_page!(file, pages[n], s, notes(file, page))
   end
   isempty(edits) || forget_structure!(file)
-  finish(file, d, to, password)
+  finish(file, to, word)
   Dict{String,Any}("ok" => true, "pages_edited" => Any[sort!(collect(keys(edits)))...])
 end
 
@@ -1774,8 +1960,10 @@ end
 
 compress(from, to, dpi, quality, password) = lock(P.LOCK) do
   d = open_file(from, password)
+  word = lock_word(d, from)
   file = objects(d)
   pages = page_list(file)
+  same_pages(d, pages)
   all = Set(p.n for p in pages)
   pen = Pen(file)
   for (n, p) in enumerate(pages)
@@ -1790,7 +1978,7 @@ compress(from, to, dpi, quality, password) = lock(P.LOCK) do
     replace_page!(file, p, s, notes(file, page))
   end
   was = filesize(from)
-  bytes = finish(file, d, to, password)
+  bytes = finish(file, to, word)
   Dict{String,Any}("original_bytes" => was, "compressed_bytes" => length(bytes))
 end
 
@@ -1800,12 +1988,14 @@ ocr(from, to, csv, password) = lock(P.LOCK) do
                            Sys.iswindows() ? "Windows has no language that it can read in pictures. Settings > Time & language > Language & region adds one." :
                                              "This system can't find words in pictures")
   d = open_file(from, password)
+  word = lock_word(d, from)
   file = objects(d)
   pages = page_list(file)
+  same_pages(d, pages)
   which = isempty(csv) ? collect(1:length(pages)) : page_numbers(csv, length(pages))
   pen = Pen(file)
   total, done = 0, Int[]
-  for n in which
+  P.keep(d) do; for n in which
     page = follow(file, pages[n])
     pixels, w, h = raster(d, n, 250.0)
     unlock(P.LOCK)          # finding the words takes a second or more, and the window draws meanwhile
@@ -1821,8 +2011,8 @@ ocr(from, to, csv, password) = lock(P.LOCK) do
       hide!(s, words, r, turn)
     end
     add_to_page!(file, page, s)
-  end
-  finish(file, d, to, password)
+  end; end
+  finish(file, to, word)
   Dict{String,Any}("pages_ocr" => Any[done...], "words_found" => total)
 end
 
@@ -1881,7 +2071,7 @@ make_form(path) = begin
   a["Next"], b2["Prev"] = pop!(b2, "_"), pop!(a, "_")
   top["Count"] = 2
   file.info = add!(file, Dict_("Title" => O.text("Ladder Test Form"), "Author" => O.text("Ladder")))
-  O.put(path, O.write_file(file))
+  write_beside(path, O.write_file(file))
   Dict{String,Any}("ok" => true, "path" => path)
 end
 
@@ -1900,6 +2090,6 @@ make_scan(path) = begin
     lay_picture!(t, file, follow(file, page), add!(file, exact_picture(pixels, w, h)))
     replace_page!(file, page, t, Any[])
   end
-  O.put(path, O.write_file(file))
+  write_beside(path, O.write_file(file))
   Dict{String,Any}("ok" => true, "path" => path)
 end

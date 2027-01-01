@@ -13,6 +13,7 @@
 @use SHA: sha256, sha384, sha512
 @use Random: RandomDevice
 @use Zlib_jll
+@use Printf
 @use OpenSSL_jll
 
 "A name, which a PDF file writes with a / before it"
@@ -363,10 +364,18 @@ stream(steps::AbstractString, about::Dict_=Dict_()) = stream(Vector{UInt8}(codeu
 
 # --- writing ----------------------------------------------------------------------------
 
-"A number as a PDF file writes one: no exponent, and no more digits than a page needs"
+"""
+A number as a PDF file writes one: with no exponent, and with no more digits
+than it needs. That's five behind the point, and more for a small number, such
+as how much a pattern is scaled by.
+"""
 number(x::Integer) = string(x)
 number(x::Real) = begin
-  isfinite(x) || return "0"
+  isfinite(x) && abs(x) > 1e-12 || return "0"
+  if abs(x) < 0.1
+    digits = 5 - floor(Int, log10(abs(x)))
+    return replace(Printf.format(Printf.Format("%.$(digits)f"), Float64(x)), r"\.?0+$" => "")
+  end
   r = round(Float64(x); digits=5)
   isinteger(r) && abs(r) < 1e15 && return string(Int(r))
   s = string(r)
@@ -495,21 +504,6 @@ renumber(x::AbstractVector, new) = x isa AbstractVector{UInt8} ? x : Any[renumbe
 renumber(x::AbstractDict, new) = Dict_(k => renumber(v, new) for (k, v) in x)
 renumber(x::Stream, new) = Stream(renumber(x.about, new), x.bytes)
 renumber(x, new) = x
-
-"Write `bytes` at `path` in one step, so that a reader never meets half a file"
-put(path::AbstractString, bytes::Vector{UInt8}) = begin
-  path = abspath(path)
-  mkpath(dirname(path))
-  part = joinpath(dirname(path), ".$(basename(path)).tmp.$(getpid()).$(string(rand(RandomDevice(), UInt64); base=16))")
-  try
-    write(part, bytes)
-    mv(part, path; force=true)
-  catch
-    rm(part; force=true)
-    rethrow()
-  end
-  path
-end
 
 # --- locking -----------------------------------------------------------------------------
 #
