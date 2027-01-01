@@ -144,10 +144,10 @@ end
 address(dir) = "file://" * (Sys.iswindows() ? "/" : "") * replace(dir, '\\' => '/')
 
 "An app of `version` that's installed in a folder with a name that's hard to write, and its updater"
-installed(version, feed; kw...) = begin
+installed(version, feed; waits=nothing, kw...) = begin
   dir = mktempdir(root)
   app = make_app(joinpath(dir, "my é & apps", "Ladder (100%)"), version; kw...)
-  Update.Updater(app, VersionNumber(version); feed, dir=joinpath(dir, "update é"), rule=TEAM)
+  Update.Updater(app, VersionNumber(version); feed, dir=something(waits, joinpath(dir, "update é & (1)")), rule=TEAM)
 end
 "Look for a newer version and get it, as the frames of a window do"
 get!(u) = begin
@@ -179,6 +179,37 @@ if !Sys.isapple()
     @test version_of(u.app) == "1.1.0"
     @test !ispath(Update.staged_app(u)) && !ispath(Update.ready_file(u))
     @test readdir(dirname(u.app)) == [basename(u.app)]
+  end
+
+  @testset "what's in Ladder's folder besides Ladder stays, and what an earlier swap left goes" begin
+    u = get!(installed("1.0.0", release("1.1.0")))
+    write(joinpath(u.app, "My notes & more.md"), "mine")
+    mkpath(joinpath(u.app, "Letters (2026) é"))
+    write(joinpath(u.app, "Letters (2026) é", "a.md"), "a letter")
+    place = dirname(u.app)
+    foreach(n -> write(joinpath(mkpath(joinpath(place, n)), "half"), "x"), (".ladder-new-1", ".ladder-old-2"))
+    write(joinpath(mkpath(joinpath(place, "Another app")), "its file"), "x")
+    @test swap!(u)
+    @test version_of(u.app) == "1.1.0"
+    @test read(joinpath(u.app, "My notes & more.md"), String) == "mine"
+    @test read(joinpath(u.app, "Letters (2026) é", "a.md"), String) == "a letter"
+    @test Set(readdir(place)) == Set([basename(u.app), "Another app"])
+  end
+
+  @testset "the app is on another disk than the version that waits" begin
+    # Another letter for a folder is another drive to Windows' `move`
+    letter = Sys.iswindows() ? findfirst(c -> !ispath("$c:\\"), 'F':'Z') : nothing
+    other = Sys.iswindows() ? "$(('F':'Z')[letter]):" : isdir("/dev/shm") ? mktempdir("/dev/shm") : mktempdir(root)
+    Sys.iswindows() && run(`subst $other $(mktempdir(root))`)
+    try
+      u = get!(installed("1.0.0", release("1.1.0"); waits=joinpath(Sys.iswindows() ? other * "\\" : other, "update")))
+      @test u.staged == v"1.1.0"
+      @test swap!(u)
+      @test version_of(u.app) == "1.1.0" && readdir(dirname(u.app)) == [basename(u.app)]
+      @test !ispath(Update.staged_app(u)) && !ispath(Update.ready_file(u))
+    finally
+      Sys.iswindows() && run(`subst $other /d`)
+    end
   end
 
   @testset "a version that waited since the last run" begin

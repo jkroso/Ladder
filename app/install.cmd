@@ -55,7 +55,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = (New-Object -ComObj
 
 rem Windows offers @NAME@ in Open with, and what opened these files before still does
 reg add "%TYPES%\@NAME@.File" /ve /d "@NAME@ page" /f >nul
-reg add "%TYPES%\@NAME@.File\shell\open\command" /ve /d "\"%EXE%\" \"%%1\"" /f >nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$q = [char]34; New-Item -Force -Path 'HKCU:\Software\Classes\@NAME@.File\shell\open\command' -Value ($q + $env:EXE + $q + ' ' + $q + '%%1' + $q) | Out-Null" || goto failed
 for %%t in (.md .markdown .pdf) do reg add "%TYPES%\%%t\OpenWithProgids" /v "@NAME@.File" /t REG_NONE /f >nul
 rem Windows' settings list @NAME@ under Default apps, where you can choose it for these files
 reg add "HKCU\Software\@NAME@\Capabilities" /v ApplicationName /d "@NAME@" /f >nul

@@ -128,6 +128,7 @@ get_release(url, sum, dir, version) = begin
     (length(inside) == 1 && isfile(program(inside[1]))) || error("The file of version $version doesn't hold an app.")
     release_version(inside[1]) == version || error("The app that came isn't version $version.")
     mv(inside[1], joinpath(dir, "staged"))
+    to_disk(joinpath(dir, "staged"))
     write(joinpath(dir, "ready"), "$version\n$(weight(joinpath(dir, "staged")))\n")
   finally
     try rm(new, recursive=true, force=true) catch end   # Windows keeps a file that a virus scanner reads
@@ -139,6 +140,28 @@ end
 unpack(file, to) = begin
   tar = Sys.iswindows() ? joinpath(get(ENV, "SystemRoot", "C:\\Windows"), "System32", "tar.exe") : "tar"
   success(run(pipeline(ignorestatus(Cmd(`$tar -xf $file`; dir=to)), stdin=devnull, stdout=devnull, stderr=devnull)))
+end
+
+"""
+Have the system write the files in the folder `dir` to the disk now. It keeps
+them in memory for a while, and after a power cut in that time a file can have
+its size and hold only zeros.
+"""
+to_disk(dir) = begin
+  if Sys.iswindows()
+    for (root, _, names) in walkdir(dir), n in names
+      path = transcode(UInt16, "\\\\?\\" * abspath(root, n) * "\0")
+      file = @ccall "kernel32".CreateFileW(path::Ptr{UInt16}, 0x40000000::UInt32, 7::UInt32, C_NULL::Ptr{Cvoid}, 3::UInt32, 0::UInt32, C_NULL::Ptr{Cvoid})::Ptr{Cvoid}
+      file == Ptr{Cvoid}(-1) && continue
+      @ccall gc_safe=true "kernel32".FlushFileBuffers(file::Ptr{Cvoid})::Cint
+      @ccall "kernel32".CloseHandle(file::Ptr{Cvoid})::Cint
+    end
+  else
+    folder = Base.Filesystem.open(dir, Base.Filesystem.JL_O_RDONLY)
+    Sys.islinux() ? @ccall(gc_safe=true, syncfs(folder.handle::RawFD)::Cint) : @ccall(gc_safe=true, fsync(folder.handle::RawFD)::Cint)
+    close(folder)
+  end
+  nothing
 end
 
 "Is the version that waits in `dir` whole? It can lose a file while it waits."
@@ -165,10 +188,16 @@ rm -f "$dir/ready"
 place="$(dirname "$app")"
 beside="$place/.ladder-new-$$"
 old="$place/.ladder-old-$$"
+# A power cut in the middle of an earlier swap leaves these
+rm -rf "$place"/.ladder-new-* "$place"/.ladder-old-*
 # First onto the app's disk, which can be another one. Then the two swap places, so the app is never half there.
 mv "$new" "$beside" || { rm -rf "$beside" "$new"; finish 1; }
 mv "$app" "$old" || { rm -rf "$beside"; finish 1; }
 mv "$beside" "$app" || { mv "$old" "$app"; rm -rf "$beside"; finish 1; }
+# What the person keeps in Ladder's folder stays there
+for f in "$old"/* "$old"/.[!.]*; do
+  [ -e "$f" ] && [ ! -e "$app/${f##*/}" ] && mv "$f" "$app/"
+done
 rm -rf "$old"
 # The entry in the desktop's list of apps can have changed
 [ "$app" = "$HOME/.local/opt/$(basename "$app")" ] && [ -x "$app/install.sh" ] && "$app/install.sh" >/dev/null 2>&1
@@ -184,30 +213,49 @@ const INSTALL_WINDOWS = raw"""
 setlocal DisableDelayedExpansion
 cd /d "%SystemRoot%"
 set N=0
+set HERE=
+set "OLD=%LADDER_PLACE%\%LADDER_OLD%"
+set "NEW=%LADDER_PLACE%\%LADDER_NEW%"
 if not exist "%LADDER_UPDATE%\ready" goto fail
 if not exist "%LADDER_UPDATE%\staged\bin\%LADDER_PROGRAM%" goto fail
 :wait
 2>nul (>>"%LADDER_APP%\bin\%LADDER_PROGRAM%" call ) || goto later
 if exist "%LADDER_APP%\bin\julia.exe" 2>nul (>>"%LADDER_APP%\bin\julia.exe" call ) || goto later
+if defined HERE goto turn
+rem A power cut in the middle of an earlier swap leaves these
+for /d %%d in ("%LADDER_PLACE%\.ladder-new-*" "%LADDER_PLACE%\.ladder-old-*") do rmdir /s /q "%%d" >nul 2>nul
+rem First onto the app's drive, which can be another one. Then the two swap places, so the app is never half there.
+move "%LADDER_UPDATE%\staged" "%NEW%" >nul 2>nul
+if not errorlevel 1 goto here
+robocopy "%LADDER_UPDATE%\staged" "%NEW%" /E /MT /R:5 /W:1 /NFL /NDL /NJH /NJS >nul 2>nul
+if errorlevel 8 goto back
+:here
+set HERE=1
+:turn
 ren "%LADDER_APP%" "%LADDER_OLD%" >nul 2>nul
-if not errorlevel 1 goto swap
+if errorlevel 1 goto later
+ren "%NEW%" "%LADDER_NAME%" >nul 2>nul
+if not errorlevel 1 goto done
+rem Something still reads the new one, as a virus scanner does
+ren "%OLD%" "%LADDER_NAME%" >nul 2>nul
 :later
 set /a N+=1
-if %N% geq 60 goto fail
+if %N% geq 60 goto back
 ping -n 2 127.0.0.1 >nul
 goto wait
-:swap
-del /q "%LADDER_UPDATE%\ready" >nul 2>nul
-move "%LADDER_UPDATE%\staged" "%LADDER_APP%" >nul 2>nul
-if not errorlevel 1 goto done
-rem The app is on another drive, or something still reads the new one
-robocopy "%LADDER_UPDATE%\staged" "%LADDER_APP%" /E /R:5 /W:1 /NFL /NDL /NJH /NJS >nul 2>nul
-if not errorlevel 8 goto done
-rmdir /s /q "%LADDER_APP%" >nul 2>nul
-ren "%LADDER_PLACE%\%LADDER_OLD%" "%LADDER_NAME%" >nul 2>nul
+:back
+if exist "%LADDER_UPDATE%\staged" (
+  rmdir /s /q "%NEW%" >nul 2>nul
+) else (
+  move "%NEW%" "%LADDER_UPDATE%\staged" >nul 2>nul
+)
 goto fail
 :done
-rmdir /s /q "%LADDER_PLACE%\%LADDER_OLD%" >nul 2>nul
+del /q "%LADDER_UPDATE%\ready" >nul 2>nul
+rem What the person keeps in Ladder's folder stays there
+for %%f in ("%OLD%\*") do if not exist "%LADDER_APP%\%%~nxf" move "%%f" "%LADDER_APP%\" >nul 2>nul
+for /d %%f in ("%OLD%\*") do if not exist "%LADDER_APP%\%%~nxf" move "%%f" "%LADDER_APP%\" >nul 2>nul
+rmdir /s /q "%OLD%" >nul 2>nul
 rmdir /s /q "%LADDER_UPDATE%\staged" >nul 2>nul
 if defined LADDER_AGAIN start "" "%LADDER_APP%\bin\%LADDER_PROGRAM%"
 exit 0
@@ -225,9 +273,9 @@ start_swap!(app, dir, pid, again::Bool) = begin
   if Sys.iswindows()
     script = joinpath(dir, "swap.cmd")
     write(script, replace(strip(INSTALL_WINDOWS), "\n" => "\r\n") * "\r\n")
-    hidden(["cmd.exe", "/d", "/c", script],
+    hidden("\"$script\"",
            "LADDER_UPDATE" => dir, "LADDER_APP" => app, "LADDER_PLACE" => dirname(app), "LADDER_NAME" => basename(app),
-           "LADDER_OLD" => ".ladder-old-$pid", "LADDER_PROGRAM" => basename(program(app)), "LADDER_AGAIN" => again ? "1" : nothing)
+           "LADDER_OLD" => ".ladder-old-$pid", "LADDER_NEW" => ".ladder-new-$pid", "LADDER_PROGRAM" => basename(program(app)), "LADDER_AGAIN" => again ? "1" : nothing)
   else
     p = run(pipeline(detach(`/bin/sh -c $INSTALL_LINUX sh $pid $dir $app $(again ? "again" : "") $(Facts.PROGRAM)`), stdin=devnull, stdout=devnull, stderr=devnull), wait=false)
     () -> success(p)
@@ -239,7 +287,7 @@ start_again!(app, pid) = begin
   if Sys.iswindows()
     # Windows lets a program open twice, so the wait is only for this one to put its files away
     words = "ping -n 3 127.0.0.1 >nul & start \"\" \"%LADDER_APP%\""
-    hidden(["cmd.exe", "/d", "/c", words], "LADDER_APP" => program(app))
+    hidden(words, "LADDER_APP" => program(app))
   else
     script = raw"""
       pid="$1"; n=0
@@ -253,24 +301,25 @@ start_again!(app, pid) = begin
 end
 
 """
-Start a program on Windows that shows no window and goes on when Ladder has
+Have cmd.exe do `words` on Windows, with no window, and go on when Ladder has
 ended. Julia's own `run` ends each program that it started with Ladder, unless
 it's detached, and then Windows opens a window for each thing that it runs.
 """
-hidden(words::Vector{String}, settings...) = begin
-  # `cmd /c` takes what follows as it is, so only a path gets quotes here
-  line = transcode(UInt16, join((i == length(words) && occursin('\\', w) && !occursin('"', w) ? "\"$w\"" : w for (i, w) in enumerate(words)), ' ') * "\0")
+hidden(words::String, settings...) = begin
+  root = get(ENV, "SystemRoot", "C:\\Windows")
+  # With /s, cmd.exe takes off the quotes around the whole and nothing else, so a path in it can have an & or a bracket
+  line = transcode(UInt16, "\"$root\\System32\\cmd.exe\" /d /s /c \"$words\"\0")
   startup = zeros(UInt8, 104)            # STARTUPINFOW: how long it is, and nothing else
   startup[1] = 104
   found = zeros(UInt8, 24)               # PROCESS_INFORMATION: two handles and two numbers
-  folder = transcode(UInt16, get(ENV, "SystemRoot", "C:\\Windows") * "\0")
+  folder = transcode(UInt16, root * "\0")
   # 0x08000000 is CREATE_NO_WINDOW. The new program takes Ladder's environment, with the settings in it.
   ok = withenv(settings...) do
     ccall((:CreateProcessW, "kernel32"), stdcall, Cint,
           (Ptr{Cvoid}, Ptr{UInt16}, Ptr{Cvoid}, Ptr{Cvoid}, Cint, UInt32, Ptr{Cvoid}, Ptr{UInt16}, Ptr{UInt8}, Ptr{UInt8}),
           C_NULL, line, C_NULL, C_NULL, 0, 0x08000000, C_NULL, folder, startup, found)
   end
-  ok == 0 && error("Windows didn't start $(first(words)): error $(Base.Libc.GetLastError())")
+  ok == 0 && error("Windows didn't start cmd.exe: error $(Base.Libc.GetLastError())")
   process, thread = reinterpret(Ptr{Cvoid}, found[1:16])
   ccall((:CloseHandle, "kernel32"), stdcall, Cint, (Ptr{Cvoid},), thread)
   () -> begin
