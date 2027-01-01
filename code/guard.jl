@@ -46,6 +46,7 @@
 # it is. That's why loading a package that isn't on this Mac needs your yes.
 
 @use "github.com/jkroso/Prospects.jl" Field
+@use "github.com/jkroso/UI.jl/Interface/abstract" UITree SiblingIterator
 @use "github.com/jkroso/MiniFB.jl/types" AbstractWindow
 @use "../paths" inside_path slashed
 @use "../file_panel" COMPUTER
@@ -174,7 +175,7 @@ a tool over the whole window, your fonts and your home folder.
 """
 const REPO_SHUT = Dict("UI.jl" => (:clipboard, :clipboard!, :emit, :hittest, :scene, :ui, :root_of, :last_press, :frame_stats, :semantic_source,
                                    :set_tool!, :clear_tool!, :window_tool, :draw_tool, :draw_tool_under, :tool_draws, :tool_input,
-                                   :tool_cursor, :register_font, :installed_faces),
+                                   :tool_cursor, :register_font, :installed_faces, :SiblingIterator, :Root),
                        "URI.jl" => (:home, :cwd), "Font.jl" => (:TTFont, :parse_ttc, :read_offsets))
 
 "Functions of theirs that read the file at a path that they're given"
@@ -190,8 +191,11 @@ const WINDOW_OPEN = (:popup!, :close_popup!, :show_menu!, :hide_menu!, :show_too
 "The fields of a window that the code may read. The others lead to Ladder, like the one with the editor."
 const WINDOW_FIELDS = (:mouse, :keys, :size)
 
-"The names of the fields that lead from a component of the page to what's around it"
-const LINKS = (:parent, :ui, :window, :nextsibling, :prevsibling, :previoussibling)
+"The names of the fields that can lead from a component of the page to what's around it"
+const LINKS = (:parent, :ui, :window, :nextsibling, :prevsibling, :firstchild, :lastchild, :newest, :from)
+
+"What the packages keep for all of Ladder that a page may read, beside what they export. The rest leads to what each window shows."
+const STATE_OPEN = (:light, :dark, :THEME, :icon_cache)
 
 "The fields of a path of URI.jl that only say its name. The others look at the disk."
 const PATH_FIELDS = (:path, :name, :extension, :parent)
@@ -361,7 +365,7 @@ How the sandbox takes a call of `f`, which the page's code didn't make:
   - `:shut` needs your yes.
 """
 calling(@nospecialize(f)) = begin
-  f isa Field && return :free   # it's read as a field is, and Base's `get` has a method for it that the table's would clash with
+  f isa Field && return :field   # Base's `get` has a method for it, which the table's would clash with
   known = kept(CALLING, f)
   known === nothing || return known
   put(CALLING, f, find_calling(f))
@@ -619,7 +623,7 @@ The code that `guard!` changed calls this for each of its own calls.
 call(c::Context, f::F, args::Vararg{Any,N}) where {F,N} = begin
   k = checked(c, f, args)
   r = f(args...)
-  k === :get && got!(c, r, f, args, true)
+  k === :get && (r = got!(c, r, f, args, true))
   k === :globals && any(x -> x === f, TYPE_MAKERS) && made!(c, r)
   r
 end
@@ -637,7 +641,7 @@ made!(c::Context, @nospecialize(t)) = (lock(() -> push!(c.made, t), c.made_lock)
 made(c::Context, @nospecialize(t)) = lock(() -> t in c.made, c.made_lock)
 
 "Clear global module/function guard caches (e.g. before sysimage serialization)."
-reset_caches!() = (clear!(MODULE_OPEN); clear!(CALLING); nothing)
+reset_caches!() = (clear!(MODULE_OPEN); clear!(CALLING); STATE[] = (-1, IdDict{Any,Nothing}()); nothing)
 
 # The checks below are compiled once, for any function and arguments, and the
 # fast ones above call them only when they must. Code with many calls would
@@ -672,6 +676,7 @@ only calls what it gives.
   thing!(c, a)
   field!(c, a, args)
   r = f(args...)
+  a isa UITree && return linked(c, a, r, strict)
   (a isa Module || r isa Function || r isa Type || r isa Module || r isa Base.EnvDict) && got!(c, r, f, args, strict)
   r
 end
@@ -819,12 +824,14 @@ since its call is checked.
 call_to_call(c::Context, f::F, args::Vararg{Any,N}) where {F,N} = begin
   k = checked(c, f, args)
   r = f(args...)
-  k === :get && got!(c, r, f, args, false)
+  k === :get && (r = got!(c, r, f, args, false))
   r
 end
 
 "Check the call of `f` with `args`, and give how it's taken: see `calling`"
 @noinline checked(c::Context, @nospecialize(f), @nospecialize(args::Tuple)) = begin
+  # `field"name"(x)` reads a field
+  f isa Field && length(args) == 1 && return checked(c, getproperty, (args[1], f))
   k = owned(c, f) ? (nameof(f isa Function ? f : typeof(f)) in (:eval, :include) ? :shut : :free) : calling(f)
   k === :forward || k === :get || window!(c, f, args)
   if k === :free
@@ -839,7 +846,6 @@ end
       args[1] isa Module && !module_ok(c, args[1]) && permit(c, module_action(args[1]))
       thing!(c, args[1])
       field!(c, args[1], args)
-      length(args) >= 2 && args[2] isa Field && typeof(args[2]).parameters[1] in LINKS && passed(c, args[2])
     end
   elseif k === :set
     if !isempty(args)
@@ -859,7 +865,7 @@ end
     end
     length(args) >= 3 && value!(c, nothing, :_, args[3], true)
     length(args) >= 3 && args[3] isa AbstractString && calling(typeof(args[1])) === :link && link!(c, args[3])
-    functions!(c, args)
+    functions!(c, filter(a -> !(a isa Field), args))
   elseif k === :globals
     i = MODULE_CHANGERS[f]
     length(args) >= i && args[i] isa Module && !owned(c, args[i]) &&
@@ -928,14 +934,58 @@ functions!(c::Context, @nospecialize(args::Tuple)) = begin
   end
 end
 
-"Check what a call that reads a field or a name gave: a function, a type or a module that the page may not use stops the code"
+"""
+Check what a call that reads a field or a name gave, and give it to the code:
+a function, a type or a module that the page may not use stops the code, and
+so does a part of Ladder that's beside a component of the page.
+"""
 @noinline got!(c::Context, @nospecialize(v), @nospecialize(f), @nospecialize(args), strict::Bool) = begin
   while any(x -> x === f, FORWARDERS)
     f, args = forwarded(f, args)
     !isempty(args) && args[1] isa NamedTuple && (args = args[2:end])
   end
   length(args) >= 2 && args[1] isa Module && args[2] isa Symbol ? value!(c, args[1], args[2], v, strict) : value!(c, nothing, :_, v, strict)
+  !isempty(args) && args[1] isa UITree ? linked(c, args[1], v, strict) : v
 end
+
+"""
+What the code gets when it reads a field of the component `a` that holds `v`.
+A component of a page sits in the tree of Ladder's window, beside the text of
+your other pages. So the code can go down from a component of its own, and no
+higher than the page's own component that it's in.
+"""
+@noinline linked(c::Context, a::UITree, @nospecialize(v), strict::Bool) = begin
+  v isa Union{Function,Type,Module} && value!(c, nothing, :_, v, strict)
+  v isa Union{UITree,SiblingIterator,AbstractWindow} || return v
+  reaches(c.site.answer) && return v
+  if v isa SiblingIterator
+    # The children, as a list of their own: a component can move to another place while the code still has this
+    kids = UITree[]
+    for x in v
+      near(c, a, x) || permit(c, LINK_ACTION)
+      push!(kids, x)
+    end
+    return kids
+  end
+  v isa UITree && near(c, a, v) || permit(c, LINK_ACTION)
+  v
+end
+
+"True when the component `x`, which `a` leads to, is in `a`, or in a component of the page's own type"
+near(c::Context, a::UITree, @nospecialize(x::UITree)) = getfield(x, :parent) === a || in_own(c, x)
+in_own(c::Context, @nospecialize(x)) = begin
+  for _ in 1:10_000
+    x === nothing && return false
+    owned(c, typeof(x)) && return true
+    from = hasfield(typeof(x), :from) ? getfield(x, :from) : nothing
+    from === nothing || owned(c, typeof(from)) && return true
+    x = getfield(x, :parent)
+  end
+  false
+end
+
+# An event holds the window, so printing one would print the whole of Ladder, with the text of your pages
+Base.show(io::IO, ::AbstractWindow) = print(io, "the window of Ladder")
 
 """
 True when the page's code may hold `v`, which the name `name` of the module
@@ -959,6 +1009,10 @@ holds(c::Context, @nospecialize(mod), name::Symbol, @nospecialize(v), strict::Bo
     return false
   elseif v isa Union{Symbol,String}
     return true
+  elseif mod isa Module && !isbits(v) && shared(c, Base.binding_module(mod, name))
+    return state_open(Base.binding_module(mod, name), name)
+  elseif mod isa Module && !isbits(v) && owned(c, Base.binding_module(mod, name)) && is_state(v)
+    return false   # `@use "…/draw" name` gave it a name of the page's
   elseif mod isa Module && ismutable(v)
     # A list or a table of Julia's own state, like LOAD_PATH, or of Ladder's or of a package's that's shut
     home = Base.binding_module(mod, name)
@@ -972,6 +1026,31 @@ holds(c::Context, @nospecialize(mod), name::Symbol, @nospecialize(v), strict::Bo
   end
   true
 end
+
+"True when the module `m` is of a package of Kip's that all of Ladder uses, so what it keeps isn't the page's"
+shared(c::Context, m::Module) = !owned(c, m) && open_module(m) && !isempty(repo_of(m)[1])
+
+"True when a page may read the name `n`, which holds something that the module `m` of a package keeps"
+state_open(m::Module, n::Symbol) = n in STATE_OPEN || Base.isexported(m, n)
+
+"True when `v` is something that a package keeps for all of Ladder and that a page may not read, like the list of the windows"
+is_state(@nospecialize(v)) = begin
+  isdefined(@__MODULE__, :Kip) || return false
+  n, kept = STATE[]
+  if n != length(Kip.modules)
+    kept = IdDict{Any,Nothing}()
+    for m in values(Kip.modules)
+      open_module(m) && !isempty(repo_of(m)[1]) || continue
+      for name in names(m, all=true)
+        x = named(m, name)
+        x isa Union{Function,Type,Module,Symbol,String} || isbits(x) || state_open(m, name) || Base.binding_module(m, name) !== m || (kept[x] = nothing)
+      end
+    end
+    STATE[] = (length(Kip.modules), kept)
+  end
+  haskey(kept, v)
+end
+const STATE = Ref{Tuple{Int,IdDict{Any,Nothing}}}((-1, IdDict{Any,Nothing}()))
 
 "True when the page's code may hold the module `m`, and read its names: each function of a part of Julia's own is checked as it's called"
 module_ok(c::Context, m::Module) = owned(c, m) || open_module(m) || in_julia(m) && !(module_chain(m)[end] === Core && m !== Core)

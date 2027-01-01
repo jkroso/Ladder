@@ -353,7 +353,7 @@ end
 
 "The lines at the top of a page with a component of its own"
 const WITH_UI = """
-  @use "github.com/jkroso/UI.jl" Text Box Link Image Inspector inspect padding px read_stl parse_svg_file SemanticUI describe window_of draw open_url clipboard clipboard! emit register_font
+  @use "github.com/jkroso/UI.jl" Text Box Row Link Image Inspector inspect padding px read_stl parse_svg_file SemanticUI describe window_of draw open_url clipboard clipboard! emit register_font
   @use "github.com/jkroso/Prospects.jl" Field get_in assoc @def
   @use "github.com/jkroso/Prospects.jl" @field_str
   @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys MouseMove Typed onkey onmouse ontype
@@ -458,6 +458,68 @@ end
   # Its own things are its own
   @test called("struct Own; a::Int; end; f(x) = [Own(x), Own(2)][1].a", 5) == 5
   @test called("struct Own; a::Int; end; f(x) = repr([Own(x)])", 5) isa String
+end
+
+@use "github.com/jkroso/UI.jl" Row Text
+@use "github.com/jkroso/UI.jl/Interface/abstract" add_child! Root
+@use "github.com/jkroso/UI.jl/Interface/draw" => Draw
+
+@testset "a component of a page can't reach what's beside it in the window" begin
+  m = page_module()
+  c = Guard.Context(site, m)
+  Guard.run_code(c, WITH_UI * """
+    describe(d::Dot) = Row(Text("mine"), Text("also mine"))
+    const dot = Dot()
+    const label = Text("a label")
+    const row = Row(label, Text("more"))
+    """, joinpath(site_dir, "page.md"))
+  dot, label, row = [Base.invokelatest(getglobal, m, n) for n in (:dot, :label, :row)]
+  secret = Text("my other page")
+  window = Row(Text("before"))
+  root = Root(window; window=Window())
+  foreach(x -> add_child!(window, x), (row, secret))
+  setfield!(dot, :parent, root)
+  setfield!(dot, :nextsibling, secret)
+  around = "look at what's around its part of the page in Ladder"
+  said(code) = try
+    Guard.run_code(c, code, joinpath(site_dir, "page.md"))
+  catch err
+    err isa Guard.Stopped ? err.action.words : err
+  end
+  for code in ("dot.parent", "dot.nextsibling", "getfield(dot, :parent)", "[getfield(dot, i) for i in 1:fieldcount(Dot)]", "getproperty(dot, :nextsibling)", "dot.parent.window",
+               "field\"parent\"(dot)", "get(dot, field\"parent\")", "get(dot, field\"nextsibling\", 1)", "getproperty(dot, Field{:parent}())",
+               "(; parent) = dot", "map(field\"nextsibling\", [dot])", "map(field\"firstchild\", [row])",
+               "row.parent", "row.nextsibling.content", "row.prevsibling", "label.parent.parent", "(row.nextsibling.content = \"evil\")")
+    @test (code, said(code)) == (code, around)
+  end
+  for code in ("map(getproperty, [dot], [:parent])", "map(getfield, [dot], [1])", "getproperty.([dot], :parent)", "Base.Fix2(getproperty, :parent)(dot)",
+               "invokelatest(getproperty, dot, :parent)",
+               "@use \"github.com/jkroso/UI.jl/Interface/abstract\" SiblingIterator; collect(SiblingIterator(dot))",
+               "@use \"github.com/jkroso/UI.jl/Interface/abstract\" => A; A.lastsibling(dot)",
+               "@use \"github.com/jkroso/UI.jl/Interface/abstract\" => A; A.DESCRIBING[]",
+               "@use \"github.com/jkroso/UI.jl/Interface/draw\" => D; D._scenes", "@use \"github.com/jkroso/UI.jl/Interface/draw\" => D; D._hovered",
+               "@use \"github.com/jkroso/UI.jl/Interface/draw\" => D; getglobal(D, :_popups)", "@use \"github.com/jkroso/UI.jl/Interface/draw\" _scenes; _scenes",
+               "@use \"github.com/jkroso/MiniFB.jl\" => F; F.windows", "@use \"github.com/jkroso/MiniFB.jl\" => F; F.closing_callbacks",
+               "@use \"github.com/jkroso/MiniFB.jl\" windows; first(windows).ui")
+    @test (code, said(code)) isa Tuple{String,String}
+  end
+  # It moves to a container of the page's, and still points at what was beside it
+  @test said("other = Dot(); other.firstchild = dot; collect(other.children)") == around
+  @test secret.content == "my other page"
+  # Down from its own component, and up to it
+  @test said("[t.content for t in describe(Dot()).children]") == ["mine", "also mine"]
+  @test said("describe(Dot()).firstchild.nextsibling === nothing") == around   # the row isn't in a component yet
+  @test said("row.children[2].content") == "more"
+  @test said("length(row.children) == 2 && row.firstchild === label && row.lastchild.content == \"more\"") === true
+  @test said("label.content = \"changed\"; label.content") == "changed"
+  setfield!(dot, :nextsibling, nothing)
+  geometry = convert(Guard.UITree, dot)
+  @test said("inner = Text(\"in\"); d2 = Dot(); d2.firstchild = inner; setfield!(inner, :parent, d2); inner.parent === d2") === true
+  # Nothing prints the window, with the text of your pages in it
+  w = Window(root)
+  @test called("f(e) = string(e)", KeyPress{Keys.a}(0, w)) == "KeyPress{Keys.a}(0, the window of Ladder)" ||
+        !occursin("my other page", called("f(e) = string(e)", KeyPress{Keys.a}(0, w)))
+  @test called("struct Keeps; w; end; f(w) = repr(Keeps(w))", w) == "Main.Page.Keeps(the window of Ladder)"
 end
 
 @testset "a page reads the mouse and the keys from its window, and nothing else" begin
