@@ -54,7 +54,7 @@ isfeedback(path::AbstractString) = !isempty(path) && dirname(path) == feedback_f
 "The heading that a page of feedback starts with"
 const FEEDBACK_HEAD = "# Feedback on Ladder"
 "What a page of feedback asks for, under its heading"
-const FEEDBACK_ASKS = "Write what's wrong, what's missing or what you like under this line. Then click Send, and Ladder sends your words to its makers, with its version and your macOS's."
+const FEEDBACK_ASKS = "Write what's wrong, what's missing or what you like under this line. Then click Send, and Ladder sends your words to its makers, with its version and your $(Sys.isapple() ? "macOS's" : Sys.iswindows() ? "Windows version" : "Linux version")."
 "What starts the line of a page of feedback that has the address to answer"
 const FEEDBACK_ANSWER = "Answer me at:"
 "The line of a new page of feedback that you write on: the caret starts there"
@@ -115,8 +115,17 @@ ladder_version() = begin
   v > v"0" ? string(v) : try String(Facts.app_version()) catch; "" end
 end
 
-"What goes with feedback: the `version` of Ladder and the version of `macos`, as words"
-feedback_facts() = (m = Update.macos(); (version=ladder_version(), macos=m === nothing ? "" : string(m)))
+"""
+What goes with feedback: the `version` of Ladder and the version of `macos`,
+as words. The site says macOS of the second, so Windows and Linux go with the
+first. Linux's number is its C library's, which says how old the system is.
+"""
+feedback_facts() = begin
+  m = Update.macos()
+  system = m === nothing ? "" : string(m)
+  Sys.isapple() ? (version=ladder_version(), macos=system) :
+    (version=rstrip("$(ladder_version()) on $(Sys.iswindows() ? "Windows" : "Linux") $(Sys.islinux() && !isempty(system) ? "with glibc " : "")$system"), macos="")
+end
 
 "`text` as part of a web address: each byte that isn't a letter, a digit or one of -._~ is written as % and its number"
 percent(text::AbstractString) =
