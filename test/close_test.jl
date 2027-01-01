@@ -55,7 +55,8 @@ end
   shot(w, "close-nofile.png")
   # The page says that no file is open, and which keys find one and close the window. The top bar names no file.
   said = texts(e.nodes[:page])
-  @test said == ["No file is open", "⌘O finds a file", "⌘W closes the window"]
+  @test said == (Sys.isapple() ? ["No file is open", "⌘O finds a file", "⌘W closes the window"] :
+                                 ["No file is open", "Ctrl+O finds a file", "Ctrl+W closes the window"])
   @test isempty(texts(e.nodes[:title]))
   # Nothing can be typed in it
   ontype(w, Typed('x', w)); frames(w)
