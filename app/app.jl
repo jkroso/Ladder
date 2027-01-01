@@ -688,11 +688,15 @@ warm_up() = begin
   web = joinpath(mkpath(joinpath(BROWSER_FOLDER[], "warm.example.com")), "sums.md")
   victim = joinpath(dir, "keep.txt")
   write(victim, "keep")
-  write(web, "# Sums\n\nSay !`n = 6` and so !`twice = 2n`.\n\n```sheet\nA = 1 to 3\nB = A * n\n```\n\n```ui\nrm($(repr(victim)))\n```\n")
+  write(web, "# Sums\n\nSay !`n = 6` and so !`twice = 2n`.\n\n```sheet\nA = 1 to 3\nB = A * n\n```\n\n```ui\nrm($(repr(victim)))\n```\n\n```ui\ngone() = rm($(repr(victim)))\ngone()\n```\n\n```ui\n@use \"github.com/jkroso/UI.jl/Interface/save\" save_png\nsave_png($(repr(victim)), Text(\"a\"), (20, 20))\n```\n")
   open!(e, web)
   frame(w); frame(w)
   (sandboxed(web) && sum_shown(e, "twice = 2n", 1) == ("12", false)) || error("A page from the web didn't run its sums in the sandbox")
   isfile(victim) || error("The sandbox let a page from the web delete a file")
+  read(victim, String) == "keep" || error("The sandbox let a page from the web change a file")
+  # The app keeps each package under its commit, where the source has it in a folder of its own name
+  outside = [p for (p, m) in Kip.modules if basename(p) in ("save.jl", "FS.jl", "Recorder.jl", "objc.jl", "fetch.jl") && GuardMod.open_module(m)]
+  isempty(outside) || error("The sandbox lets a page from the web use ", join(outside, ", "))
   BROWSER_FOLDER[] = ""
   empty!(SANDBOX_ASKS)
   # Settings, pinned title path, and reopening the last place: all run on startup
