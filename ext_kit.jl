@@ -18,6 +18,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color measure_text
 @use "github.com/jkroso/UI.jl" px skia_font image_source forget_image!
 @use "./file_panel" ask_path
+@use "./programs" find_program PATH_MARK
 @use "github.com/jkroso/UI.jl/Interface/Web/svg" => WebSvg
 @use Skia
 @use SHA: sha256
@@ -230,7 +231,7 @@ end
 find_js_package_manager(; audit::Bool=false) = begin
   npm_args = audit ? ["install"] : ["install", "--no-audit", "--no-fund"]
   candidates = (
-    (Sys.which("npm"), npm_args),
+    (find_program("npm"), npm_args),
     ("/opt/homebrew/bin/npm", npm_args),
     ("/usr/local/bin/npm", npm_args),
     (Sys.which("bun"), ["install"]),
@@ -247,7 +248,7 @@ install_env_path(bin::AbstractString, runtime_finder::Function=find_js_runtime) 
   rt = runtime_finder()
   rt !== nothing && !(dirname(rt) in dirs) && push!(dirs, dirname(rt))
   existing = get(ENV, "PATH", "")
-  isempty(existing) ? join(dirs, ":") : join(dirs, ":") * ":" * existing
+  join(isempty(existing) ? dirs : [dirs; existing], PATH_MARK)
 end
 
 "Install Node/Bun dependencies in `worker_dir` off the UI thread, guarded by `flag`."

@@ -258,13 +258,23 @@ session_command(s::AgentSession) = begin
   addenv(command, "MCP_TIMEOUT" => get(ENV, "MCP_TIMEOUT", TOOL_WAIT))
 end
 
+"""
+The rule of Claude Code that lets its tool `tool` use the file or the folder
+at `path`, with `inside` after it, and without asking. A rule with // names a
+file from the top of the disk, and on Windows C:\\ is /c/ in it. A rule can't
+hold some characters, so such a path has none, and the agent asks.
+"""
+allows(tool, path, inside="") = begin
+  p = Sys.iswindows() ? replace(slashed(path), r"^([A-Za-z]):" => s -> "/" * lowercase(s[1:1])) : path
+  occursin(r"^[\w \-./@+~]+$", p) ? ["$tool(/$p$inside)"] : String[]
+end
+
 "The options of the command that starts the program of the session `s`: see `session_command`"
 session_options(s::AgentSession) = begin
   page, id = s.page, s.id
-  # A rule with // names a file from the top of the disk. A rule can't hold some characters, so such a file has none, and the agent asks.
-  rule = !isempty(page) && occursin(r"^[\w \-./@+~]+$", page) ? ["Edit(/$page)"] : String[]
+  rule = isempty(page) ? String[] : allows("Edit", page)
   # The agent runs Julia code in Ladder without asking, since the sandbox asks you for what could harm, and it reads the pictures that `look()` saves and the file that says what a page can show
-  looks = ["Read(/$folder/**)" for folder in (agent_looks(), dirname(skill_file())) if occursin(r"^[\w \-./@+~]+$", folder)]
+  looks = [allows("Read", agent_looks(), "/**"); allows("Read", dirname(skill_file()), "/**")]
   # --allowedTools takes all that comes after it as its list, so it's last
   ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
    "--prompt-suggestions", "--permission-prompt-tool", "stdio", "--append-system-prompt", session_brief(s),

@@ -135,6 +135,7 @@ end
 
 @testset "A change that the agent made to its file shows in its page before its code runs" begin
   K.save!(e.buffers[drawn])
+  sleep(0.05)   # Windows gives two writes in one tick of its clock the same time
   write(drawn, replace(read(drawn, String), "Words under it." => "Words under it, and one more:\n\n```sketch\nbox 5,5 50,50\n```"))
   @test run(p, "length(parts(shown))") == ("2", false)
   @test run(p, "info(parts(shown)[2])[\"shapes\"]") == ("1", false)

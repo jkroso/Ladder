@@ -48,6 +48,7 @@
 @use "../markdown" words after_matter
 @use "../blocks/sheet" parts
 @use "../dates" => DatesRead
+@use "../programs" unix_shell PATH_MARK
 @use "../files/remote" => Remote
 @use "./git" => Git
 @use "./blog" => Blogs
@@ -359,11 +360,12 @@ terminal would. Nothing of the Julia that runs Ladder goes to it.
 run_script(folder) = begin
   script = joinpath(folder, Blogs.SCRIPT)
   env = Dict(k => v for (k, v) in ENV if !startswith(k, "KIP_") && !(k in ("JULIA_PROJECT", "JULIA_LOAD_PATH")))
-  paths = [split(get(ENV, "PATH", "/usr/bin:/bin:/usr/sbin:/sbin"), ':'); [expanduser(p) for p in COMMAND_FOLDERS]]
-  env["PATH"] = join(unique(filter(!isempty, paths)), ':')
+  paths = [split(get(ENV, "PATH", Sys.iswindows() ? "" : "/usr/bin:/bin:/usr/sbin:/sbin"), PATH_MARK); [expanduser(p) for p in COMMAND_FOLDERS]]
+  env["PATH"] = join(unique(filter(!isempty, paths)), PATH_MARK)
   out = IOBuffer()
   # What it prints and its errors come through one pipe, so that they stay in order: the last line says why it stopped
-  cmd = Sys.isexecutable(script) ? `/bin/sh -c 'exec "$0" 2>&1' $script` : `/bin/sh -c 'exec /bin/sh "$0" 2>&1' $script`
+  shell = unix_shell()
+  cmd = Sys.isexecutable(script) ? `$shell -c 'exec "$0" 2>&1' $script` : `$shell -c 'exec /bin/sh "$0" 2>&1' $script`
   (run(pipeline(setenv(cmd, env; dir=folder), stdin=devnull, stdout=out), wait=false), out)
 end
 

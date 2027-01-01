@@ -24,6 +24,9 @@
 joins(r) = Sys.isapple() ? ("/usr/bin/nc", ["-U", r.socket]) :
            (joinpath(Sys.BINDIR, Sys.iswindows() ? "julia.exe" : "julia"), ["--startup-file=no", "-e", Repls.JOIN, r.socket])
 
+"The path `path` as a rule of Claude Code has it"
+ruled(path) = Sys.iswindows() ? "/" * lowercase(path[1]) * replace(path[3:end], '\\' => '/') : path
+
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
 K.AGENT_LOOKS[] = joinpath(dir, "looks")
@@ -223,12 +226,12 @@ else
       @test "MCP_TIMEOUT=$(get(ENV, "MCP_TIMEOUT", K.TOOL_WAIT))" in K.session_command(s).env
       # Claude Code runs the code without asking, since the sandbox asks, and reads the pictures of the window
       k = findfirst(==("--allowedTools"), options)
-      @test "mcp__ladder__julia" in options[k+1:end] && "Read(/$(K.agent_looks())/**)" in options[k+1:end]
+      @test "mcp__ladder__julia" in options[k+1:end] && "Read(/$(ruled(K.agent_looks()))/**)" in options[k+1:end]
       @test occursin("You have a tool named julia", K.session_brief(s))
       # Each agent is told of the file that says what a page can show, as not each one has the page skill, and reads it without asking
       guide = K.skill_file()
       @test isfile(guide) && occursin("## What a page can have", read(guide, String)) && occursin("A `result` code block", read(guide, String))
-      @test "Read(/$(dirname(guide))/**)" in options[k+1:end]
+      @test "Read(/$(ruled(dirname(guide)))/**)" in options[k+1:end]
       @test occursin("The file `$guide` says more about what a page can show", K.session_brief(s))
       @test occursin("`$guide`", K.session_brief(K.AgentSession(agent="Codex", turns=true))) && occursin("`$guide`", K.session_brief(K.AgentSession(agent="Antigravity")))
       @test K.of_skill(joinpath(dirname(guide), "sums.md")) && !K.of_skill(joinpath(dir, "SKILL.md")) && !K.of_skill(nothing)

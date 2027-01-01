@@ -12,6 +12,7 @@
 @use "github.com/jkroso/JSON.jl" JSONObject json_value
 @use Colors: @colorant_str
 @use "../base" exports...
+@use "../programs" find_program program_words
 
 export AGENT_KINDS, AGENTS_RENAMED, agent_renamed, AGENTS_HIDDEN, agent_listed!, agent_path,
        agent_command, AgentModel, model_list, KNOWN_MODELS, AGENT_MODELS, MODELS_ASKING,
@@ -80,12 +81,8 @@ Where the command of the agent `k` is. An app that the Finder opened doesn't
 have the terminal's PATH, so the agent's usual folders are tried too.
 """
 agent_path(k::AgentKind) = begin
-  found = Sys.which(k.command)
+  found = find_program(k.command, k.places)
   found === nothing || return found
-  for dir in k.places
-    file = joinpath(expanduser(dir), k.command)
-    isfile(file) && return file
-  end
   error("Ladder can't find the command `$(k.command)` of $(k.name). Install it, or choose another agent with the command Switch Agent.")
 end
 
@@ -107,7 +104,7 @@ kind_command(k::AgentKind, options) = begin
   extra = Sys.iswindows() ? String[] : ["/opt/homebrew/bin", "/usr/local/bin"]
   default_path = Sys.iswindows() ? "" : "/usr/bin:/bin"
   path = join(unique([dirname(found); extra; filter(!isempty, split(get(ENV, "PATH", default_path), sep))]), sep)
-  addenv(Cmd([found; options]), "PATH" => path)
+  addenv(Cmd([program_words(found); options]), "PATH" => path)
 end
 
 # --- the models of the agents ---
