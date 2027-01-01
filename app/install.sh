@@ -60,3 +60,11 @@ StartupWMClass=@NAME@
 END
 tell_desktop
 echo "@NAME@ is installed. Open it from your desktop's list of apps, or run $app/bin/@PROGRAM@"
+
+# @NAME@ uses these when the computer has them
+if [ -z "$(ls /usr/share/hunspell/*.dic /usr/share/myspell/*.dic /usr/share/myspell/dicts/*.dic 2>/dev/null)" ]; then
+  echo "To have it check your spelling, install hunspell and the dictionary of your language, like hunspell-en-us."
+fi
+if ! command -v tesseract >/dev/null 2>&1; then
+  echo "To have it find the words in pictures, install tesseract, which Debian and Ubuntu call tesseract-ocr."
+fi
