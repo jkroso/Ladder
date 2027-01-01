@@ -33,7 +33,7 @@ if Sys.iswindows()
     @test minimum(@elapsed(post()) for _ in 1:3) < 0.001
     @test W.show!("email:x", "email", ["Another"], nothing)
     # Windows asks for Ladder's object by its class, and tells it which notification was clicked
-    teller = create(guid(W.CLASS), W.ON_CLICK, where=0x4)
+    teller = create(guid(W.CLICK_CLASS), W.ON_CLICK, where=0x4)
     @test teller != C_NULL
     told = @com teller[3](wide(W.APP_ID)::Ptr{UInt16}, wide("email:C:\\Mail\\a b.eml")::Ptr{UInt16}, C_NULL::Ptr{Cvoid}, 0::UInt32)
     @test ok(told) && comes(Notices.waiting)

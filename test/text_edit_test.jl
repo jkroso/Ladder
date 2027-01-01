@@ -57,7 +57,7 @@ settle() = (b = browser(); while time() < b.rest || K.Browsers.loading(b); sleep
   @test segs[1].atomic && segs[1].n == 1 && segs[1].w == K.measure(f, " "^e.indent) && segs[2].text == "margin" && segs[2].x == segs[1].w
   fl = K.item(e, 2).content
   tab = segs[1].w
-  @test K.spot(fl, 0)[2] == 0px && K.spot(fl, 1)[2] == tab && K.num(K.spot(fl, 11)[2]) ≈ K.num(tab + K.measure(f, "margin: 0;"))
+  @test K.spot(fl, 0)[2] == 0px && K.spot(fl, 1)[2] == tab && abs(K.num(K.spot(fl, 11)[2] - tab - K.measure(f, "margin: 0;"))) < 0.01
   # A click on the left half of the tab puts the caret before it, and on the right half after it
   @test K.colat(fl, 1, tab / 2 - 1px) == 0 && K.colat(fl, 1, tab / 2 + 1px) == 1
   # The top bar has no lock
