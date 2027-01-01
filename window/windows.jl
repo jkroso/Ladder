@@ -2,6 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
+@use "github.com/jkroso/MiniFB.jl" => MiniFB
 @use "github.com/jkroso/UI.jl" inputs epoch track_world padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! colour_titlebar! TextInput popups paint_key
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
