@@ -7,7 +7,8 @@
 @use Test: @test, @testset
 @use "../main" => K
 @use "../folders/folder_table" folder_view_items table_reader table_job
-@use "../fuzzy" fuzzy_match match_runs
+@use "../fuzzy" FuzzyScratch fuzzy_query fuzzy_match match_runs
+@use "github.com/jkroso/URI.jl/FS" => FS
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive middle
@@ -28,6 +29,25 @@
   @test fuzzy_match("spaces_page", "page")[2] == [8, 9, 10, 11]
   @test match_runs("flow.jl", [1, 2]) == [("fl", true), ("ow.jl", false)]
   @test match_runs("abc", Int[]) == [("abc", false)]
+end
+
+@testset "Unique and competing matches keep their scores and character positions" begin
+  scratch = FuzzyScratch()
+  score(name, q) = fuzzy_match(name, fuzzy_query(q), scratch)
+  kept = score("xA_💡a9", "xA💡9")
+  @test score("aaB", "aab") == (87, [1, 2, 3])
+  @test score("fooobar", "fbz") === nothing
+  # A later letter can win inside a gap, after a complete match, or in a new word.
+  @test score("foooBar", "fob") == (75, [1, 4, 5])
+  @test score("axxb_B", "ab") == (50, [1, 6])
+  @test score("ab aB", "ab") == (63, [4, 5])
+  @test score("aaa", "aa") == (56, [1, 2])
+  positions = Int[]
+  for q in ("a", "ab", "aab", "ab x", "💡x", "xa", "z")
+    name = "ab aB 💡xA"
+    @test fuzzy_match(name, fuzzy_query(q), scratch, positions) == score(name, q)
+  end
+  @test kept == (96, [1, 2, 4, 6])
 end
 
 const dir = mktempdir()
@@ -165,6 +185,25 @@ write(joinpath(repo, "main.jl"), "x = 1\n")
   @test w.focus === r.search && basename.(r.shown) == ["Readme.md"]
   key(Keys.escape)
   @test w.focus === e && length(r.shown) == 2
+end
+
+@testset "Extending a search breaks new ties in the original column order" begin
+  paths = [touch(joinpath(dir, file)) for file in ("Babxa.md", "bab_a.md", "other.md")]
+  items = [K.FolderItem(path=p, object=FS.File(p), size=i) for (i, p) in enumerate(paths)]
+  table = K.FolderTable(items=items, sort=:size, desc=false, search=TextInput())
+  search(q) = (table.search.text = q; folder_view_items(table))
+  earlier = search("a")
+  @test earlier == items[[2, 1]]
+  @test search("ab") == items[1:2]
+  @test earlier == items[[2, 1]] && isempty(table.hits)
+  K.folder_item_row(table, e, items[2])
+  @test table.hits[paths[2]] == [2, 3]
+  @test isempty(search("abz")) && isempty(search("abzz"))
+  @test search("a") == items[[2, 1]]
+  table.desc = true
+  @test search("ab") == items[[2, 1]]
+  @test search(" ") == reverse(items)
+  @test search(" o") == items[3:3]
 end
 
 @testset "search reuses column order and invalidates it on a changed filter or listing" begin

@@ -28,7 +28,7 @@
 @use "./drag_number" exports...
 @use "../code/givers" exports...
 @use "./page_mouse" exports...
-@use "./caret_glide" exports...
+@use "./caret_glide" folder_document exports...
 @use "./page_layout" exports...
 @use "../window/tabs" exports...
 @use "./transclusion" exports...
@@ -354,7 +354,7 @@ end
 inputs(d::Document) = begin
   e = editor(d)
   gone_now(e) === nothing || return nothing
-  (objectid(e.layout), e.buf.version, e.scroll.offset, hosted(e) === nothing ? window_size(e)[2] : 0px, wraps(e), e.width, e.reach, e.theme, e.look)
+  (objectid(e.layout), e.buf.version, e.scroll.offset, hosted(e) === nothing ? window_size(e)[2] : 0px, wraps(e), e.width, e.reach, e.theme, e.look, folder_document(e))
 end
 
 inputs(b::LiveBlock) = begin
@@ -590,6 +590,11 @@ describe(d::Document) = begin
   e.spill = wraps(e) ? spill(view(items, lo:hi)) : 0px
   # Each row of text cuts off what's past its end, so long lines that don't wrap need a page as wide as the longest
   col = Column(fixed(wraps(e) ? e.width + 2e.spill : max(e.width, e.reach + SIDE_ROOM)), padding(e.spill, 0px), Alignment.Start, name="Document")
+  # A folder occupies the whole document. Zero-height spacers around it
+  # would make the renderer compare the entire file viewer as one block.
+  if folder_document(e) && length(items) == 1 && gone_now(e) === nothing
+    return with_children!(col, page_parts(d, e, items))
+  end
   with_children!(col, gone_over(e, items, lo))
   with_children!(col, page_parts(d, e, view(items, lo:hi)))
   with_children!(col, (spacer(total - lowest(e, view(items, lo:hi))),))

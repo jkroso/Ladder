@@ -213,6 +213,8 @@ doc_sheet_geom(e::Editor, line::Int) = begin
   (it.first, it.last, it.tall, s.name_w, s.left, s.right, length(s.rows))
 end
 
+folder_document(e) = e.buf.view == :file && haskey(e.nodes, (:folder_table, e.buf.path))
+
 paint_key(d::Document, ui::ConcreteRect) = begin
   e = editor(d)
   b = e.buf
@@ -229,6 +231,9 @@ paint_key(d::Document, ui::ConcreteRect) = begin
      !isempty(found(e))
     return :always
   end
+  # The folder paints its own rows and selection. Leave the document
+  # transparent so a scroll can match the rows that remain in view.
+  folder_document(e) && !selecting(b) && sideways(e) == 0px && return :none
   ci = doc_caret_info(e, text_left, text_top, now)
   ci === :complex && return :always
   caret_on, caret_rect, moving = ci

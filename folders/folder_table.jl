@@ -25,8 +25,10 @@
 # see "searching the table".
 
 @use "github.com/jkroso/Prospects.jl" @def
+@use "github.com/jkroso/UI.jl" draw paint_key paint_key_pure load_icon render_svg
+@use Skia
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon rect hittest
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe inputs window_of focus handled popup! close_popup! ishovered cursor redraw_in! TextInput Icon rect hittest
 @use "../markdown" words
 @use "../blocks/sheet" parts known shown
 @use "../dates" => DatesRead
@@ -73,7 +75,16 @@ are the table's: see "choosing rows".
   table::Any = nothing   # the FolderTable that it's on
   path::String = ""
   parts::Any = ()        # what the row shows, from the left
+  name::String = ""
+  icon::String = ""
+  dim::Bool = false
+  size_words::String = ""
+  modified::String = ""
+  marks::Any = ()
+  renamed::Bool = false
 end
+
+const RankedItems = typeof(view(FolderItem[], Int[]))
 
 "The table of the folders and files in the folder at `path`, with the column that it's sorted by, and what shows fewer rows"
 @def mutable struct FolderTable <: SemanticUI
@@ -85,6 +96,7 @@ end
   band::Bool = false                             # the mouse has moved far enough since then to draw a box
   moved::Tuple{Float64,Float64} = (0.0, 0.0)     # how far it has moved
   shown::Vector{String} = String[]               # the paths of the rows that show, from the top
+  laid::UnitRange{Int} = 1:0                    # rows near the viewport, excluding any distant rename field
   buttons::Dict{Any,PageButton} = Dict{Any,PageButton}()
   items::Vector{FolderItem} = FolderItem[]       # each folder and file in the folder, as it was read last
   read::Float64 = 0.0                            # when the folder was read
@@ -104,10 +116,13 @@ end
   items_ver::Int = 0
   all_known::Bool = false
   filtered_items::Vector{FolderItem} = FolderItem[]  # column order and filters, before typing a search
+  search_names::Vector{String} = String[]           # display names in that order, collected on the first keystroke
   view_key::Any = nothing
-  view_items::Vector{FolderItem} = FolderItem[]
+  view_items::Union{Vector{FolderItem},RankedItems} = FolderItem[]
   search::Any = nothing                          # the field of the letters typed to search the names, once a search has started: see "searching the table"
-  hits::Dict{String,Vector{Int}} = Dict{String,Vector{Int}}()   # the places of the letters that matched in each name that the search found, by its path
+  letters::Vector{Char} = Char[]                 # the current search without spaces
+  hits::Dict{String,Vector{Int}} = Dict{String,Vector{Int}}()   # the places to show in bold, for rows that have come into view
+  ranked::Vector{NTuple{3,Int}} = NTuple{3,Int}[]   # negative score, name length and index in filtered_items
   searched::String = ""                          # what the search had in the last frame, so that a change chooses its best row again
   shown_key::Any = nothing                       # (view_key, every) for which `t.shown` was last built
   item_by_path::Dict{String,FolderItem} = Dict{String,FolderItem}()   # O(1) lookup for `folder_item`
@@ -591,6 +606,30 @@ end
 
 # --- the rows ---
 
+# Rasterize the whole icon even when the exposed strip of a scroll cuts
+# through it. Clipping the SVG paths changes their antialiased edges.
+@def mutable struct RowIcon <: SemanticUI
+  icon::Icon = Icon()
+end
+
+describe(i::RowIcon) = describe(i.icon)
+inputs(i::RowIcon) = inputs(i.icon)
+paint_key(i::RowIcon, ui) = paint_key(i.icon, ui)
+paint_key_pure(::RowIcon) = true
+
+draw(ctx, size, ui::ConcreteRect, i::RowIcon) = begin
+  Skia.sk_canvas_save(ctx)
+  try
+    Skia.sk_canvas_translate(ctx, Float32(num(ui.left)), Float32(num(ui.top)))
+    cached_overlay(ctx, :folder_row_icon, 0, 0, num(ui.width), num(ui.height), inputs(i)) do canvas
+      data = load_icon(i.icon.name)
+      render_svg(canvas, 0px, 0px, ui.width, ui.height, data.paths, data.viewbox, i.icon.color)
+    end
+  finally
+    Skia.sk_canvas_restore(ctx)
+  end
+end
+
 """
 The row of the table `t` for the folder or the file `it`: its icon, which
 shows its kind, its name, its size, and when it changed. While it's renamed,
@@ -598,37 +637,54 @@ a text field with its name is where the name was.
 """
 folder_item_row(t::FolderTable, e, it::FolderItem) = begin
   o = it.object
-  name = o === nothing ? "" : entry_name(o)   # a link that's being made has no object yet
-  renamed = renaming(e, :table) == it.path
-  ink = ishidden(name) || ignored_shown(e, it.path) ? colours.dim : colours.ink
-  hits = get(t.hits, it.path, nothing)
-  words = renamed ?
-    Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start, background(colours.bg),
-        border(1px, :solid, colours.accent), renamer(e)) :
-    hits === nothing ? Box(label(name, 13px, color=ink)) :
-    # The letters that the search found are bold
-    Box(Row(Alignment.Start, (Box(label(part, 13px, color=ink, weight=hit ? "Bold" : "")) for (part, hit) in match_runs(name, hits))...))
-  length(t.rows) > max(4000, length(t.items) + 500) && empty!(t.rows)
   r = get!(() -> own!(t, TableRow(table=t, path=it.path)), t.rows, (:item, it.path))
-  r.parts = (
-    Box(width(FOLDER_ICON_W), Icon(o === nothing ? "link-45deg" : entry_icon(o), size=14px, color=colours.dim)),
-    with_children!(Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words), renamed ? () : entry_marks(e, o)),
-    # Each at the right of its column, under its heading. A Box of their own keeps the words from filling the column.
-    Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(o === nothing ? "" : size_cell(it), 12px, color=colours.faint))),
-    Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(!it.known ? "Reading…" : it.when > 0 ? Git.ago(it.when) : "", 12px, color=colours.faint))))
+  r.name = o === nothing ? "" : entry_name(o)   # a link that's being made has no object yet
+  if !isempty(t.letters) && o !== nothing && !haskey(t.hits, it.path)
+    match = fuzzy_match(r.name, t.letters)
+    match === nothing || (t.hits[it.path] = match[2])
+  end
+  r.icon = o === nothing ? "link-45deg" : entry_icon(o)
+  r.dim = ishidden(r.name) || ignored_shown(e, it.path)
+  r.size_words = o === nothing ? "" : size_cell(it)
+  r.modified = !it.known ? "Reading…" : it.when > 0 ? Git.ago(it.when) : ""
+  r.renamed = renaming(e, :table) == it.path
+  r.marks = r.renamed || o === nothing ? () : entry_marks(e, o)
   r
 end
 
-# The colour of a chosen row is behind it: see `chosen_shapes`. The row that the mouse is over is darker, unless a drag is on.
-# The folder that dragged rows would go into has a line round it. Every row has room for that line, so nothing moves.
-describe(r::TableRow) = begin
-  t = r.table
+# The field and extension marks have their own changing contents. Ordinary
+# rows can keep their layout while the mouse moves over other rows.
+inputs(r::TableRow) = begin
+  (r.renamed || r.marks !== ()) && return nothing
+  t = r.table::FolderTable
   e = editor(t)
+  (r.name, r.icon, r.dim, r.size_words, r.modified, get(t.hits, r.path, nothing),
+   r.path in t.chosen, r.path == drag_over(e), t.band || rows_dragged(e),
+   colours.ink, colours.dim, colours.faint, colours.accent, colours.active, colours.hover)
+end
+
+describe(r::TableRow) = begin
+  t = r.table::FolderTable
+  e = editor(t)
+  ink = r.dim ? colours.dim : colours.ink
+  hits = get(t.hits, r.path, nothing)
+  words = r.renamed ?
+    Box(width(grow=grow), height(22px), padding(5px, 0px), radius(4px), Alignment.Start, background(colours.bg),
+        border(1px, :solid, colours.accent), renamer(e)) :
+    hits === nothing ? Box(label(r.name, 13px, color=ink)) :
+    # The letters that the search found are bold
+    Box(Row(Alignment.Start, (Box(label(part, 13px, color=ink, weight=hit ? "Bold" : "")) for (part, hit) in match_runs(r.name, hits))...))
+  parts = r.parts = (
+    Box(width(FOLDER_ICON_W), RowIcon(icon=Icon(r.icon, size=14px, color=colours.dim))),
+    with_children!(Row(width(grow=grow), height(grow=grow), clip=true, child_gap=8px, words), r.marks),
+    Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(r.size_words, 12px, color=colours.faint))),
+    Box(fixed(FOLDER_COL_W), Alignment.End, Box(label(r.modified, 12px, color=colours.faint))))
+  # Chosen rows share a background behind them. Only the drop target has a visible border.
   into = r.path == drag_over(e)
   dragging = t.band || rows_dragged(e)
   Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), radius(6px), child_gap=8px, clip=true, name="Line",
       background(into ? colours.active : !(r.path in t.chosen) && !dragging && ishovered(r) ? colours.hover : clear),
-      border(1px, :solid, into ? colours.accent : clear), r.parts...)
+      border(1px, :solid, into ? colours.accent : clear), parts...)
 end
 
 cursor(::TableRow) = :hand
@@ -645,11 +701,13 @@ folder_view_items(t::FolderTable) = begin
     field_text(t, :name), field_text(t, :size_lo), field_text(t, :size_hi), wl, wh, bucket)
   key = (columns, typed)
   t.view_key == key && return t.view_items
-  if t.view_key === nothing || t.view_key[1] != columns
+  same = t.view_key !== nothing && t.view_key[1] == columns
+  if !same
     t.filtered_items = folder_filtered(t, folder_sorted(t))
+    empty!(t.search_names)
   end
-  # Always start from column order so tied matches keep that order on every keystroke.
-  items = search_items(t, t.filtered_items, typed)
+  narrow = same && !isempty(strip(t.view_key[2])) && startswith(typed, t.view_key[2])
+  items = search_items(t, t.filtered_items, typed, narrow)
   t.view_key = key
   t.view_items = items
   items
@@ -661,6 +719,8 @@ describe(t::FolderTable) = begin
   redraw_in!(e, t.all_known ? 4.0 : 1.0)   # 1s while folder sizes load, 4s once settled
   if isempty(t.items)
     empty!(t.shown)
+    t.laid = 1:0
+    empty!(t.rows)
     note = t.pending === nothing ? "This folder is empty." : "Reading…"
     table = Column(width(grow=grow), Alignment.Start, name="Table")
     search_shows(t) && with_children!(table, (search_line(t, 0),))
@@ -673,7 +733,7 @@ describe(t::FolderTable) = begin
     t.searched = typed
     search_has_keys(t) && (t.chosen = isempty(items) || isempty(strip(typed)) ? Set{String}() : Set([first(items).path]))
   end
-  shown = t.every ? items : items[1:min(FOLDER_ROWS_FIRST, end)]
+  shown = t.every ? items : @view items[1:min(FOLDER_ROWS_FIRST, end)]
   skey = (t.view_key, t.every)
   if t.shown_key != skey
     t.shown = [it.path for it in shown]
@@ -694,7 +754,8 @@ describe(t::FolderTable) = begin
   n_shown = length(shown)
   row_nodes = Any[]
   rows(ks) = chosen_shapes([folder_item_row(t, e, shown[k]) for k in ks], [shown[k].path in t.chosen for k in ks], colours.select)
-  if n_shown > 40 && !t.band
+  lo, hi = 1, n_shown
+  if n_shown > 40
     s = table_scroll(t.parent)
     scroll_y = num(s.offset)
     r_t = rect(t)
@@ -709,18 +770,32 @@ describe(t::FolderTable) = begin
     row_h = num(PAGE_ROW_H)
     lo = clamp(floor(Int, (-250.0 - rows_y) / row_h) + 1, 1, n_shown)
     hi = clamp(ceil(Int, (num(win_h) + 250.0 - rows_y) / row_h), lo, n_shown)
-    ren = renaming(e, :table)
-    if !isempty(ren)
-      ridx = findfirst(==(ren), t.shown)
-      ridx === nothing || (lo = min(lo, ridx); hi = max(hi, ridx))
-    end
-    sizehint!(row_nodes, (hi - lo + 1) + (lo > 1) + (hi < n_shown))
-    lo > 1 && push!(row_nodes, Box(width(grow=grow), height(PAGE_ROW_H * (lo - 1))))
-    append!(row_nodes, rows(lo:hi))
-    hi < n_shown && push!(row_nodes, Box(width(grow=grow), height(PAGE_ROW_H * (n_shown - hi))))
-  else
-    append!(row_nodes, rows(1:n_shown))
   end
+  t.laid = lo:hi
+  ren = renaming(e, :table)
+  editing = isempty(ren) ? nothing : findfirst(==(ren), t.shown)
+  # Keep a little scroll history without retaining the layout of every row visited.
+  if length(t.rows) > max(200, 2length(t.laid))
+    keep = Set(@view t.shown[t.laid])
+    editing === nothing || push!(keep, ren)
+    filter!(pair -> pair.second.path in keep, t.rows)
+  end
+  # Keep a distant rename field attached at its true position. The other
+  # offscreen rows on each side of it need only their combined height.
+  gap(n) = n > 0 && push!(row_nodes, Box(width(grow=grow), height(PAGE_ROW_H * n)))
+  function offscreen(first, last)
+    if editing !== nothing && first <= editing <= last
+      gap(editing - first)
+      append!(row_nodes, rows(editing:editing))
+      gap(last - editing)
+    else
+      gap(last - first + 1)
+    end
+  end
+  sizehint!(row_nodes, length(t.laid) + (editing === nothing ? 2 : 4))
+  offscreen(1, lo - 1)
+  append!(row_nodes, rows(t.laid))
+  offscreen(hi + 1, n_shown)
   # The row of a link that's being made, under the others, with the field to type what it leads to
   link = link_row(t)
   isempty(link) || push!(row_nodes, folder_item_row(t, e, FolderItem(path=link, kind="Link")))
@@ -801,7 +876,7 @@ row_rect(t::FolderTable, path) = (r = get(t.rows, (:item, path), nothing); r ===
 row_at(t::FolderTable, pos) = begin
   x, y = num(pos[1]), num(pos[2])
   on(path) = (r = row_rect(t, path); r !== nothing && num(r.top) <= y <= num(r.top) + num(r.height) && num(r.left) <= x <= num(r.left) + num(r.width))
-  for path in t.shown
+  for path in @view t.shown[t.laid]
     on(path) && return path
   end
   link = link_row(t)
@@ -862,6 +937,23 @@ onkey(t::FolderTable, ev::KeyPress{Keys.mouse_left}) = begin
   handled
 end
 
+# All rows have the same height. Measure from a row in the last frame so the
+# selection can reach offscreen rows even as the table scrolls or its header changes.
+band_rows(t::FolderTable) = begin
+  isempty(t.laid) && return 1:0
+  i = first(t.laid)
+  q = row_rect(t, t.shown[i])
+  q === nothing && return 1:0
+  l, top, r, b = table_band(t)
+  origin = rect(t)
+  x = num(q.left) - num(origin.left)
+  (x > r || x + num(q.width) < l) && return 1:0
+  h = num(PAGE_ROW_H)
+  y = num(q.top) - num(origin.top) - (i - 1) * h
+  # Touching either edge of a row counts.
+  max(1, ceil(Int, (top - y) / h)):min(length(t.shown), floor(Int, (b - y) / h) + 1)
+end
+
 # Each move of a drag comes here, since the button went down on the table
 onmouse(t::FolderTable, ev::MouseMove) = begin
   p = t.press
@@ -883,13 +975,7 @@ onmouse(t::FolderTable, ev::MouseMove) = begin
     end
     t.band = true
   end
-  l, top, r, b = table_band(t)
-  r0 = rect(t)
-  x, y = num(r0.left), num(r0.top)
-  touched = filter(t.shown) do path
-    q = row_rect(t, path)
-    q !== nothing && num(q.top) - y <= b && num(q.top) + num(q.height) - y >= top && num(q.left) - x <= r && num(q.left) + num(q.width) - x >= l
-  end
+  touched = @view t.shown[band_rows(t)]
   t.chosen = union(p.more ? p.before : Set{String}(), touched)
   isempty(touched) || (t.last = last(touched))
   redraw_in!(t, 0)
@@ -1236,24 +1322,37 @@ search_shows(t::FolderTable) = !isempty(search_text(t)) || search_has_keys(t)
 """
 The folders and files of `items` whose names have the letters of `typed`, the
 best match first. Two that match as well keep the order of `items`, after the
-one with the shorter name. The table `t` keeps the places of the letters that
-matched in each name, so that its row shows them bold.
+one with the shorter name. Only the rows laid out by `folder_item_row` need
+their own copy of the positions to show in bold.
 """
-search_items(t::FolderTable, items, typed) = begin
+search_items(t::FolderTable, items, typed, narrow=false) = begin
   empty!(t.hits)
-  isempty(strip(typed)) && return items
-  query = fuzzy_query(typed)
+  query = t.letters = fuzzy_query(typed)
+  found = t.ranked
+  narrow || empty!(found)
+  isempty(query) && return items
+  # Resolve the display names just once for this listing and column order.
+  # Most are already strings held by the filesystem objects.
+  names = t.search_names
+  isempty(names) && (names = t.search_names = String[entry_name(it.object) for it in items])
   scratch = FuzzyScratch()
-  found = Tuple{Int,Int,FolderItem}[]
-  for it in items
-    name = entry_name(it.object)::AbstractString
-    m = fuzzy_match(name, query, scratch)
+  positions = Int[]
+  # Extending a query can only remove names. Compact the previous matches
+  # in place, retaining each name's original column position to break ties.
+  n = 0
+  for k in 1:(narrow ? length(found) : length(items))
+    i = narrow ? found[k][3] : k
+    name = names[i]
+    m = fuzzy_match(name, query, scratch, positions)
     m === nothing && continue
-    t.hits[it.path] = m[2]
-    push!(found, (m[1], length(name), it))
+    n += 1
+    rank = (-m[1], length(name), i)
+    narrow ? (found[n] = rank) : push!(found, rank)
   end
-  sort!(found, by=f -> (-f[1], f[2]), alg=MergeSort)
-  [f[3] for f in found]
+  resize!(found, n)
+  sort!(found, alg=QuickSort)
+  # Keep a snapshot of the order. The next search reuses the score buffer.
+  view(items, [f[3] for f in found])
 end
 
 "The line over the headings of the table `t` while it's searched: the letters typed, and how many of the rows have them"
