@@ -1234,7 +1234,7 @@ end
       Media.Phrase(9.0, 12.0, "Clipped end"),         # clipped to [9.0, 10.0] -> timeline [8.0, 9.0]
       Media.Phrase(10.0, 10.00005, "Tiny sliver"),    # dropped (overlap <= 1e-4)
     ],
-    "/proj/clips/fast.mp4" => [
+    Media.resolve_path("clips/fast.mp4", base_dir) => [
       Media.Phrase(10.0, 14.0, "Double speed first"), # [10, 14] at 2x -> timeline [10.0, 12.0]
       Media.Phrase(16.0, 20.0, "Double speed end"),   # clipped [16, 18] at 2x -> timeline [13.0, 14.0]
     ],
@@ -1419,10 +1419,10 @@ end
     @test !any(a -> occursin("ignored.mp4", a), args)
 
     # Inputs include video, looped image, looped overlay, and audio
-    @test "/proj/talk.mp4" in args
-    @test "/proj/logo.png" in args
+    @test normpath("/proj/talk.mp4") in args
+    @test normpath("/proj/logo.png") in args
     @test "/tmp/title.png" in args
-    @test "/proj/music.wav" in args
+    @test normpath("/proj/music.wav") in args
     @test count(==("-loop"), args) == 2
 
     # Base canvas uses cut bg, dimensions, fps, duration
@@ -1485,7 +1485,7 @@ end
     @test !any(a -> occursin("early.mp4", a), args)
     @test !any(a -> occursin("late.mp4", a), args)
     @test !any(a -> occursin("ov_out.png", a), args)
-    @test "/proj/mid.mp4" in args
+    @test normpath("/proj/mid.mp4") in args
     @test "/tmp/ov_in.png" in args
     @test occursin("d=3,format=rgba[base0]", fc)
     # mid starts at 1.0 with in_pt=0.5; clipped to [2.0, 5.0] => src_in=1.5, src_out=4.5, out_s=0, out_e=3

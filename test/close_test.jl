@@ -76,7 +76,7 @@ end
   @test !(e in K.editors)
 end
 
-@testset "a page with no folder to show closes to no file" begin
+Sys.isapple() && @testset "a page with no folder to show closes to no file" begin
   # A file in a folder that the Finder shows as one file, like an app, doesn't show that folder
   e, w, folder = window("a.md")
   app = joinpath(folder, "Tool.app")

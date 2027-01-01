@@ -462,7 +462,8 @@ end
   try
     fake_store!(dir)
     # The store's copy of the repository is a folder here, so git needs no server
-    ENV["LADDER_STORE"] = "file://" * joinpath(dir, "shop")
+    shop = replace(joinpath(dir, "shop"), '\\' => '/')
+    ENV["LADDER_STORE"] = Sys.iswindows() ? "file:///$shop" : "file://$shop"
     remote = make_git_ext(joinpath(dir, "shop", "git", "sam", "Notes.lad.git"))
     repos = joinpath(dir, "repos")
     close(LibGit2.clone(Store.git_url("sam", "Notes.lad"), joinpath(repos, "sam", "Notes.lad")))
