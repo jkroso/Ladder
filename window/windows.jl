@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" inputs epoch track_world padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! TextInput popups paint_key
+@use "github.com/jkroso/UI.jl" inputs epoch track_world padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw add_child! window_of focus with_theme scene redraw_in! set_dark! colour_titlebar! TextInput popups paint_key
 @use "github.com/jkroso/UI.jl/Interface/media" silence!
 @use "../blocks/sheet" shown
 @use "../blocks/spreadsheet" moved
@@ -63,6 +63,7 @@
 @use "../page/page_layout" exports...
 @use "../page/renames" exports...
 @use "./bar_row" exports...
+@use "./top_bar" bar_inks
 @use "./tabs" exports... all_tabs active_tab has_tab
 @use "./page_behind" exports...
 @use "../page/transclusion" exports...
@@ -1219,6 +1220,22 @@ caret_blinks(f::Editor, root::Editor, win) = begin
   true
 end
 
+"""
+Tell Windows or Linux what goes in the title bar that it draws over Ladder's own
+bar: the name of what the tab shows, which its list of open windows has too, and
+the colours of the page. macOS draws no title bar over Ladder.
+"""
+title_bar_tick!(e, win) = begin
+  (Sys.isapple() || win === nothing) && return nothing
+  tab = active_tab(e)
+  path = tab === nothing ? "" : tab_path(tab)
+  title = isempty(path) ? "Ladder" : string(tab_name(path), " – Ladder")
+  win.title == title || (win.title = title)
+  inks = agent_shows(e) ? PANE_COLOURS : something(bar_inks(e)[2], colours)
+  colour_titlebar!(win, inks.bg, inks.dim)
+  nothing
+end
+
 "What the window shows, and what Ladder does in each frame before it"
 describe_window(e::Editor) = begin
   # A page of a blog looks as the blog's site does, whatever the theme. Text laid out in the other look is laid out again.
@@ -1314,6 +1331,7 @@ describe_window(e::Editor) = begin
   asked = next_frame(e)
   hold, asked.hold = asked.hold, nothing
   hold === nothing || (e.scroll.offset = max(0px, item(e, hold[1]).top - hold[2]))
+  title_bar_tick!(e, win)   # after all that can show another file, or change the page's colours
   e.reveal && (reveal!(e); e.reveal = false)
   reveal_part!(e)   # the caret of a part of another page that has the keyboard
   keep_caret!(e)    # for the next frame's `leave_caret!`: after all that scrolls the page or moves the caret

@@ -10,6 +10,9 @@
 @use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
+
+# The key that Windows and Linux have in the place of ⌘
+const CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl
 "The words of each Text in the layout `x`, from the top"
 texts(x) = begin
   hasfield(typeof(x), :content) && getfield(x, :content) isa AbstractString && return Any[x]
@@ -162,7 +165,7 @@ end
 @testset "the card shows when the mouse rests on a link with ⌘ held, under the link, and goes when ⌘ comes up" begin
   p = at("See [[Ideas]]", "Ideas")
   w.mouse = typeof(w.mouse)(point(p)...)
-  w.keys |= Keys.cmd
+  w.keys |= CMD
   frames(1)
   @test !K.cmd_card(e).peek.shown && !any(x -> x.key == :tooltip, popups(w))
   # The card waits for the mouse to move after ⌘ goes down
@@ -178,7 +181,7 @@ end
   left, top, wide, high = tip.anchor
   @test left <= point(p)[1] <= left + wide && top <= point(p)[2] <= top + high
   haskey(ENV, "LADDER_SHOTS") && save_png(joinpath(ENV["LADDER_SHOTS"], "page-peek.png"), w)
-  w.keys ⊻= Keys.cmd
+  w.keys ⊻= CMD
   frames(1)
   @test K.cmd_card(e).peek === nothing && !any(x -> x.key == :tooltip, popups(w))
 end
