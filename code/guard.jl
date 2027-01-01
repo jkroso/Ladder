@@ -36,7 +36,7 @@
 # What Guard doesn't check: the code of a package that's loaded, which runs as
 # it is. That's why loading a package that isn't on this Mac needs your yes.
 
-@use "../paths" inside_path
+@use "../paths" inside_path slashed
 @use "../file_panel" COMPUTER
 
 "Something that the code of a page wanted to do. `key` is what your answer is kept by, and `words` finish the words \"… wants to\"."
@@ -735,7 +735,8 @@ full_path(p) = begin
   raw = expanduser(string(p))
   path = normpath(isabspath(raw) ? raw : joinpath(try pwd() catch; homedir() end, raw))
   # To look at a path like \\computer\files, Windows signs in to that computer. You haven't allowed that yet, and no site's folder is on one.
-  Sys.iswindows() && startswith(path, "\\\\") && return path
+  # It takes //computer/files too, and `normpath` leaves that as it is.
+  Sys.iswindows() && startswith(slashed(path), "//") && return replace(path, '/' => '\\')
   ispath(path) ? (try realpath(path) catch; path end) : path
 end
 
