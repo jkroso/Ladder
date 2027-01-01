@@ -200,11 +200,20 @@ struct TextRegion
   ready::Bool
 end
 
-text_key(e, b, room) =
-  (objectid(b), b.path, b.version, b.caret, b.anchor, b.reading, b.fixed, b.plain,
+text_key(e, b, room; columns=false) = begin
+  caret, anchor = b.caret, b.anchor
+  # On ordinary rich paragraphs the caret affects only the paint. Keep
+  # exact positions for selections, markup, comments and embedded content.
+  i = caret[1]
+  if columns && rich(b) && caret == anchor && 1 <= i <= length(b.lines) &&
+     kinds(b)[i].kind == Kind.paragraph && by_runs(b, i) && !comment_only(b.lines[i])
+    caret = anchor = nothing
+  end
+  (objectid(b), b.path, b.version, caret, anchor, b.reading, b.fixed, b.plain,
    block_selection(b), picked(b), e.width, room, body(e), e.look, e.theme,
    e.code_font, e.code_weight, e.code_scale, e.indent, notes_stamp(e), epoch[],
    objectid(b.lines), length(b.lines))
+end
 
 # Prove eligibility only when a second frame asks for the same layout. Typing
 # successive characters should never add a scan to the ordinary layout pass.
@@ -346,8 +355,8 @@ build_page_layout(chunks::Vector{PageChunk}, b::Buffer, ks::Vector{Line}, opens,
              b.caret[1], b.anchor[1], picked(b), skey, all_st, full_key)
 end
 
-rich_layout_key(e, b, base, scroll) =
-  (base, b.caret, b.anchor, sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[],
+rich_layout_key(e, base, scroll) =
+  (base, sums_run[], table_reads[], CALC_GEN[], CODE_RUNS[],
    block_names_ver(e), PICTURES_EPOCH[], pointed(e), scrub_preview(e), scroll, window_size(e)[2], e.zoom)
 
 "True when an item's layout height depends only on rich_layout_key (no self-resizing interactive widget)."
@@ -474,7 +483,7 @@ mutable struct LayoutCtx
   room::px
   kept::Union{Nothing,Vector{Union{Nothing,PlainLine}}}
   runs::Union{Nothing,Vector{Tuple{Int,Int}}}
-  columns::Any
+  columns::Union{Nothing,PageColumns}
   sent::Any
   email_file::Bool
   room_at_end::Bool
@@ -678,7 +687,7 @@ estimate_items(e, b::Buffer, ks::Vector{Line}, runs::Vector{Tuple{Int,Int}}, roo
 end
 
 "Lay out one logical item starting at line `i`, appending it to `out` and returning `(next_i, new_top)`."
-layout_step!(ctx::LayoutCtx, out::Vector{Item}, i::Int, top::px, ord::Int=0) = begin
+layout_step!(ctx::LayoutCtx, out::Vector{Item}, i::Int, top::px, ord::Int=0)::Tuple{Int,px} = begin
   e, b, ks, n, room = ctx.e, ctx.b, ctx.ks, ctx.n, ctx.room
   kept, runs, columns, sent = ctx.kept, ctx.runs, ctx.columns, ctx.sent
   if kept !== nothing && !in_col_or_fold(columns, i) && i > ctx.code_until && !(ctx.room_at_end && i == length(b.lines))
@@ -1265,20 +1274,18 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   anchor_first, anchor_old_top = size_changed && b.view in (:markdown, :code, :text) ?
     scroll_anchor(e, prev_layout) : (0, 0px)
   width == e.width || (turn_width!(e.flows, e.width, convert(px, width)::px); e.width = width)
-  rich_base = if b.view == :markdown && hosted(e) === nothing &&
-                 lowered(e) === nothing && alone_lines(e) === nothing && slideshow(e) === nothing &&
-                 isempty(b.others) && end_room(e) == 0px && !Eml.isemail(b.path)
-    text_key(e, b, room)
-  end
+  can_keep = b.view == :markdown && hosted(e) === nothing && lowered(e) === nothing &&
+             alone_lines(e) === nothing && slideshow(e) === nothing && isempty(b.others) &&
+             end_room(e) == 0px && !Eml.isemail(b.path)
   # The positions of the groups belong to one complete layout. Check
   # before page_columns! replaces them. Only text and grids qualify, so
   # scrolling cannot wake a widget or change any of the heights.
-  previous_columns = rich_base === nothing ? nothing : laid_columns(e)
-  if rich_base !== nothing && same_mode && !size_changed && previous_columns !== nothing &&
+  previous_columns = can_keep ? laid_columns(e) : nothing
+  if same_mode && !size_changed && previous_columns !== nothing &&
      previous_columns.now === nothing && !previous_columns.busy && previous_columns.flows === e.flows
     saved = get(e.flows, (:rich_layout, b.path), nothing)
     if saved isa Tuple && length(saved) == 3 && saved[1] === e.layout &&
-       saved[3].value === previous_columns && saved[2] == rich_layout_key(e, b, rich_base, nothing)
+       saved[3].value === previous_columns && saved[2] == rich_layout_key(e, text_key(e, b, room; columns=true), nothing)
       clear_layout_incomplete!(e)
       remember_layout!(e, b, width, room)
       return e.layout
@@ -1318,6 +1325,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
   end
   # Only the whole layout can be reused across columns. A chunk can end
   # halfway through a group, before the tallest column is known.
+  rich_base = can_keep ? text_key(e, b, room; columns=columns !== nothing) : nothing
   key = columns === nothing ? rich_base : nothing
   pc = page_cache(e, b)
   key === nothing || (lst isa LayoutState && lst.buf.value === b) || came_back!(e, b, pc)
@@ -1342,7 +1350,7 @@ layout!(e, width, room=width; measure_file::Bool=true) = begin
     end
     key = nothing
   end
-  rich_key = rich_base === nothing ? nothing : rich_layout_key(e, b, rich_base, columns === nothing ? e.scroll.offset : nothing)
+  rich_key = rich_base === nothing ? nothing : rich_layout_key(e, rich_base, columns === nothing ? e.scroll.offset : nothing)
   if columns === nothing && rich_key !== nothing && !isempty(e.layout)
     prev_rich = get(e.flows, (:rich_layout, b.path), nothing)
     if prev_rich isa Tuple && prev_rich[1] === e.layout && prev_rich[2] == rich_key

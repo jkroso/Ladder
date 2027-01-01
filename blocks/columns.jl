@@ -175,7 +175,8 @@ reach(g::Group, k::Int) = first(g.spans[k]):(k < length(g.spans) ? first(g.spans
 rooms(shares::Vector{Float64}, wide::Real, gap::Real) = begin
   isempty(shares) && return Float64[]
   space = max(0.0, wide - gap * (length(shares) - 1))
-  Float64[space * s / sum(shares) for s in shares]
+  total = sum(shares)
+  Float64[space * s / total for s in shares]
 end
 
 "True when text that's `wide` across is too narrow for columns. `zoom` is how much bigger the text is than its usual size."

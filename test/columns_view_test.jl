@@ -138,6 +138,70 @@ end
   end
 end
 
+@testset "a collapsed caret can move between ordinary rich paragraphs without relayout" begin
+  e, w = window("caret-layout.md", replace(THREE, "First block" => "First **bold** block"))
+  try
+    row = line(e, "- Second block,") - 2
+    move(i, col) = (e.buf.caret = e.buf.anchor = (i, col); K.layout!(e))
+    kept = move(row, 1)
+    @test move(row, 9) === kept
+    @test move(row, length(e.buf.lines[row])) === kept
+    e.buf.anchor = (row, 0)
+    selected = K.layout!(e)
+    @test selected !== kept
+    e.buf.caret = (row, 9)
+    @test K.layout!(e) !== selected
+    table = line(e, "| a | table |")
+    cell = move(table, 2)
+    @test move(table, 7) !== cell
+    e.plain = true
+    plain = move(row, 1)
+    @test move(row, 9) !== plain
+    @test K.raw_part(e.buf, row) !== nothing
+    e.plain = false
+    para = move(row, 1)
+    @test move(line(e, "After the columns."), 1) === para
+    @test move(row, 1) === para
+    @test move(row + 1, 0) !== para
+  finally
+    close(w)
+  end
+end
+
+@testset "moving between columns repaints the caret and entering a comment reveals it" begin
+  text = "# Two\n\n```columns\n2\n```\n\nLeft **side**\n\nRight side\n\n%%hidden%%\n\nAfter"
+  e, w = window("caret-pixels.md", text)
+  saved = skipping[]
+  try
+    e.glide = false
+    e.blink = time() + 30
+    e.buf.caret = e.buf.anchor = (line(e, "Left **side**"), 1)
+    frames(w)
+    hidden = line(e, "%%hidden%%")
+    @test K.item(e, hidden).tall == 0px
+    for label in ("Right side", "After", "Left **side**")
+      skipping[] = saved
+      kept = e.layout
+      e.buf.caret = e.buf.anchor = (line(e, label), 2)
+      actual = copy(frame(w))
+      @test e.layout === kept
+      skipping[] = false
+      empty!(e.flows)
+      @test actual == frame(w)
+    end
+    para = e.layout
+    # Put the caret inside the normally skipped comment.
+    e.buf.stood = e.buf.caret = e.buf.anchor = (hidden, 3)
+    @test K.layout!(e) !== para && K.item(e, hidden).tall > 0px
+    e.buf.caret = e.buf.anchor = (line(e, "After"), 1)
+    K.layout!(e)
+    @test K.item(e, hidden).tall == 0px
+  finally
+    skipping[] = saved
+    close(w)
+  end
+end
+
 @testset "scrolling columns agrees with a full redraw" begin
   e, w = window("scroll.md", repeat(THREE * "\n", 6))
   saved = skipping[]
@@ -574,6 +638,24 @@ end
   @test count(en -> en.title == "Columns", K.outline(e.buf)) == 3
   shot(w, "columns-groups.png")
   close(w)
+end
+
+@testset "layout folds agree with the source around uneven blank lines" begin
+  text = "Start\n\n\n```column\n1\n```\n\n\n\nOne\n\n```columns\nbad\n```\n\nTwo\n\n```columns\n2 1\n```\n\nThree\n\nFour\n"
+  e, w = window("folds.md", text)
+  try
+    for width in (800px, 320px)
+      K.layout!(e, width)
+      s = columns(e)
+      @test length(s.folds) == 2
+      @test all(eachindex(e.buf.lines)) do i
+        fold = K.fold_for_line(s, i)
+        (fold === nothing ? nothing : (fold[1], fold[2])) == K.column_fold(e.buf, i)
+      end
+    end
+  finally
+    close(w)
+  end
 end
 
 @testset "the page as HTML, and on paper" begin

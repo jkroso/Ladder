@@ -91,7 +91,7 @@ column_groups(e) = begin
   b = e.buf
   slot = (:column_groups, b.path)
   hit = get(e.flows, slot, nothing)
-  hit isa Tuple && hit[1] == b.version && return hit[2]
+  hit isa Tuple && hit[1] == b.version && return hit[2]::Vector{Columns.Group}
   # A line that holds only a picture or a formula is a block by itself
   val = Columns.groups(b.lines, kinds(b), alone=i -> pictured(b, i) || maths_line(b, i))
   e.flows[slot] = (b.version, val)
@@ -121,12 +121,19 @@ column_fold(b::Buffer, i::Int) = begin
   s, t = codeblock(b, j)
   (t > s && Columns.opens(ks[s]) && ks[t].kind == Kind.fence && ks[t].level == 1) || return nothing
   Columns.shares(@view b.lines[s+1:t-1]) === nothing && return nothing
+  stop = fold_end(ks, s, t)
+  i <= stop ? (s, stop) : nothing
+end
+
+# The parser already knows the bounds and shares of each valid block.
+# Only the matching blank lines on either side remain to be counted.
+fold_end(ks, s, t) = begin
   bare(k) = 1 <= k <= length(ks) && ks[k].kind == Kind.blank
   n = 0
   while bare(s - n - 1) && bare(t + n + 1)
     n += 1
   end
-  i <= t + n ? (s, t + n) : nothing
+  t + n
 end
 
 """
@@ -144,22 +151,30 @@ page_columns!(e) = begin
   (b.view == :markdown && lowered(e) === nothing) || return nothing
   found = column_groups(e)
   isempty(found) && return nothing
+  ks = kinds(b)
   gap = column_gap(e)
   s = PageColumns(b.path, PageColumn[], ColumnGroup[], Tuple{Int,Int,Bool}[], nothing, false, 1, 0, e.flows, e.width)
-  for g in found
-    fold = column_fold(b, g.first)
-    # With the caret in them, the lines of the block show
-    fold === nothing || push!(s.folds, (fold..., !caretless(b) && all(p -> fold[1] <= p[1] <= fold[2], (b.caret, b.anchor))))
+  stacked = Columns.stacked(num(e.width), e.zoom)
+  sizehint!(s.folds, length(found))
+  if !stacked
+    sizehint!(s.groups, length(found))
+    sizehint!(s.columns, sum(g -> length(g.spans), found))
   end
-  for g in (Columns.stacked(num(e.width), e.zoom) ? () : found)
-    isempty(g.spans) && continue
+  for g in found
+    isempty(g.shares) && continue
+    stop = fold_end(ks, g.first, g.last)
+    # With the caret in them, the lines of the block show
+    active = !caretless(b) && g.first <= b.caret[1] <= stop && g.first <= b.anchor[1] <= stop
+    push!(s.folds, (g.first, stop, active))
+    (stacked || isempty(g.spans)) && continue
     push!(s.groups, ColumnGroup(g.first, 0px, 0px))
     left = 0px
     # A group with fewer blocks than its number has room for the columns that it hasn't got
-    for (k, wide) in enumerate(Columns.rooms(g.shares, num(e.width), num(gap))[1:length(g.spans)])
+    widths = Columns.rooms(g.shares, num(e.width), num(gap))
+    for k in eachindex(g.spans)
       lines = Columns.reach(g, k)
-      push!(s.columns, PageColumn(first(lines), last(lines), left, px(wide), length(s.groups)))
-      left += px(wide) + gap
+      push!(s.columns, PageColumn(first(lines), last(lines), left, px(widths[k]), length(s.groups)))
+      left += px(widths[k]) + gap
     end
   end
   isempty(s.columns) && isempty(s.folds) && return nothing
@@ -190,8 +205,12 @@ folded(s::PageColumns, e, it::Item) = begin
   it.content isa Flow && kinds(e.buf)[it.first].kind == Kind.blank && !fold[3]
 end
 
+# Folded lines share the same empty geometry. Each flow still carries
+# the page's font size for the caret.
+const FLAT_LINES = [VLine(Seg[], 0px, 0, 0, 0px, 0px)]
+
 "An item that takes no room, in the place of `it`"
-flat(e, first::Int, last::Int, top::px) = Item(first, last, top, 0px, Flow([VLine(Seg[], 0px, 0, 0, 0px, 0px)], 0px, body(e).size, 0px, 0px, Kind.blank, false))
+flat(e, first::Int, last::Int, top::px) = Item(first, last, top, 0px, Flow(FLAT_LINES, 0px, body(e).size, 0px, 0px, Kind.blank, false))
 flat(e, it::Item) = flat(e, it.first, it.last, it.top)
 
 "The column that line `i` of the page shows in, or nothing"
@@ -220,7 +239,7 @@ item_room(e, it::Item) = begin
 end
 
 "The layouts of the lines of a column that's as wide as `c`, kept apart from those of the page's own width"
-column_cache(s::PageColumns, c::PageColumn) = get!(() -> FlowStore(false), s.flows, (:column, c.wide))
+column_cache(s::PageColumns, c::PageColumn) = get!(() -> FlowStore(false), s.flows, (:column, c.wide))::FlowStore
 
 "Do `f` while the page's text is as wide as the column `c`, so that what `f` lays out and describes fits the column"
 in_column(f, e, s::PageColumns, c::PageColumn) = begin
@@ -253,7 +272,8 @@ column_flow(e, c::PageColumn, i::Int, raw::Bool) = begin
   c.left == 0px && return f
   # The line keeps its layout from frame to frame, so this copy of it, in its place across the page, is kept too. A
   # paragraph whose lines are the same objects as in the frame before isn't described or drawn again: see `blocks`.
-  kept, slot = column_cache(s, c), (:column_line, i, c.left)
+  kept = s.now === c ? e.flows : column_cache(s, c)
+  slot = (:column_line, i, c.left)
   had = get(kept, slot, nothing)
   had isa Tuple && had[1] === f && return had[2]::Flow
   moved = shifted(f, c.left)

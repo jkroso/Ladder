@@ -1,6 +1,6 @@
 # KIP_FROZEN=1 julia -t 4,1 --project=. test/benchmarks/columns.jl 60
 @use "../../main" => K
-@use "github.com/jkroso/MiniFB.jl" Window
+@use "github.com/jkroso/MiniFB.jl" Window Keys
 @use "github.com/jkroso/UI.jl"...
 @use "../drive" drive
 using Statistics, Printf
@@ -56,10 +56,23 @@ function column_frames(dir)
     measure_columns("Repeat scroll", () -> (e.scroll.offset += 80px; d.frames(1)))
     s = K.laid_columns(e)
     measure_columns("Look up all lines", () -> count(i -> K.group_for_line(s, i) !== nothing, eachindex(e.buf.lines)))
-    measure_columns("Caret move layout", () -> begin
+    measure_columns("Caret within line", () -> begin
       e.buf.caret = e.buf.anchor = e.buf.caret == (7, 0) ? (7, 1) : (7, 0)
       K.layout!(e)
     end)
+    measure_columns("Caret between lines", () -> begin
+      e.buf.caret = e.buf.anchor = e.buf.caret == (7, 0) ? (12, 0) : (7, 0)
+      K.layout!(e)
+    end)
+    # Include event handling, scroll adjustment, layout and painting.
+    e.scroll.offset = 0px
+    e.buf.caret = e.buf.anchor = (7, 0)
+    d.frames(3)
+    d.key(Keys.right)
+    @assert e.buf.caret == (7, 1)
+    d.key(Keys.left)
+    measure_columns("Arrow key + frame", () -> d.key(e.buf.caret == (7, 0) ? Keys.right : Keys.left))
+    @assert e.buf.caret == (7, 0)
   finally
     close(w)
   end
