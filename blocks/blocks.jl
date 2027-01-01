@@ -213,8 +213,11 @@ block_ready(v) = true
 block_loading(v) = false
 
 "True while any registered block view on the active page of `e` is actively loading."
-blocks_loading(e) = begin
-  reg = get(e.nodes, :block_registry, nothing)
+blocks_loading(e) = blocks_loading(e, get(e.nodes, :block_registry, nothing))
+
+# Dispatch once on the registry stored in e.nodes. Its concrete element
+# type lets both frame loops read the tuples without boxing every entry.
+blocks_loading(e, reg) = begin
   reg === nothing && return false
   path = e.buf.path
   for (_, bpath, node) in reg
@@ -485,8 +488,9 @@ block_tick!(v) = v
 before_save!(v) = v
 
 "Do what each block of the page that shows needs in this frame"
-blocks_tick!(e) = begin
-  reg = get(e.nodes, :block_registry, nothing)
+blocks_tick!(e) = blocks_tick!(e, get(e.nodes, :block_registry, nothing))
+
+blocks_tick!(e, reg) = begin
   reg === nothing && return nothing
   path = e.buf.path
   # Iterate over a snapshot only if non-empty, scanning just registered blocks instead of all of `e.nodes`
