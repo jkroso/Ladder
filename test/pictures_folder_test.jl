@@ -10,6 +10,7 @@
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" ink
 @use GeometryBasics: Vec2
 @use Dates: Dates, Day, Month
 
@@ -99,6 +100,16 @@ chosen(folder=pics) = K.MacPages.tiles_chosen(view(folder))
   @test e.buf.path == pics && e.folder == pics
   @test view() isa K.MacPages.TilesView && rect(view()) !== nothing
   @test K.page_fills(e, K.directory(e))
+end
+
+@testset "the words in the field have the colour of the page's text in every theme" begin
+  was, field = e.theme, view().field
+  for theme in (:night, :sepia)
+    e.theme = theme; K.restyle!(e); frames()
+    @test ink(field) == K.colours.ink && field.placeholder_color == K.colours.dim
+    shot("pictures-field-$theme")
+  end
+  e.theme = was; K.restyle!(e); frames()
 end
 
 @testset "the folders come first, then the pictures by month, the newest first, then the other files" begin

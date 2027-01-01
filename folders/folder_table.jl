@@ -1359,6 +1359,7 @@ end
 "The line over the headings of the table `t` while it's searched: the letters typed, and how many of the rows have them"
 search_line(t::FolderTable, found) = begin
   f = search_field!(t)
+  f.color, f.placeholder_color = colours.ink, colours.dim   # a folder's page has no theme of its own to give them
   words = isempty(strip(f.text)) || isempty(t.items) ? "" : found == 0 ? "No names match" : "$(commas(found)) of $(commas(length(t.items)))"
   Column(width(grow=grow), padding(0px, 0px, 8px, 0px), name="Search",
     Row(width(grow=grow), height(PAGE_ROW_H), padding(8px, 0px), child_gap=8px, Alignment.Center, radius(6px),

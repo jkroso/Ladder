@@ -11,6 +11,7 @@
 @use "github.com/jkroso/URI.jl/FS" => FS
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress Keys onkey
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl/Interface/Semantic/TextInput" ink
 @use "./drive" drive middle
 
 @testset "a name matches the letters typed in order, and the closer ones score more" begin
@@ -68,7 +69,7 @@ K.open!(e, folder)   # a folder opens on its newest page, and these tests want t
 e.panel && K.toggle_panel!(e)
 const w = Window(e, size=(1100px, 760px))
 focus(e)   # the page has the keyboard, as it has in a window that `window!` makes
-const (; frames, at, click, typed, key) = drive(w, frames=3, pressed=1, latest=true)
+const (; frames, at, click, typed, key, shot) = drive(w, frames=3, pressed=1, latest=true)
 frames()
 
 const t = e.nodes[(:folder_table, folder)]
@@ -99,6 +100,20 @@ end
   @test K.search_text(t) == "" && line_shows() && w.focus === t.search
   @test sort(shown()) == everything() && isempty(t.chosen)
   key(Keys.backspace)
+  @test !line_shows() && w.focus === e
+end
+
+@testset "the letters have the colour of the page's text in every theme" begin
+  was = e.theme
+  for theme in (:night, :sepia)
+    e.theme = theme; K.restyle!(e); frames()
+    typed("fold")
+    # The caret has this colour too
+    @test ink(t.search) == K.colours.ink && t.search.placeholder_color == K.colours.dim
+    shot("folder-search-$theme")
+    key(Keys.escape)
+  end
+  e.theme = was; K.restyle!(e); frames()
   @test !line_shows() && w.focus === e
 end
 

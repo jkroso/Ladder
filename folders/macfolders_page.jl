@@ -753,6 +753,7 @@ end
 tiles_field(v::TilesView) = begin
   v.field === nothing && (v.field = own!(v, TextInput(placeholder="Find by name, or by words in a picture", font_family=SANS, font_size=13px,
                                                       look=(_, text) -> Row(width(grow=grow), height(grow=grow), clip=true, text))))
+  v.field.color, v.field.placeholder_color = colours.ink, colours.dim   # a folder's page has no theme of its own to give them
   v.field
 end
 
