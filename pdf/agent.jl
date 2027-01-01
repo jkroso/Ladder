@@ -109,11 +109,8 @@ function _canonical_path(path::AbstractString, depth::Int=0)::String
 end
 
 function _is_inside_dir(canon_path::String, canon_dir::String)::Bool
-  base = rstrip(canon_dir, '/')
-  isempty(base) && (base = "/")
-  canon_path == base && return true
-  prefix = base == "/" ? "/" : base * "/"
-  startswith(canon_path, prefix)
+  # Each with a slash at its end, as the top of a disk has already
+  startswith(joinpath(canon_path, ""), joinpath(canon_dir, ""))
 end
 
 """

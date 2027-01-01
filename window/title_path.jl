@@ -729,9 +729,8 @@ listed_folder(e, address) = begin
   at === nothing && return nothing
   dir = endswith(address, '/') ? dirname(at) : at   # the address of a folder ends in /, and its page is `index` in it
   isdir(dir) || return nothing
-  top = browser_folder() * "/"
   d = dir
-  while startswith(d, top)
+  while d != browser_folder() && inside_path(d, browser_folder())
     o = try object(e, d) catch; nothing end
     o !== nothing && !hook_is_default(LISTS_FILES_HOOK, lists_files, typeof(o)) && Base.invokelatest(lists_files, o) && return dir
     d = dirname(d)

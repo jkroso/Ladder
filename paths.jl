@@ -8,8 +8,9 @@
 #     tilde("/Users/sam/notes")                                  # "~/notes", or "~\\notes" on Windows
 #     from_top("~/notes")                                        # true
 #     joined("/Users/sam", "notes/a.md")                         # "/Users/sam/notes/a.md"
+#     has_scheme("https://julialang.org")                        # true, and false for "C:\\notes\\a.md"
 
-export inside_path, past_path, relative, slashed, from_top, tilde, joined, unended
+export inside_path, past_path, relative, slashed, from_top, tilde, joined, unended, has_scheme
 
 "What's between the names of a path on this system"
 const BETWEEN = Base.Filesystem.path_separator
@@ -46,6 +47,9 @@ relative(path, from) = slashed(relpath(path, from))
 
 "The path of what `name` says in the folder `dir`. `name` has / between its names, as git and a web address have it."
 joined(dir, name) = Sys.iswindows() ? joinpath(dir, replace(name, '/' => '\\')) : joinpath(dir, name)
+
+"True when `name` starts as an address does, like https: or mailto:, so it isn't a path. A single letter is a drive of Windows: C:\\notes."
+has_scheme(name::AbstractString) = occursin(r"^[a-z][a-z0-9+.-]+:"i, name)
 
 "`path` with ~ for the home folder, as the sidebar writes it"
 tilde(path::AbstractString) = (home = homedir(); inside_path(path, home) ? "~" * path[ncodeunits(home)+1:end] : String(path))

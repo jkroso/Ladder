@@ -77,7 +77,7 @@
 @use "../window/showed_before" in_tab!
 @use "./sleep" sleeper
 
-export view_setting, view_parts, aspect_of, view_high, has_scheme, view_target, view_named, VIEW_COPIES,
+export view_setting, view_parts, aspect_of, view_high, view_target, view_named, VIEW_COPIES,
        trail_steps, view_copy, view_coming, view_web, page_takes, view_crumb, view_fills, in_page,
        view_content, bare_view, how_many, SHEET_VALUES, design_sums, design_names, view_html, WebBlock, embedded, view_embed, view_option, view_block_at
 
@@ -112,9 +112,6 @@ end
 
 "How tall a model or a video of the `view` or `result` block `v` is in the document `e`: as its line `aspect:` says, or `MODEL_HEIGHT`"
 view_high(v, e) = v.aspect > 0 ? px(round(num(e.width) / v.aspect)) : MODEL_HEIGHT
-
-"True when `name` is the address of a page of the web, or of anything with a scheme, and not a path on the Mac"
-has_scheme(name::AbstractString) = occursin(r"^[a-z][a-z0-9+.-]*:"i, name)
 
 """
 What the lines of a `view` block name: the whole path of a file or a folder,

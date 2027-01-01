@@ -1,7 +1,7 @@
 # Tests for the paths of files. Run them with `julia --project=. test/paths_test.jl`.
 
 @use Test: @test, @testset
-@use "../paths" inside_path past_path relative slashed from_top tilde joined unended
+@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme
 
 at(names...) = joinpath(homedir(), names...)
 
@@ -32,3 +32,8 @@ end
   @test tilde(homedir() * "2") == homedir() * "2"
   @test from_top("~/notes") && from_top(at("notes")) && !from_top("notes/a.md") && !from_top("./a")
 end
+@testset "an address starts with its scheme, and a path on a drive of Windows with no scheme" begin
+  @test has_scheme("https://example.com") && has_scheme("mailto:sam@example.com") && has_scheme("FILE:///a.md")
+  @test !has_scheme("C:\\notes\\a.md") && !has_scheme("c:/notes/a.md") && !has_scheme("notes/a.md") && !has_scheme("/a:b")
+end
+

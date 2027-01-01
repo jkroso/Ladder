@@ -132,9 +132,9 @@ with the email at `path`, where `lines` are what `render` gives for it. With
 no such line, it's one more than the number of lines.
 """
 attached(path, lines) = begin
-  dir = escaped(attachments(path)) * "/"
+  dir = "](" * escaped(attachments(path))
   i = length(lines) + 1
-  while i > 1 && occursin("](" * dir, lines[i-1]); i -= 1 end
+  while i > 1 && any(slash -> occursin(dir * slash, lines[i-1]), Sys.iswindows() ? ('/', '\\') : ('/',)); i -= 1 end
   i
 end
 

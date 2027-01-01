@@ -45,6 +45,7 @@
 @use "./markup" MATHS Drawn Code Gone quoted markup inline PICTURE
 @use "./typst_block" in_lines to_level! export_name EXPORT_TIP
 @use "../markdown" => Markdown
+@use "../paths" has_scheme
 @use "../markdown" Kind MATH MATTER TOML_MATTER COMMENT
 @use "../base" node! Document fixed docdir kinds use! PAPER THEMES theme_shown use_code_font! body layout! Flow edit! touch! block_lines
 @use "../base" full! colours block_look component_theme block_button! fillable corner_button! BLOCKS BLOCK_ICONS
@@ -278,7 +279,7 @@ folder of `v`, since it can be anywhere on the Mac. `times` gets when the
 file last changed.
 """
 picture!(v::TypesetBlock, dir::AbstractString, src::AbstractString, times) = begin
-  occursin(r"^[a-z][a-z0-9+.-]*:"i, src) && return nothing
+  has_scheme(src) && return nothing
   path = replace(startswith(src, '~') ? expanduser(src) : isabspath(src) ? src : joinpath(dir, src), "%20" => " ")
   ending = lowercase(splitext(path)[2])
   (ending in SET_BY_TYPST && isfile(path)) || return nothing

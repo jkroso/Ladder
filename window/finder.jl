@@ -417,12 +417,13 @@ row_fit(name::AbstractString, where::AbstractString, room::Real, typed::Abstract
   fits(w) = isempty(w) ? named <= room : (ww = omni_wide(w, 12); named + 10 + ww <= room && ww <= PLACE_SHARE * room)
   fits(where) && return String(name), String(where)
   # "Not saved" and a folder with no / keep their words
-  parts = split(where, '/')
+  between = Sys.iswindows() && '\\' in where ? '\\' : '/'
+  parts = split(where, between)
   for i in 2:length(parts)
-    short = "…/" * join(parts[i:end], '/')
+    short = "…$between" * join(parts[i:end], between)
     fits(short) && return String(name), short
   end
-  short = length(parts) > 1 ? "…/" * parts[end] : String(where)
+  short = length(parts) > 1 ? "…$between" * parts[end] : String(where)
   keep = room - (isempty(short) ? 0.0 : 10 + omni_wide(short, 12))
   named <= keep && return String(name), short
   # With less than half the row left for the name, the row says no folder

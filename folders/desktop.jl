@@ -22,6 +22,7 @@
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
 @use "./macfile" resource date_of
+@use "../paths" slashed
 
 const AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit"
 const Object = Ptr{Cvoid}
@@ -249,8 +250,8 @@ look(k::Kept, finder::Look) =
   Look(order=something(k.order, finder.order), snap=something(k.snap, finder.snap), icon=finder.icon, gap=finder.gap,
        text=finder.text, previews=finder.previews)
 
-"The name of the file that keeps the desktop of the folder `dir`"
-filename(dir::AbstractString) = (name = replace(strip(dir, '/'), '/' => '%'); isempty(name) ? "%" : last(name, 200))
+"The name of the file that keeps the desktop of the folder `dir`. A file on Windows can't have a : or a \\ in its name."
+filename(dir::AbstractString) = (name = replace(strip(slashed(dir), '/'), '/' => '%', ':' => Sys.iswindows() ? "" : ":"); isempty(name) ? "%" : last(name, 200))
 
 "What the file at `path` keeps of a desktop. A file that isn't there, or a line that can't be read, keeps nothing."
 load(path::AbstractString) = begin

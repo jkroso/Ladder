@@ -76,7 +76,7 @@ export DEFINES, PAGES_RUN, SOURCE, defines, page_module_name, run_page!
 # with levels of its own has: see "the levels of a block" in sum_functions.jl.
 
 "The file or the repository that a word after the language names, on the line that opens a code block. The setting `wide` can be there too."
-const SOURCE = r"^(?:\.{1,2}/|~?/|github\.com/)\S+$"
+const SOURCE = Sys.iswindows() ? r"^(?:(?:\.{1,2}|~|[A-Za-z]:)?[/\\]|github\.com/)\S+$" : r"^(?:\.{1,2}/|~?/|github\.com/)\S+$"
 
 "True when Ladder itself says what a code block in the language `lang` shows"
 known_lang(lang) = lang in (MATTER, TOML_MATTER, MATH, HEX, BITS, COMMENT, "julia") || haskey(BLOCKS, lang)

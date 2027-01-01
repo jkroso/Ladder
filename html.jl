@@ -18,6 +18,7 @@
 
 @use "./markdown" Kind Line Span classify spans tablecells isdivider front_matter isdone MATTER TOML_MATTER MATH COMMENT callout opens_callout wikitarget widened PICTURE_ADDRESS opens_indented indented_block
 @use "./blocks/math" mathml
+@use "./paths" has_scheme
 @use "./html_runtime" RawHtml with_html_ctx need! runtime_css runtime_js with_widened
 @use Base64: base64encode
 
@@ -445,7 +446,7 @@ inline_pictures(html::AbstractString, dir::AbstractString; most=typemax(Int)) =
   replace(html, r"(<img\b[^>]*?\bsrc=\")([^\"]+)(\")"i => s -> begin
     m = match(r"(<img\b[^>]*?\bsrc=\")([^\"]+)(\")"i, s)
     # An address with a scheme, like https: or data:, isn't a file of the Mac
-    occursin(r"^[a-z][a-z0-9+.-]*:"i, m[2]) && return s
+    has_scheme(m[2]) && return s
     path = abspath(dir, expanduser(picture_path(m[2])))
     kind = get(PICTURE_KINDS, lowercase(splitext(path)[2]), "")
     (isempty(kind) || !isfile(path) || filesize(path) > most) && return s

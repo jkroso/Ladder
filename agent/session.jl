@@ -1353,7 +1353,7 @@ names as `name`, when Ladder makes one with no window: see `Offer.part`. It's
 nothing for any other file, and for an address of the web.
 """
 file_part(e, name::AbstractString) = begin
-  (occursin(r"^[a-z][a-z0-9+.-]*:"i, name) || isempty(splitext(name)[2])) && return nothing
+  (has_scheme(name) || isempty(splitext(name)[2])) && return nothing
   try Base.invokelatest(Offer.part, FS.File(abspath(docdir(e), expanduser(name)))) catch; nothing end
 end
 

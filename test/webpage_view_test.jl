@@ -94,7 +94,7 @@ files() = (i = findfirst(it -> it.content isa K.Live && it.content.node isa K.At
   it = item()
   # The email as it was sent stands for the email's words, and for nothing else of the page
   t = K.front_matter(e.buf.lines)
-  @test it.first == t + 1 && e.buf.lines[it.last+1] == "[Roof quote.pdf]($(K.Eml.attachments(quote_email))/Roof%20quote.pdf)"
+  @test it.first == t + 1 && e.buf.lines[it.last+1] == "[Roof quote.pdf]($(joinpath(K.Eml.attachments(quote_email), "Roof%20quote.pdf")))"
   @test !any(l -> occursin("quote", l) && occursin("Hi Jake", l), texts())
   # The link to the file shows as the file's icon
   @test !any(l -> occursin("Roof quote.pdf", l), texts()) && files().first == files().last == it.last + 1

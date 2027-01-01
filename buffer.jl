@@ -1018,7 +1018,7 @@ ismarkdown(path::AbstractString) = begin
   dot = 0
   @inbounds for i in n:-1:1
     b = cu[i]
-    if b == UInt8('/')
+    if b == UInt8('/') || (Sys.iswindows() && b == UInt8('\\'))
       slash = i
       break
     elseif b == UInt8('.') && dot == 0

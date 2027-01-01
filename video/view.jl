@@ -1257,7 +1257,7 @@ function drop_files!(v::VideoView, paths)
   v.readonly && return nothing
   doc = load!(v)
   bdir = isdir(base_dir(v)) ? realpath(base_dir(v)) : abspath(base_dir(v))
-  bdir_prefix = endswith(bdir, '/') ? bdir : bdir * "/"
+  bdir_prefix = joinpath(bdir, "")
 
   # Prepare specs before mutating so multi-file drops commit in a single undoable batch
   specs = Tuple{Symbol,String,String,Float64}[]
