@@ -302,6 +302,7 @@ end
   Update.finish!(u)
   # Another Julia stands in for the Ladder that quits: it finds the version that waits, and ends
   script = """
+    using Kip
     @use "$(normpath(joinpath(@__DIR__, "..", "window", "update")))" => Update
     u = Update.Updater("$(u.app)", v"1.0.0"; feed="$(u.feed)", dir="$(u.dir)", rule="$(escape_string(RULE))", register="/usr/bin/true")
     u.next = Inf
