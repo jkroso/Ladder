@@ -303,8 +303,17 @@ find_open(m::Module) = begin
   false
 end
 
+"""
+What finds the files of `part` of a repository, as "UI.jl/Interface/save". A
+built app keeps each repository under its commit, as
+UI.jl/8a54de1…/Interface/save.jl, so there can be folders after its name.
+"""
+part_files(part::AbstractString) = ((repo, rest) = split(part, '/', limit=2); Regex("/\\Q$repo\\E/(.*/)?\\Q$rest\\E"))
+const SHUT_FILES = map(part_files, SHUT_PARTS)
+const COMPONENT_FILES = part_files("UI.jl/Interface/Semantic/")
+
 "True when the file at `file` is one of a repository whose code a page may call"
-open_file(file::AbstractString) = any(r -> occursin("/$r/", file), OPEN_REPOS) && !any(p -> occursin(p, file), SHUT_PARTS)
+open_file(file::AbstractString) = any(r -> occursin("/$r/", file), OPEN_REPOS) && !any(p -> occursin(p, file), SHUT_FILES)
 
 "The repository that the code of the module `m` is from, one of `OPEN_REPOS`, and its file: both \"\" for any other module"
 repo_of(m::Module) = begin
@@ -328,7 +337,7 @@ repo_calling(m::Module, n::Symbol, f::Bool) = begin
   n in REPO_READS && return :place
   repo == "MiniFB.jl" && !f && return n === :Window ? :window : :free
   # A component's file has types of its own, like one that reads the files of a 3D model
-  !f && occursin("UI.jl/Interface/Semantic/", file) && return Base.isexported(m, n) ? :free : :shut
+  !f && occursin(COMPONENT_FILES, file) && return Base.isexported(m, n) ? :free : :shut
   (!f || startswith(string(n), "@")) && return :free
   repo == "MiniFB.jl" && return n in MINIFB_OPEN ? :free : :shut
   repo == "UI.jl" && return Base.isexported(m, n) || n in UI_HELPERS ? :free : :shut

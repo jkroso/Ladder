@@ -386,7 +386,24 @@ wants(code) = (got = ui(code); got isa Guard.Stopped ? got.action.words : got)
   @test run("Sys.isapple() isa Bool && Sys.KERNEL isa Symbol && Sys.CPU_THREADS > 0") === true
 end
 
+"Do `f` as if the packages were where a built app has them: each in a folder named for its commit"
+in_an_app(f) = begin
+  Guard.kip_file(Guard)   # it makes the table
+  was = Guard.KIP_FILES[]
+  Guard.KIP_FILES[] = (was[1], IdDict{Module,String}(m => replace(p, r"/jkroso/([^/]+\.jl)/" => SubstitutionString("/jkroso/\\1/$("8a54de11" ^ 5)/")) for (m, p) in was[2]))
+  Guard.reset_caches!()
+  try f() finally
+    Guard.KIP_FILES[] = was
+    Guard.reset_caches!()
+  end
+end
+
+"The tests of what a page can't reach, which hold in a built app too"
+const REACHES = Function[]
+reaches_nothing(f) = (push!(REACHES, f); f())
+
 @testset "a page reaches no file, program or clipboard through them" begin
+ reaches_nothing() do
   @test wants("open_url(\"https://Example.com/a?b\")") == "open a page of example.com in your browser"
   @test wants("open_url(\"mailto:sam@example.com\")") == "write an email in your mail app"
   for url in ("file:///etc/hosts", "/System/Applications/Calculator.app", "//computer/files/a.exe", "C:\\\\a.exe", "-a", "https:/a", "")
@@ -416,11 +433,31 @@ end
   @test ui(bodies) isa Guard.Stopped
   @test ui("@use \"github.com/jkroso/URI.jl/FS\" File; File(\"/etc/hosts\").size") isa Guard.Stopped
   @test ui("@use \"github.com/jkroso/UI.jl/Interface/Web/fetch\" => F; F.start(\"https://example.com\", \"a\")") isa Guard.Stopped
+  # A part of UI.jl that saves files, which exports what does it
+  write(victim, "keep")
+  @test ui("@use \"github.com/jkroso/UI.jl/Interface/save\" save_png; save_png(\"$(Guard.slashed(victim))\", Text(\"a\"), (20, 20))") isa Guard.Stopped
+  @test read(victim, String) == "keep"
+  @test ui("@use \"github.com/jkroso/UI.jl/Interface/Semantic/Recorder\" AudioRecorder; AudioRecorder()") isa Guard.Stopped
   @test ui("@use \"github.com/jkroso/MiniFB.jl\" terminate!; terminate!()") isa Guard.Stopped
   @test ui("@use \"github.com/jkroso/MiniFB.jl\" choose_path; choose_path()") isa Guard.Stopped
   @test stops("mktemp()") && stops("mktempdir()") && stops("mktemp(identity)")
   @test stops("Sys.username()") && stops("Sys.cpu_info()") && stops("Sys.get_process_title()") && stops("Sys.which(\"ls\")")
   @test stops("map(Ptr{Cvoid}, [1])")
+ end
+end
+
+@testset "a built app keeps each package under its commit, and the same parts are shut there" begin
+  loaded = length(Kip.modules)
+  in_an_app() do
+    foreach(f -> f(), REACHES)
+    @test ui("Box(padding(8px), Text(\"Hi\")) isa Box") === true
+  end
+  @test length(Kip.modules) == loaded   # a new module would have brought the paths of the source back
+  for part in Guard.SHUT_PARTS, commit in ("", "8a54de117e76ec6f32d0f924618f5b66d6562aa7/")
+    repo, rest = split(part, '/', limit=2)
+    @test !Guard.open_file("/Users/sam/.kip/refs/jkroso/$repo/$commit$rest")
+  end
+  @test Guard.open_file("/Users/sam/.kip/refs/jkroso/UI.jl/8a54de117e76ec6f32d0f924618f5b66d6562aa7/Interface/draw.jl")
 end
 
 # The editor of Ladder, as a page's component can come to hold it: its parent, or what the window of an event shows
