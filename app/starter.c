@@ -41,6 +41,8 @@ static int start(int argc, char *argv[], char *image) {
 
 #ifdef _WIN32
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 
 static HANDLE joined;
 
@@ -110,9 +112,22 @@ static void quiet_console(void) {
   for (int i = 0; i < 3; i++) SetStdHandle(names[i], were[i]);
 }
 
+// A program with a window has no input and no output when it's opened from the desktop. A program that
+// Ladder starts gets Ladder's own, and Windows can't start it with none. So this gives Ladder NUL for each.
+static void quiet_streams(void) {
+  for (int i = 0; i < 3; i++) {
+    if (_get_osfhandle(i) >= 0) continue;
+    int nothing = _open("NUL", _O_RDWR | _O_BINARY);
+    if (nothing < 0 || nothing == i) continue;
+    _dup2(nothing, i);
+    _close(nothing);
+  }
+}
+
 int main(int argc, char *argv[]) {
   if (argc == 3 && strcmp(argv[1], "--join") == 0) return join(argv[2]);
   quiet_console();
+  quiet_streams();
   char exe[MAX_PATH], image[MAX_PATH];
   DWORD len = GetModuleFileNameA(NULL, exe, MAX_PATH);
   if (len == 0 || len >= MAX_PATH) {
