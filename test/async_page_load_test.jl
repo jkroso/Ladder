@@ -133,6 +133,22 @@ end
   st.layout_incomplete = false
 end
 
+@testset "a calculation finishing during a frame must be consumed before the page settles" begin
+  e = K.Editor()
+  slot = K.calc_slot!(e, :frame_result)
+  seen = Ref(:loading)
+  function step()
+    value, ready = K.calc_run!(slot, :theme, () -> :night, e; fallback=() -> :loading)
+    seen[] = value
+    # Finish after the frame has chosen its placeholder but before the
+    # wait loop checks for running tasks. The next frame sees the result.
+    ready || wait(slot.task)
+  end
+  @test K.wait_page_load!(e, step; timeout=5.0)
+  @test seen[] == :night
+  @test K.calc_done_count(slot) == 1
+end
+
 @testset "LoadRing and LoadingBox render in a Window" begin
   ring = K.LoadRing(size=16px)
   box_plain = K.LoadingBox()

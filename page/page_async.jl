@@ -11,7 +11,7 @@
 @use "../editor_type" hosted state_of
 @use "../folder_page" on_screen
 @use "../buffer" RUN_WAIT load
-@use "../blocks/calc_async" calcs_run
+@use "../blocks/calc_async" calcs_run calc_done_count
 @use "../blocks/blocks" blocks_loading
 
 export PAGE_ASYNC, FORCE_SYNC_PAGE, with_sync_page, page_async, LAYOUT_BUDGET, UNSEEN_BUDGET, OPEN_INLINE_WAIT,
@@ -208,14 +208,20 @@ end
 "Wake the GUI event loop from a background page-loading thread."
 wake_page!() = (f = STARTUP_WAKE[]; f == C_NULL || ccall(f, Cvoid, ()); nothing)
 
+completed_calcs(e) = sum(calc_done_count, get(e.nodes, :calc_slots, ()); init=0)
+
 "Pump `step_fn()` until async page loading and calculations for `e` settle, or `timeout` seconds elapse."
 wait_page_load!(e, step_fn; timeout::Real=10.0) = begin
   deadline = time() + timeout
   while true
+    before = completed_calcs(e)
     step_fn()
-    !page_loading(e) && !calcs_run(e) && return true
+    busy = page_loading(e) || calcs_run(e)
+    # A worker can finish after this frame has already chosen a placeholder.
+    # Give the next frame its result, which may itself trigger a new job.
+    !busy && completed_calcs(e) == before && return true
     time() >= deadline && return false
-    sleep(0.005)
+    busy && sleep(0.005)
   end
 end
 
