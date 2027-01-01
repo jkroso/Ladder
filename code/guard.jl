@@ -734,6 +734,8 @@ end
 full_path(p) = begin
   raw = expanduser(string(p))
   path = normpath(isabspath(raw) ? raw : joinpath(try pwd() catch; homedir() end, raw))
+  # To look at a path like \\computer\files, Windows signs in to that computer. You haven't allowed that yet, and no site's folder is on one.
+  Sys.iswindows() && startswith(path, "\\\\") && return path
   ispath(path) ? (try realpath(path) catch; path end) : path
 end
 

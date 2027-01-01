@@ -16,6 +16,12 @@ const victim = joinpath(dir, "victim.txt")   # a file that harmful code would ch
 const yes = Set{String}()
 const site = Guard.Site("https://example.com", site_dir, k -> k in yes ? true : nothing)
 
+Sys.iswindows() && @testset "a path to another computer isn't looked at before you allow it" begin
+  # Windows would look for that computer for some seconds, and sign in to it
+  took = @elapsed path = Guard.full_path("//192.0.2.1/files/a.txt")
+  @test path == "\\\\192.0.2.1\\files\\a.txt" && took < 0.5
+end
+
 "A module for a page's code, with the `eval` and `include` that Ladder gives each one"
 page_module() = begin
   m = Module(:Page)
