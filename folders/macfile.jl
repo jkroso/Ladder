@@ -1,6 +1,6 @@
-# Asks macOS what it knows of a file: its NSURL resource values and dates,
-# like when it was made and when it was added to its folder, the kind that
-# the Finder calls it, and the site that it was downloaded from. desktop.jl,
+# Asks the system what it knows of a file: on a Mac its NSURL resource values
+# and dates, like when it was made and when it was added to its folder, the
+# kind that the Finder calls it, and the site that it was downloaded from. desktop.jl,
 # blog.jl and main.jl's folder pages use it.
 #
 #     date_of(path, "NSURLCreationDateKey")   # seconds since 1970, or nothing
@@ -24,9 +24,32 @@ resource(path, key) = begin
   ok ? out[] : C_NULL
 end
 
-"What macOS says of the file at `path` under `key`, a key of an NSURL that names a date: the date in seconds, or nothing"
+"""
+When the file at `path` was made, as the disk has it on Windows or Linux, in
+seconds since 1970. It's nothing where the disk doesn't keep that.
+"""
+born(path) = try
+  GC.@preserve path if Sys.iswindows()
+    said = zeros(UInt32, 9)   # a WIN32_FILE_ATTRIBUTE_DATA: what it is, and then three times of two numbers each
+    (@ccall "kernel32".GetFileAttributesExW(path::Cwstring, 0::Cint, said::Ptr{UInt32})::Cint) == 0 && return nothing
+    # Windows counts tenths of a microsecond since 1601
+    (UInt64(said[3]) << 32 | said[2]) / 1e7 - 11644473600
+  elseif Sys.islinux()
+    said = zeros(UInt32, 64)  # a statx. Its first number says which of the facts asked for it has.
+    (@ccall statx((-100)::Cint, path::Cstring, 0::Cint, 0x800::Cuint, said::Ptr{UInt32})::Cint) == 0 && said[1] & 0x800 != 0 || return nothing
+    (UInt64(said[22]) << 32 | said[21]) + said[23] / 1e9
+  end
+catch
+  nothing
+end
+
+"""
+What macOS says of the file at `path` under `key`, a key of an NSURL that names
+a date: the date in seconds, or nothing. Windows and Linux say only when the
+file was made, which is also when it came to the folder that it was made in.
+"""
 date_of(path, key) = begin
-  Sys.isapple() || return nothing
+  Sys.isapple() || return key in ("NSURLCreationDateKey", "NSURLAddedToDirectoryDateKey") ? born(path) : nothing
   try
     with_pool() do
       val = resource(path, key)
@@ -37,10 +60,10 @@ date_of(path, key) = begin
   end
 end
 
-"When the folder or the file at `path` came into the folder that it's in, as the Finder's Date Added. It's when it last changed where macOS doesn't say."
+"When the folder or the file at `path` came into the folder that it's in, as the Finder's Date Added. It's when it last changed where the system doesn't say."
 added(path::AbstractString) = something(date_of(path, "NSURLAddedToDirectoryDateKey"), Some(mtime(path)))
 
-"When the folder or the file at `path` was made. It's when it last changed where macOS doesn't say."
+"When the folder or the file at `path` was made. It's when it last changed where the system doesn't say."
 made(path::AbstractString) = something(date_of(path, "NSURLCreationDateKey"), Some(mtime(path)))
 
 """

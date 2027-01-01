@@ -54,3 +54,13 @@ Sys.isapple() || @testset "the site that a file came from" begin
   end
   @test MacFiles.site(path) == "council.example.org"
 end
+
+@testset "when a file was made, and not when it last changed" begin
+  path = joinpath(mktempdir(), "ein Brief – 手紙.txt")
+  write(path, "Words\n")
+  f = Base.Filesystem.open(path, Base.Filesystem.JL_O_RDWR)
+  Base.Filesystem.futime(f, time(), time() + 5 * 86400); close(f)
+  @test mtime(path) > time() + 4 * 86400
+  @test abs(MacFiles.made(path) - time()) < 60 && abs(MacFiles.added(path) - time()) < 60
+  @test MacFiles.made(path * " gone") == 0
+end

@@ -21,7 +21,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/UI.jl/Interface/objc" cls msg nsstring jstring with_pool
-@use "./macfile" resource date_of
+@use "./macfile" resource date_of born
 @use "../paths" slashed
 @use "github.com/jkroso/UI.jl/Interface/Web/url" file_path
 
@@ -158,6 +158,8 @@ facts(path::AbstractString) = begin
     catch
       # macOS didn't say, so the facts are the ones that any system gives
     end
+  else
+    made = something(born(path), made)
   end
   f = Facts(kind=kind, made=made, changed=st.mtime, size=folder ? 0 : Int(st.size), folder=folder, hidden=hidden)
   length(known) > 20_000 && empty!(known)
