@@ -97,6 +97,17 @@ include("extensions.jl")
 @use "../window/developer" => DeveloperMod
 @use "github.com/jkroso/MiniFB.jl/harfbuzz" => HarfBuzzMod
 @use "./check_media" check_media
+@use "./check_system" check_system
+@use "../system/com" => ComMod
+@use "../system/dbus" => DBusMod
+@use "../system/dictionary" => DictionaryMod
+@use "../system/windows_notices" => WindowsNoticesMod
+@use "../system/linux_notices" => LinuxNoticesMod
+@use "../system/linux_sounds" => LinuxSoundsMod
+@use "../system/windows_words" => WindowsWordsMod
+@use "../system/linux_words" => LinuxWordsMod
+@use "../files/picture_words" => PictureWordsMod
+@use "../notices" => NoticesMod
 @use "github.com/jkroso/UI.jl/Interface/media_libs" => MediaLibsMod
 @use "github.com/jkroso/UI.jl/Interface/media_ffmpeg" => FfmpegMod
 @use "github.com/jkroso/UI.jl/Interface/media_recorder" => MediaRecorderMod
@@ -2036,6 +2047,9 @@ scrub_for_image!() = begin
   TermViewMod.__init__()
   StrokesMod.__init__()
   scrub!(SpellingMod.checked)
+  # Each of these has pointers of the system's, or what this computer has, and the app finds its own when it starts
+  foreach(m -> m.__init__(), (ComMod, DBusMod, DictionaryMod, WindowsNoticesMod, LinuxNoticesMod, LinuxSoundsMod, WindowsWordsMod, LinuxWordsMod,
+                              PictureWordsMod, NoticesMod))
   KateMod.reset!()
   scrub!(FacesMod.capitals)
   scrub!(FacesMod.font_weights)
@@ -2062,6 +2076,7 @@ try
   warm_up_features()
   check_pages(PAGES)
   check_terminal()
+  check_system()
   check_media(get(ENV, "APP_FFMPEG", ""))   # build.jl says where the libraries are until the app has them
 finally
   CadViewMod.KEEP_OPEN[] = was_keep_open
@@ -2269,6 +2284,7 @@ self_test() = begin
   check_pdf()
   check_letters()
   check_media()
+  check_system()
   check_terminal(shell=true)
   Engines.stop_all!()
   # Last, since a startup page would use the caches of the person's own Ladder from here on
