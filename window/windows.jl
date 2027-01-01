@@ -819,6 +819,7 @@ inputs(e::Editor) = begin
   get(e.nodes, :closed, false) && return nothing
   behind_of(e) === nothing || return nothing
   (page_loading(e) || title_ring_active(e) || folder_pages_busy()) && return nothing
+  behind_waits(e) && return nothing
   win = window_of(e)
   (win === nothing || win.animating || !isempty(popups(win))) && return nothing
   pal_key = if e.popup == :none

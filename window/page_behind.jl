@@ -49,7 +49,7 @@
 @use "./tabs" tab_at tabs_at all_tabs active_tab close_html_node!
 @use "./free_memory" names_path
 
-export part_page, behind_tick!, page_buffer, page_leaves!, send_behind!, off_screen, agent_works_on, PagesBehind, BEHIND_STAYS
+export part_page, behind_tick!, behind_waits, page_buffer, page_leaves!, send_behind!, off_screen, agent_works_on, PagesBehind, BEHIND_STAYS
 
 const BEHIND_STAYS = 2.0   # seconds that a page stays behind after its agent has done, as an agent's next turn can come at once
 const BEHIND_EVERY = 0.05  # seconds between two frames of a page behind that its agent's code waits for
@@ -412,6 +412,16 @@ behind_tick!(e) = begin
     asks && redraw_in!(e, BEHIND_EVERY)
   end
   nothing
+end
+
+"""
+True while a page behind the window of `e` needs `behind_tick!`: its agent's
+code runs or waits for a frame of it, or its agent has done, so it goes back
+to the window soon. The window makes its frames anew then, and shows no kept
+one, as a kept frame never comes to `behind_tick!`.
+"""
+behind_waits(e) = any(state_of(e, PagesBehind).kept) do (path, h)
+  look_waits(h) || any(code_runs, sessions_on(e, path)) || !agent_works_on(e, path)
 end
 
 "Draw a frame of `h`, a page behind the window of `e`, in its own window `hw`. It's drawn inside a frame of `e`, and takes nothing from it."

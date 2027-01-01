@@ -120,6 +120,19 @@ end
   @test again == path && length(readdir(K.agent_looks())) == 1
 end
 
+@testset "A window at rest draws the page behind it that an agent's code waits for" begin
+  K.open!(e, plain)
+  # With nothing new to show, the window shows its last frame again
+  @test until(() -> K.inputs(e) !== nothing)
+  t = Threads.@spawn Repls.run_code($(p.session.repl), "sleep(1)")
+  @test timedwait(() -> islocked(p.session.repl.lock), 10; pollint=0.01) == :ok
+  @test K.inputs(e) === nothing
+  @test until(() -> istaskdone(t)) && until(() -> K.inputs(e) !== nothing)
+  path, failed = run(p, "look()")
+  @test !failed && isfile(path) && e.buf.path == plain
+  K.open!(e, other); frames(3)
+end
+
 @testset "A change that the agent made to its file shows in its page before its code runs" begin
   K.save!(e.buffers[drawn])
   write(drawn, replace(read(drawn, String), "Words under it." => "Words under it, and one more:\n\n```sketch\nbox 5,5 50,50\n```"))
