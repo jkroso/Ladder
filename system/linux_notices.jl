@@ -12,7 +12,7 @@
 # A desktop that can't play a sound with a notification leaves it to the
 # program, so Ladder plays it: see linux_sounds.jl.
 
-@use "./dbus" Variant open_bus close_bus call listen! next_signal bus_fd
+@use "./dbus" Variant open_bus close_bus call listen! next_signal bus_fd let_go_at_end!
 @use "./linux_sounds" play! MESSAGE
 @use "../app/facts" APP_NAME PROGRAM ICON_FILE
 
@@ -38,6 +38,7 @@ __init__() = (empty!(posts); empty!(shown); running[] = false; bell[] = -1; clic
 
 "What the thread does. It ends when the desktop's bus goes away, and the next notification starts it again."
 work(::Ptr{Cvoid}) = begin
+  let_go_at_end!()
   try
     bus = open_bus()
     bus === nothing || try serve(bus) finally close_bus(bus) end

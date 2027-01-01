@@ -11,7 +11,7 @@
 # plays something, and ends when that's over. It isn't one of Julia's own
 # threads, since those are for the work of pages.
 
-@use "./dbus" Path Variant Refused signature open_bus close_bus bus_fd take_name! answer! signal!
+@use "./dbus" Path Variant Refused signature open_bus close_bus bus_fd take_name! answer! signal! let_go_at_end!
 @use "../app/facts" APP_NAME PROGRAM
 
 const NAME, OBJECT = "org.mpris.MediaPlayer2.$PROGRAM", "/org/mpris/MediaPlayer2"
@@ -30,6 +30,7 @@ __init__() = (now[] = nothing; running[] = false; bell[] = -1; nothing)
 
 "What the thread does, until Ladder plays nothing"
 work(::Ptr{Cvoid}) = begin
+  let_go_at_end!()
   try
     while true
       bus = open_bus()

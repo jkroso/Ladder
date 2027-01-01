@@ -20,7 +20,7 @@
 using Libdl
 
 export Path, Variant, Refused, open_bus, close_bus, with_bus, call, listen!, next_signal, bus_fd, has_owner, signature,
-       take_name!, drop_name!, answer!, signal!
+       take_name!, drop_name!, answer!, signal!, let_go_at_end!
 
 "The path of an object in another program"
 struct Path; text::String end
@@ -76,6 +76,9 @@ close_bus(bus::Ptr{Cvoid}) = begin
   @ccall $(fn(:dbus_connection_unref))(bus::Ptr{Cvoid})::Cvoid
   nothing
 end
+
+"Have Linux take back the memory of the thread that calls this once it ends. Nobody waits for a thread that talks to the desktop."
+let_go_at_end!() = @ccall pthread_detach(@ccall(pthread_self()::Culong)::Culong)::Cint
 
 "Do `f` with a bus, and close the bus. It's an error of the kind `Refused` when there's none."
 with_bus(f; system=false) = begin
