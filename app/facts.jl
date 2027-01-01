@@ -7,6 +7,8 @@ const ROOT = normpath(joinpath(@__DIR__, ".."))
 const APP_NAME = "Ladder"
 const PROGRAM = "ladder"
 const APP_ID = "com.jkroso.ladder"
+"Windows' number for the part of the app that it tells of a click on a notification: see system/windows_notices.jl"
+const CLICK_CLASS = "2f6c1d52-8a0e-4b7b-9d1f-6b3d1f0c7e41"
 const REPO = "jkroso/Ladder"
 const BUILT_HERE_KEY = "LadderBuiltHere"
 const MIN_MACOS = "12.0"

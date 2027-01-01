@@ -455,7 +455,8 @@ or in the Start menu.
 write_installer!(contents, name, program) = begin
   file, from = Sys.iswindows() ? ("Install.cmd", "install.cmd") : ("install.sh", "install.sh")
   file = joinpath(contents, file)
-  words = replace(read(joinpath(@__DIR__, from), String), "@NAME@" => name, "@PROGRAM@" => program)
+  words = replace(read(joinpath(@__DIR__, from), String), "@NAME@" => name, "@PROGRAM@" => program,
+                  "@ID@" => Facts.APP_ID, "@CLASS@" => Facts.CLICK_CLASS)
   write(file, Sys.iswindows() ? replace(words, "\r\n" => "\r\n", "\n" => "\r\n") : words)   # cmd.exe wants both ends of a line
   chmod(file, 0o755)
   nothing

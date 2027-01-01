@@ -13,10 +13,7 @@
 # registry has for the class, and tells it then.
 
 @use "./com" GUID guid IID_UNKNOWN @com ok check release! query factory activate start_com! wide wide_at with_hstring make_object
-@use "../app/facts" APP_ID APP_NAME ICON_FILE PROGRAM
-
-"Windows' number for the class of Ladder's object that it tells of a click"
-const CLASS = "2f6c1d52-8a0e-4b7b-9d1f-6b3d1f0c7e41"
+@use "../app/facts" APP_ID APP_NAME CLICK_CLASS ICON_FILE PROGRAM
 
 const MANAGER, MAKER = guid("50ac103f-d235-4598-bbef-98fe4d1a3ad4"), guid("04124b20-82c6-4229-b109-fd9ed4662b53")
 const DOCUMENT, DOCUMENT_IO = guid("f7f3a506-1e87-42d6-bcfb-b8c809fa5494"), guid("6cd0e74e-ee65-4489-9ebf-ca43e87ba637")
@@ -92,7 +89,7 @@ show them.
 start!() = lock(guard) do
   started[] && return notifier[] != C_NULL
   started[] = true
-  app, class = "Software\\Classes\\AppUserModelId\\$APP_ID", "{$CLASS}"
+  app, class = "Software\\Classes\\AppUserModelId\\$APP_ID", "{$CLICK_CLASS}"
   register!(app, "DisplayName", APP_NAME)
   isempty(icon()) || register!(app, "IconUri", icon())
   register!(app, "CustomActivator", class)
@@ -101,7 +98,7 @@ start!() = lock(guard) do
   teller[] = make_object([ON_CLICK], [@cfunction(told, Int32, (Ptr{Cvoid}, Ptr{UInt16}, Ptr{UInt16}, Ptr{Cvoid}, UInt32))])
   giver[] = make_object([MAKES_ONE], [@cfunction(give, Int32, (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{GUID}, Ptr{Ptr{Cvoid}})), @cfunction(stay, Int32, (Ptr{Cvoid}, Int32))])
   cookie = Ref{UInt32}(0)
-  check(@ccall gc_safe=true "ole32".CoRegisterClassObject(guid(CLASS)::Ref{GUID}, giver[]::Ptr{Cvoid}, 4::UInt32, 1::UInt32, cookie::Ref{UInt32})::Int32)
+  check(@ccall gc_safe=true "ole32".CoRegisterClassObject(guid(CLICK_CLASS)::Ref{GUID}, giver[]::Ptr{Cvoid}, 4::UInt32, 1::UInt32, cookie::Ref{UInt32})::Int32)
   manager = factory("Windows.UI.Notifications.ToastNotificationManager", MANAGER)
   manager == C_NULL && return false
   n = Ref{Ptr{Cvoid}}(C_NULL)

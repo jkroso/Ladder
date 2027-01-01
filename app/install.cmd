@@ -87,6 +87,9 @@ reg delete "%TYPES%\@NAME@.File" /f >nul 2>nul
 reg delete "%LISTED%" /f >nul 2>nul
 reg delete "HKCU\Software\@NAME@\Capabilities" /f >nul 2>nul
 reg delete "HKCU\Software\RegisteredApplications" /v "@NAME@" /f >nul 2>nul
+rem What @NAME@ told Windows of itself to show notifications
+reg delete "%TYPES%\AppUserModelId\@ID@" /f >nul 2>nul
+reg delete "%TYPES%\CLSID\{@CLASS@}" /f >nul 2>nul
 echo @NAME@ is gone. Your pages and settings are still there.
 rem This file goes too. The goto with no place ends the script, and the rest of its line still runs.
 (goto) 2>nul & rd /s /q "%APP%"
