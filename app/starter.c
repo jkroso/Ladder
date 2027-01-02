@@ -16,8 +16,45 @@
 
 extern int jl_load_repl(int argc, char *argv[]);
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+// Let Julia find the libraries that the app has with it. It looks in the folders that JULIA_DEPOT_PATH names, and a
+// person who uses Julia can have that set to a folder of their own. Then the app would end before its window opens. An
+// empty part, as in `/my/folder:`, stands for the folders beside the program, which are the app's own. So this adds one.
+// A JULIA_DEPOT_PATH with nothing in it means no folder at all, and the app runs as if it weren't set.
+static void own_folders(void) {
+#ifdef _WIN32
+  static wchar_t set[32768];   // the longest that Windows has
+  DWORD n = GetEnvironmentVariableW(L"JULIA_DEPOT_PATH", set, 32766);
+  if (n >= 32766) return;
+  if (n == 0) {
+    SetEnvironmentVariableW(L"JULIA_DEPOT_PATH", NULL);
+    return;
+  }
+  if (set[0] == L';' || set[n - 1] == L';' || wcsstr(set, L";;")) return;
+  wcscat(set, L";");
+  SetEnvironmentVariableW(L"JULIA_DEPOT_PATH", set);
+#else
+  const char *set = getenv("JULIA_DEPOT_PATH");
+  if (!set) return;
+  size_t n = strlen(set);
+  if (n == 0) {
+    unsetenv("JULIA_DEPOT_PATH");
+    return;
+  }
+  if (set[0] == ':' || set[n - 1] == ':' || strstr(set, "::")) return;
+  char *more = malloc(n + 2);
+  snprintf(more, n + 2, "%s:", set);
+  setenv("JULIA_DEPOT_PATH", more, 1);
+  free(more);
+#endif
+}
+
 // Start Julia with the image at `image`, and give the app all that this program was given
 static int start(int argc, char *argv[], char *image) {
+  own_folders();
   char **args = calloc(argc + 8, sizeof(char *));
   int n = 0;
   args[n++] = argv[0];
@@ -40,7 +77,6 @@ static int start(int argc, char *argv[], char *image) {
 }
 
 #ifdef _WIN32
-#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 

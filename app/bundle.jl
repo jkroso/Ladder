@@ -703,6 +703,7 @@ Each of those gets an empty folder of the name it looks for.
 """
 self_test(contents, executable) = begin
   depot = joinpath(contents, "share", "julia")
+  elsewhere = mktempdir()   # a person who uses Julia can have JULIA_DEPOT_PATH name their own folder: see `own_folders` in starter.c
   sandbox = if Sys.isapple()
     # The app can still look at Ladder's folders, since it sits inside one, but it
     # can't read what's in them, or in a copy of UI.jl beside Ladder
@@ -717,10 +718,10 @@ self_test(contents, executable) = begin
     output, errors = IOBuffer(), IOBuffer()
     cmd = if Sys.isapple()
       addenv(`sandbox-exec -p $sandbox $executable --self-test --libraries`,
-             "JULIA_DEPOT_PATH" => depot, "KIP_DIR" => nothing, "KIP_FROZEN" => nothing)
+             "JULIA_DEPOT_PATH" => elsewhere, "KIP_DIR" => nothing, "KIP_FROZEN" => nothing)
     else
       addenv(`$executable --self-test --libraries`,
-             "JULIA_DEPOT_PATH" => depot,
+             "JULIA_DEPOT_PATH" => elsewhere,
              "KIP_DIR" => nothing, "KIP_FROZEN" => nothing,
              "LADDER_JSC_DLL" => nothing, "LADDER_JSC_DIR" => nothing,
              "LADDER_PDFIUM" => nothing, "UI_FFMPEG" => nothing, "APP_FFMPEG" => nothing)   # the app finds its own
@@ -732,11 +733,10 @@ self_test(contents, executable) = begin
       return Set(realpath(l) for l in lines[2:end] if ispath(l))
     end
     problem = String(take!(errors))
-    # The error quotes the name and path, with backslashes before the quotes (or doubled on Windows)
-    m = match(r"Artifact \W*(\w+)\W* was not found by looking in the path \W*((?:[A-Za-z]:|/)[^\"'\r\n]+)", problem)
+    # The error quotes the name, with a backslash before each quote, and lists the folders where it looked
+    m = match(r"Artifact \W*(\w+)\W* was not found by looking in the path.*?artifacts\W+([0-9a-f]{40})"s, problem)
     m === nothing && error("The self-test failed:\n", first(problem, 2000))
-    missing_dir = replace(rstrip(String(m[2]), ('\\', '"', '\'')), "\\\\" => "\\")
-    mkpath(missing_dir)
+    mkpath(joinpath(depot, "artifacts", m[2]))
     println("Gave ", m[1], " an empty folder. The app doesn't use it.")
   end
   error("The self-test kept finding missing folders")
