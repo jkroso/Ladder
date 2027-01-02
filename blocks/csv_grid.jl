@@ -175,10 +175,11 @@ sheet_view(v, e, note) = begin
                 Row(Alignment.Start, corner, Stack(fixed(wide), height(HEAD_H), Alignment.Start,
                     across(Stack(fixed(room), height(HEAD_H), Alignment.Start, heads, [edge(c) for c in shows]..., over_heads...)),
                     (more_columns(s, 1) ? (shift(1),) : ())...)))
-  totals = Row(fixed(room), height(FOOT_H), Alignment.Start, background(colours.float), line[:top],
-               [sheet_part!(() -> SheetTotal(of=v, column=c), v, (:total, c)) for c in shows]...)
+  # The totals are made only where they show: each one reads every row of the table, which a database reads one at a time
+  totals() = Row(fixed(room), height(FOOT_H), Alignment.Start, background(colours.float), line[:top],
+                 [sheet_part!(() -> SheetTotal(of=v, column=c), v, (:total, c)) for c in shows]...)
   feet_row = feet == 0px ? () : (Box(Alignment.Start, offset_y=s.foot, Row(Alignment.Start,
-    Box(fixed(s.gutter), height(FOOT_H), background(colours.float), line[:top], line[:right]), across(totals))),)
+    Box(fixed(s.gutter), height(FOOT_H), background(colours.float), line[:top], line[:right]), across(totals()))),)
   frame = sheet_part!(() -> SheetFrame(of=v), v, :frame)
   frame.wide = e.width
   frame.inside = Stack(fixed(inside), Alignment.Start, Row(Alignment.Start, numbers, across(table)), feet_row..., Box(Alignment.Start, offset_y=stick, tops))

@@ -479,6 +479,8 @@ end
   found() = (t = time(); while v.table.seeking !== nothing && time() - t < 60; sleep(0.05); frames(1); end; v.table)
   s = found()
   @test length(s.found) == 400_000 && occursin("400,000 rows", e.buf.about)
+  # The row of totals doesn't show under a database's table, so no frame reads each row for it
+  @test length(f.kept) <= 5000 && !haskey(s.parts, (:total, 4))
   # The key column is as wide as its biggest number
   @test s.natural[1] >= K.measure(K.cell_face(), "400000")
   # The order and the values that show cover the whole table, not the rows that were read
