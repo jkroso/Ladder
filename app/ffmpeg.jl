@@ -97,9 +97,20 @@ gather(to, licences) = begin
   to
 end
 
-"Have a Linux library look for the others beside it, and then where the app has Julia's own. What only a debugger reads goes, which is a tenth of it all."
+"""
+Have a Linux library or program look for the others beside it, and then where
+the app has Julia's own. What only a debugger reads goes, which is a tenth of
+it all. `strip` warns when it breaks a file whose parts `patchelf` has moved
+before, as the package's programs for Intel are: they don't start after it. So
+a file that it says anything about stays as it was.
+"""
 pack!(file) = begin
-  Sys.which("strip") === nothing || run(`strip --strip-unneeded $file`)
+  if Sys.which("strip") !== nothing
+    less, said = file * ".less", IOBuffer()
+    ok = success(pipeline(`strip --strip-unneeded -o $less $file`, stdout=said, stderr=said))
+    ok && position(said) == 0 && filesize(less) < filesize(file) && write(file, read(less))
+    rm(less, force=true)
+  end
   run(`patchelf --set-rpath $("\$ORIGIN:\$ORIGIN/../../lib/julia") $file`)
 end
 
