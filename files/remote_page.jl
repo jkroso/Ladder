@@ -207,7 +207,7 @@ web_address(path::AbstractString) = begin
   from = isfile(path) ? copied_from(path) : ""
   isempty(from) || return from
   # A file that has lost its mark, or a folder: its place in the folder says its address
-  parts = given_name.(split(slashed(relpath(path, browser_folder())), '/'))
+  parts = web_name.(split(slashed(relpath(path, browser_folder())), '/'))
   rest = join(parts[2:end], '/')
   isdir(path) ? (rest = isempty(rest) ? "" : rest * "/") : (rest = replace(rest, r"(^|/)index\.(md|html)$" => s"\1"))
   "https://" * parts[1] * "/" * replace(rest, '%' => "%25", ' ' => "%20", '#' => "%23", '?' => "%3F")

@@ -1,7 +1,7 @@
 # Tests for the paths of files. Run them with `julia --project=. test/paths_test.jl`.
 
 @use Test: @test, @testset
-@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme kept_name given_name on_computer windows_name name_of_windows
+@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme kept_name web_name on_computer windows_name name_of_windows
 
 at(names...) = joinpath(homedir(), names...)
 
@@ -43,7 +43,7 @@ end
                         "a/b" => "a%2Fb", "trail." => "trail%2E", "a b " => "a b%20", "con.md" => "%63on.md", "COM1" => "%43OM1", "50%25" => "50%2525",
                         "plan.md" => "plan.md", "100% é.md" => "100% é.md", "console.md" => "console.md", "a\nb" => "a%0Ab")
     @test windows_name(name) == there && name_of_windows(there) == name
-    @test kept_name(name) == (Sys.iswindows() ? there : name) && given_name(kept_name(name)) == name
+    @test kept_name(name) == (Sys.iswindows() ? there : name) && web_name(kept_name(name)) == name
   end
 end
 
