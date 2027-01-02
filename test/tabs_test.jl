@@ -1143,15 +1143,15 @@ end
   said(name) = texts(tab(e, name).firstchild)
   hold!(held) = (w.keys |= held; onkey(w, KeyPress{HOLD_CMD}(0, w)); frames(w))
   # They show as soon as ⌘ goes down, with no wait
-  hold!(cmd)
-  @test "⌘1" in said("a.md") && "⌘2" in said("b.md") && "⌘3" in said("c.md")
+  hold!(HOLD_CMD)
+  @test all(((k, name),) -> K.key_tip("⌘$k") in said(name), enumerate(("a.md", "b.md", "c.md")))
   shot(w, "tab-keys.png")
   # They go when ⌘ comes up
-  w.keys ⊻= cmd; frames(w)
-  @test !any(n -> any(startswith("⌘"), said(n)), ("a.md", "b.md", "c.md"))
+  w.keys ⊻= HOLD_CMD; frames(w)
+  @test !any(((k, name),) -> K.key_tip("⌘$k") in said(name), enumerate(("a.md", "b.md", "c.md")))
   # ⌘ with another key held shows none
-  hold!(cmd | Keys.shft)
-  @test !("⌘1" in said("a.md"))
-  w.keys ⊻= cmd | Keys.shft; frames(w)
+  hold!(HOLD_CMD | Keys.shft)
+  @test !(K.key_tip("⌘1") in said("a.md"))
+  w.keys ⊻= HOLD_CMD | Keys.shft; frames(w)
   close(w)
 end
