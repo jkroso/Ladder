@@ -156,7 +156,7 @@ note_picture!(e, path::AbstractString) = begin
   pages = state_of(top, PagePictures).files
   length(pages) > 200 && !haskey(pages, top.buf.path) && empty!(pages)
   files = get!(valtype(pages), pages, top.buf.path)
-  haskey(files, path) || (files[path] = (mtime(path), WeakRef(e)))
+  haskey(files, path) || (files[path] = (mtime(stat_of(path)), WeakRef(e)))
   nothing
 end
 
@@ -171,7 +171,7 @@ picture_files_changed!(e) = begin
   redraw_in!(e, PICTURE_LOOKS[2])
   0 <= time() - s.looked < PICTURE_LOOKS[1] && return false
   s.looked = time()
-  changed = [path for (path, (at, _)) in files if mtime(path) != at]
+  changed = [path for (path, (at, _)) in files if mtime(stat_of(path)) != at]
   isempty(changed) && return false
   for path in changed
     shower = files[path][2].value
