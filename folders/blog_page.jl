@@ -48,7 +48,7 @@
 @use "../markdown" words after_matter
 @use "../blocks/sheet" parts
 @use "../dates" => DatesRead
-@use "../programs" unix_shell PATH_MARK
+@use "../programs" unix_shell end_program PATH_MARK
 @use "../files/remote" => Remote
 @use "./git" => Git
 @use "./blog" => Blogs
@@ -382,7 +382,7 @@ script_step!(job::Publishing) = begin
   p, out = job.push
   if process_running(p)
     time() - job.since > SCRIPT_LIMIT || return nothing
-    kill(p)
+    end_program(p)
     return "Your script $(Blogs.SCRIPT) didn't finish in $(round(Int, SCRIPT_LIMIT / 60)) minutes, so Ladder stopped it."
   end
   wait(p)   # the last of what the script printed can still be on its way
@@ -417,7 +417,7 @@ send_step!(job::Publishing) = begin
   p, out = job.push
   if process_running(p)
     time() - job.since > PUSH_LIMIT || return nothing
-    kill(p)
+    end_program(p)
     return wrote * " git didn't finish sending it in $(round(Int, PUSH_LIMIT)) seconds, so the site on the web is as it was."
   end
   Git.forget!()

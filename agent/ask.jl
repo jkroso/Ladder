@@ -36,6 +36,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of focus handled draw rect popup! close_popup! show_tooltip! ishovered cursor redraw_in! placed! popups popup_at Icon stop!
 @use "../dates" time_text
 @use "../markdown" Kind classify
+@use "../programs" end_program
 @use "./waiters" => Agent
 @use "./for_agents" on_main
 @use "../blocks/changes" => Diffs
@@ -1745,7 +1746,7 @@ add_command!(stop_agent!, title="Stop the agent that's working now. What it chan
 "Stop each agent of `found`, which are working in the window of `e`, as `stop_agent!` does"
 stop_agents!(e, found) = begin
   for a in found
-    a.process === nothing || process_exited(a.process) || kill(a.process)
+    a.process === nothing || process_exited(a.process) || end_program(a.process)
     a.session === nothing || stop!(a.session)
     a.stopped = true
   end

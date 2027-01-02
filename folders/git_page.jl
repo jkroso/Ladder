@@ -28,6 +28,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe reuse! window_of focus handled draw ui rect clipboard! popup! close_popup! ishovered cursor redraw_in! placed! popups with_clip Icon drag_window! TextInput click_starts! click_ends!
 @use "../dates" time_text
 @use "../markdown" words
+@use "../programs" end_program
 @use "../code/highlight" tokens line_opens
 @use "../blocks/sheet" parts shown
 @use "../blocks/spreadsheet" moved
@@ -323,7 +324,7 @@ git_run_tick!(e) = isempty(GIT_RUNS) ? nothing : for (root, r) in collect(GIT_RU
     redraw_in!(e, 0.1)
     continue
   end
-  process_running(p) && kill(p)
+  end_program(p)
   wait(p)   # the last of what git printed can still be on its way
   said = String(take!(out))
   # A merge or a rebase that stopped at lines that both branches change goes back to where it started

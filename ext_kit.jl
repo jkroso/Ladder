@@ -18,7 +18,7 @@
 @use "github.com/jkroso/MiniFB.jl/skia" sk_color measure_text
 @use "github.com/jkroso/UI.jl" px skia_font image_source forget_image!
 @use "./file_panel" ask_path
-@use "./programs" find_program PATH_MARK
+@use "./programs" find_program end_program PATH_MARK
 @use "github.com/jkroso/UI.jl/Interface/Web/svg" => WebSvg
 @use Skia
 @use SHA: sha256
@@ -307,7 +307,7 @@ end
 close_worker_proc!(proc) = begin
   proc === nothing && return nothing
   try close(proc.in) catch end
-  try process_running(proc) && kill(proc) catch end
+  try end_program(proc) catch end
   try close(proc) catch end
   nothing
 end

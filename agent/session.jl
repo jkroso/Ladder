@@ -17,6 +17,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe draw scene popups window_tool draw_tool draw_tool_under redraw_in! window_of save_png stop!
 @use "./for_agents" => Offer
 @use "./for_agents" on_main
+@use "../programs" end_program
 @use "./repl" => Repls
 @use "github.com/jkroso/UI.jl/Interface/draw" _soon
 @use "github.com/jkroso/UI.jl/Interface/Web/jsc" => JSC
@@ -319,7 +320,7 @@ end
 "End each program of an agent that Ladder started and that still runs: Ladder is ending"
 end_programs!() = lock(PROGRAMS_LOCK) do
   for p in PROGRAMS
-    process_running(p) && try kill(p) catch end
+    try end_program(p) catch end
   end
   empty!(PROGRAMS)
   nothing
@@ -522,7 +523,7 @@ stop!(s::AgentSession) = begin
     # The turn's program ends, and with it what you said after. The session's name stays, so your next words go on from here.
     s.stopped = true
     empty!(s.queue)
-    running(s) && try kill(s.process) catch end
+    running(s) && try end_program(s.process) catch end
   elseif speaks_acp(s)
     acp_stop!(s)
   else
@@ -634,7 +635,7 @@ close!(s::AgentSession) = begin
   empty!(s.helpers)
   s.to === nothing || try close(s.to) catch end
   s.repl === nothing || Repls.close!(s.repl)
-  running(s) && try kill(s.process) catch end
+  running(s) && try end_program(s.process) catch end
   s
 end
 
@@ -2618,7 +2619,7 @@ codex_ask(s::AgentSession, dir) = begin
     return (nothing, e isa ErrorException ? e.msg : sprint(showerror, e))
   end
   late = Ref(false)
-  limit = Timer(_ -> process_running(program) && (late[] = true; kill(program)), CODEX_WAIT)
+  limit = Timer(_ -> process_running(program) && (late[] = true; end_program(program)), CODEX_WAIT)
   answer = nothing
   try
     for o in (Dict("id" => "ladder-1", "method" => "initialize", "params" => Dict("clientInfo" => Dict("name" => "ladder", "title" => "Ladder", "version" => "1"))),
