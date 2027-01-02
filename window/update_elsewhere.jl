@@ -180,7 +180,7 @@ new="$dir/staged"
 finish() { [ -n "$again" ] && { cd "$HOME" || cd /; "$app/bin/$program" >/dev/null 2>&1 & }; exit "$1"; }
 n=0
 while kill -0 "$pid" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
-{ [ -d "$app" ] && [ -f "$dir/ready" ] && [ -x "$new/bin/$program" ]; } || finish 1
+{ [ -d "$app" ] && [ -f "$dir/ready" ] && [ -f "$new/bin/$program" ]; } || finish 1   # not -x: no program may run from some home folders
 for p in /proc/[0-9]*; do
   case "$(readlink "$p/exe" 2>/dev/null)" in "$app"/*) finish 1;; esac
 done
