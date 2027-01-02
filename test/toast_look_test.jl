@@ -62,6 +62,17 @@ try
     K.untoast!(:pushed)
   end
 
+  @testset "the button of a toast is level with its title and its ×" begin
+    K.news!(:filed, "Archived", "Your Google Play Order Receipt from Dec 29, 2026"; lasts=Inf, in_window=e, button="Undo" => identity)
+    card = show!()
+    title, button, x = texts(card)[1], rect(t.buttons[:filed]), cross(:filed)
+    @test abs(middle_y(button) - middle_y(x)) < 0.5 && abs(caps_middle(title) - middle_y(button)) < 0.5
+    @test button.left > title.left + title.width && button.left + button.width < x.left
+    @test [r.from.content for r in texts(card)] == ["Archived", "Undo", "Your Google Play Order Receipt from Dec 29, 2026"]
+    shot("news toast with a button.png")
+    K.untoast!(:filed)
+  end
+
   @testset "the title of a toast of an error is level with its ×" begin
     K.toast!(:failed, "The startup page failed", "UndefVarError: `x` not defined"; in_window=e)
     card = show!()

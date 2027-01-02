@@ -2,7 +2,7 @@
 
 @use "github.com/jkroso/Prospects.jl" @def
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
-@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! Icon
+@use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font skia_cap_height SemanticUI WrapMode describe window_of handled popup! close_popup! ishovered cursor redraw_in! click_starts! click_ends! Icon
 @use "../markdown" words
 @use "../agent/waiters" => Agent
 @use "./update" => Update
@@ -19,7 +19,7 @@
 @use "../app/facts" => Facts
 @use "../app/crash" leave
 
-export TOASTS, TOAST_SHADE, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGHT, TOAST_WARN_DARK, TOAST_LINES, TOAST_W, ToastClose, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
+export TOASTS, TOAST_SHADE, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGHT, TOAST_WARN_DARK, TOAST_LINES, TOAST_W, ToastClose, ToastButton, ToastAction, ToastCard, Toasts, NEWS_W, NEWS_LASTS,
        toast_kind, news_card, error_card, toasts_in, shows_in, clear_toasts!, said_result, unsay_result!, toasts_moved!,
        open_editor, toast_colours, toast_lines, toasts_tick!, save_or_say!
 
@@ -52,6 +52,9 @@ export TOASTS, TOAST_SHADE, TOAST_DARK, TOAST_EDGE, TOAST_LIGHT, TOAST_WARN_LIGH
 # toast of news that a page made while its tab didn't show waits for the tab:
 # its seconds start when it first shows, so the end of work that took long
 # isn't missed.
+#
+# A toast can have a button at the left of its ×, like the Undo of one that
+# says what a key did. A click on it closes the toast and does the button's work.
 
 """
 The toasts that the windows show, the oldest first: what each is about
@@ -60,10 +63,11 @@ to say (`words`), whether it's an `:error`, a `:warning` or `:news`, when it goe
 in seconds, or Inf for never or while it waits for its tab to show (`until`),
 the editor of the only window that shows it, or nothing when every window
 does (`in_window`), the path of the page whose tab it shows in, or "" for
-every tab (`from`), and how many seconds it stays once it shows (`lasts`)
+every tab (`from`), how many seconds it stays once it shows (`lasts`), and
+its button, as what it says => what it does, or nothing (`button`)
 """
-const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window, :from, :lasts),
-                          Tuple{Any,String,String,Symbol,Float64,Any,String,Float64}}[]
+const TOASTS = NamedTuple{(:key, :title, :words, :kind, :until, :in_window, :from, :lasts, :button),
+                          Tuple{Any,String,String,Symbol,Float64,Any,String,Float64,Union{Nothing,Pair{String,Any}}}}[]
 
 "How wide a toast is: wider than Centient's, which are 360px, so that a line of code that Julia quotes fits"
 const TOAST_W = 480px
@@ -101,13 +105,16 @@ end of work that took long, gives its part. A toast that came from no page
 shows in every tab. It takes the place of the toast about the same `key` that
 shows with it: in the same windows, and in the same tab or in every tab. A toast of the `kind` :error or :warning stays until it's
 closed. One of the kind :news goes by itself `lasts` seconds after it first
-shows: Inf keeps it, for news of something that hasn't ended.
+shows: Inf keeps it, for news of something that hasn't ended. `button` gives
+the toast a button, like `"Undo" => undo!`. A click on it closes the toast and
+calls the function with the editor of the window that was clicked.
 """
 toast!(key, title::AbstractString, words::AbstractString; kind::Symbol=:error, lasts::Real=kind == :news ? NEWS_LASTS : Inf,
-       in_window=nothing, from=page_of(in_window)) = begin
+       in_window=nothing, from=page_of(in_window), button::Union{Nothing,Pair}=nothing) = begin
   from = from_page(from, in_window)
   filter!(it -> !(it.key == key && it.in_window === in_window && (it.from == from || isempty(it.from) || isempty(from))), TOASTS)
-  it = (key=key, title=String(title), words=String(words), kind=kind, until=Inf, in_window=in_window, from=from, lasts=Float64(lasts))
+  it = (key=key, title=String(title), words=String(words), kind=kind, until=Inf, in_window=in_window, from=from, lasts=Float64(lasts),
+        button=button === nothing ? nothing : Pair{String,Any}(button...))
   push!(TOASTS, seen_now(it) ? started(it) : it)
   foreach(e -> redraw_in!(e, 0), editors)
   nothing
@@ -136,8 +143,8 @@ NO_PANEL[] = w -> toast!(:no_panel, "Ladder can't ask you here",
 
 "Show a toast of news in each window, or only in the window of `in_window`: see `toast!`"
 news!(key, title::AbstractString, words::AbstractString=""; lasts::Real=NEWS_LASTS, in_window=nothing,
-      from=page_of(in_window)) =
-  toast!(key, title, words; kind=:news, lasts=lasts, in_window=in_window, from=from)
+      from=page_of(in_window), button=nothing) =
+  toast!(key, title, words; kind=:news, lasts=lasts, in_window=in_window, from=from, button=button)
 
 """
 The path of the page that the editor `e` has: the one that its window shows,
@@ -253,6 +260,7 @@ const TOAST_SHADE = shadow(0, 1, 4, RGBA(0, 0, 0, 0.22))
 "The toasts of a window: a single card, a collapsed deck when several are active, or an expanded scrollable list"
 @def mutable struct Toasts <: SemanticUI
   closes::Dict{Any,Any} = Dict{Any,Any}()   # the × of each toast, by its key
+  buttons::Dict{Any,Any} = Dict{Any,Any}()  # the button of each toast that has one, by its key
   cards::Dict{Any,Any} = Dict{Any,Any}()    # the card of each toast, by its key
   actions::Dict{Any,Any} = Dict{Any,Any}()  # expand / collapse / clear buttons
   expanded::Bool = false
@@ -262,6 +270,13 @@ end
 "The × of the toast about `key`, which closes it"
 @def mutable struct ToastClose <: SemanticUI
   key::Any = nothing
+end
+
+"The button of the toast about `key`, which says `words`. A click on it closes the toast and calls `act` with the window's editor."
+@def mutable struct ToastButton <: SemanticUI
+  key::Any = nothing
+  words::String = ""
+  act::Any = nothing
 end
 
 "The card of the toast about `key`, which looks like `look`. In a deck, a click on it spreads the deck out."
@@ -378,6 +393,7 @@ describe(t::Toasts) = begin
   e = editor(t)
   shown = toasts_in(e)
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.closes)
+  filter!(((key, _),) -> any(it -> it.key == key && it.button !== nothing, shown), t.buttons)
   filter!(((key, _),) -> any(it -> it.key == key, shown), t.cards)
   n = length(shown)
 
@@ -385,9 +401,11 @@ describe(t::Toasts) = begin
     x = get!(() -> own!(t, ToastClose(key=it.key)), t.closes, it.key)
     # The count of the toasts under the front one spreads them out
     badge = extra > 0 ? toast_action!(t, :more, _ -> stack_badge(extra, it.kind)) : nothing
+    button = it.button === nothing ? nothing : get!(() -> own!(t, ToastButton(key=it.key)), t.buttons, it.key)
+    button === nothing || ((button.words, button.act) = it.button)
     c = get!(() -> own!(t, ToastCard(of=t, key=it.key)), t.cards, it.key)
     shade = n > 1 && t.expanded ? TOAST_SHADE : lifted
-    c.look = it.kind == :news ? news_card(it, x; badge=badge, shade=shade) : error_card(it, x; badge=badge, shade=shade)
+    c.look = (it.kind == :news ? news_card : error_card)(it, x; badge=badge, button=button, shade=shade)
     c
   end
 
@@ -429,43 +447,44 @@ end
 
 """
 The card of the toast `it` of something that went wrong, or may have, in the
-colours of its kind: red for an error, amber for a warning. It has its × `x`, and
-the `badge` that counts the toasts under it in a deck, if it has one. `shade` is
-its shadow. Its title wraps, so a long one makes the card taller and not
+colours of its kind: red for an error, amber for a warning. It has its × `x`,
+the `badge` that counts the toasts under it in a deck, if it has one, and its
+`button`, if it has one. `shade` is its shadow. Its title wraps, so a long one makes the card taller and not
 wider. What went wrong is under it, in the font of code.
 """
-error_card(it, x; badge=nothing, shade=lifted) = begin
+error_card(it, x; badge=nothing, button=nothing, shade=lifted) = begin
   c = toast_colours(it.kind)
   face = Face(codefont(), codestyle(), 12px, c.ink, false)
   room = floor(Int, num(TOAST_W - 24px) / num(measure(face, "0")))   # how many characters of code fit across the toast
   lines = [Box(width(grow=grow), Alignment.Start, Text(line, size=12px, family=codefont(), subfamily=codestyle(), color=c.ink,
                                                        wrap=wraps ? WrapMode.words : WrapMode.none))
            for (line, wraps) in toast_lines(it.words, room)]
-  badge = badge === nothing ? () : (badge,)
+  extras = filter(!isnothing, (badge, button))
   Box(width(TOAST_W), padding(14px, 12px, 12px, 12px), radius(12px), border(1px, :solid, c.line), background(c.bg), shade,
     Column(width(grow=grow), Alignment.Start, child_gap=6px,
       # A Box of its own keeps the title from taking half of the row
       Row(width(grow=grow), Alignment.Start, child_gap=8px,
-        by_close(omni_label(it.title, 15, c.ink, weight="SemiBold", wrap=WrapMode.words)), badge..., x),
+        by_close(omni_label(it.title, 15, c.ink, weight="SemiBold", wrap=WrapMode.words)), extras..., x),
       # A line of code that's too long for the toast goes past its right edge, out of sight
       (isempty(strip(it.words)) ? () : (Box(width(grow=grow), Alignment.Start, clip_x=true, Column(width(grow=grow), Alignment.Start, child_gap=6px, lines...)),))...))
 end
 
 """
-The card of the toast of news `it`, with its × `x` and its `badge`, as
+The card of the toast of news `it`, with its × `x`, its `badge` and its `button`, as
 `error_card`'s: its title, and what more it says under it. News with no
 title has its words in the title's place, in the title's colour, so a
 sentence goes over as many lines as it needs.
 """
-news_card(it, x; badge=nothing, shade=lifted) = begin
+news_card(it, x; badge=nothing, button=nothing, shade=lifted) = begin
   c = toast_colours(:news)
   says(words, colour) = Box(width(grow=grow), Alignment.Start, Text(words, size=13px, family=SANS, color=colour, wrap=WrapMode.words))
   top = by_close(isempty(it.title) ? Text(it.words, size=14px, family=SANS, color=c.ink, wrap=WrapMode.words) :
                                      omni_label(it.title, 14, c.ink, weight="SemiBold", wrap=WrapMode.words))
-  badge = badge === nothing ? () : (badge,)
+  extras = filter(!isnothing, (badge, button))
   Box(width(NEWS_W), padding(NEWS_PAD...), radius(12px), border(1px, :solid, c.line), background(c.bg), shade,
-    Column(width(grow=grow), Alignment.Start, child_gap=4px,
-      Row(width(grow=grow), Alignment.Start, child_gap=8px, top, badge..., x),
+    # The edge of a button reaches lower than the title does
+    Column(width(grow=grow), Alignment.Start, child_gap=button === nothing ? 4px : 8px,
+      Row(width(grow=grow), Alignment.Start, child_gap=8px, top, extras..., x),
       (isempty(it.title) || isempty(it.words) ? () : (says(it.words, c.dim),))...))
 end
 
@@ -483,6 +502,19 @@ describe(x::ToastClose) = (c = toast_colours(toast_kind(x.key, editor(x)));
 cursor(::ToastClose) = :hand
 onmouse(::ToastClose, ::MouseMove) = handled
 onkey(x::ToastClose, ::KeyPress{Keys.mouse_left}) = (close_shown!(editor(x), x.key); handled)
+
+# It's as tall as the ×, so the two are level
+describe(b::ToastButton) = (c = toast_colours(toast_kind(b.key, editor(b)));
+  Box(height(CLOSE_W), padding(9px, 0px), radius(CLOSE_W / 2), Alignment.Center, name="Button",
+      border(1px, :solid, c.line), background(ishovered(b) ? c.hover : clear),
+    Text(b.words, size=12px, family=SANS, subfamily="Medium", color=c.ink, wrap=WrapMode.none)))
+cursor(::ToastButton) = :hand
+onmouse(::ToastButton, ::MouseMove) = handled
+onkey(b::ToastButton, ev::KeyPress{Keys.mouse_left}) = (click_starts!(b, ev); handled)
+# The toast closes first, so that its button can show another about the same. The button can be of
+# an extension that loaded after the window opened.
+onkey(b::ToastButton, ev::KeyRelease{Keys.mouse_left}) =
+  click_ends!(() -> (e = editor(b); close_shown!(e, b.key); Base.invokelatest(b.act, e)), b, ev)
 
 """
 Show the toasts at the bottom right of the window of `e` that are for the tab

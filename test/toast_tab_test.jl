@@ -241,3 +241,33 @@ end
     empty!(K.TOASTS)
   end
 end
+
+@testset "the button of a toast closes it, and does its work once in the window that was clicked" begin
+  empty!(K.TOASTS)
+  e, w, a, b = two_tabs()
+  button(key) = K.node!(K.Toasts, e, :toasts).buttons[key]
+  try
+    did = Any[]
+    K.news!(:filed, "Archived", "Lunch?", in_window=e, button="Undo" => o -> push!(did, (o, length(K.TOASTS))))
+    frames(w)
+    @test toasts_show(w) && cursor(button(:filed)) == :hand
+    click(w, middle(rect(button(:filed))))
+    # The toast had gone when the work started, so the work can show another
+    @test did == [(e, 0)] && !toasts_show(w)
+    # In a deck of toasts, a click on the front one's button spreads no deck out
+    K.news!(:other, "Pushed", "main", in_window=e, lasts=Inf)
+    K.news!(:filed, "Archived", "Lunch?", in_window=e, button="Undo" => o -> push!(did, :again))
+    frames(w)
+    click(w, middle(rect(button(:filed))))
+    @test did[2:end] == [:again] && titles(e) == ["Pushed"] && !K.node!(K.Toasts, e, :toasts).expanded
+    # A toast that takes the place of one with a button has only its own
+    K.news!(:filed, "Archived", "Lunch?", in_window=e, button="Undo" => identity)
+    frames(w)
+    K.news!(:filed, "Deleted for good", "Lunch?", in_window=e)
+    frames(w)
+    @test !haskey(K.node!(K.Toasts, e, :toasts).buttons, :filed)
+  finally
+    close(w)
+    empty!(K.TOASTS)
+  end
+end
