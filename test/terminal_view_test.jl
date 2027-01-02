@@ -105,7 +105,8 @@ end
   key(Keys.up)
   key(Keys.left, Keys.opt)
   key(Keys.escape)   # Esc is the shell's too: the terminal keeps the keyboard
-  ok = until(() -> occursin("^[[A^[b^[", words()))
+  # A word to the left: ⌥← on a Mac, and Ctrl+← elsewhere
+  ok = until(() -> occursin(Sys.isapple() ? "^[[A^[b^[" : "^[[A^[[1;5D^[", words()))
   @test ok
   @test w.focus === v
   key(Keys.c, Keys.ctrl)

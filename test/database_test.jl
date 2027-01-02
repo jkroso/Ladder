@@ -442,6 +442,10 @@ end
     @test haskey(p.rows, key)
   end
   # A click on a link shows the table that it points at, and that table's panel says what points at it
+  for _ in 1:100   # the panel slides in from the right edge of the window
+    K.num(rect(p).left + rect(p).width) <= K.num(w.size[1]) && break
+    sleep(0.02); frames(1)
+  end
   click(p.rows[(:link, "items", 1)]); frames(2)
   @test K.chosen_table(store) == "makers"
   frames(2)

@@ -60,7 +60,8 @@ right(e, w; most=40, hair=4) = begin
   frame(w)
   bytes(p) = reinterpret(NTuple{4,UInt8}, reinterpret(UInt32, p))
   apart = [maximum(abs.(Int.(bytes(shown[i])) .- Int.(bytes(fresh[i])))) for i in eachindex(shown) if shown[i] != fresh[i]]
-  isempty(apart) || (length(apart) <= most && maximum(apart) <= hair)
+  # Skia can round a colour one step up or down where the edge of what's drawn again is in another place
+  isempty(apart) || maximum(apart) <= 1 || (length(apart) <= most && maximum(apart) <= hair)
 end
 
 at_words(e, line, col) = begin

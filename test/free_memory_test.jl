@@ -148,14 +148,14 @@ end
 end
 
 Sys.islinux() && @testset "what the C library keeps goes back to Linux" begin
-  # Many pieces that are too small to come from the system one by one, with one that stays after them
+  # Many pieces that are too small to come from the system one by one. A few among them stay, or the library gives all of them back itself
   pieces = [Libc.malloc(60_000) for _ in 1:2000]
   foreach(p -> unsafe_store!(Ptr{UInt8}(p), 1), pieces)
   foreach(p -> ccall(:memset, Ptr{Cvoid}, (Ptr{Cvoid}, Cint, Csize_t), p, 1, 60_000), pieces)
-  last = Libc.malloc(60_000)
-  foreach(Libc.free, pieces)
+  stay = pieces[[1:100:end; end]]
+  foreach(Libc.free, setdiff(pieces, stay))
   @test K.give_back!() > 50_000_000
-  Libc.free(last)
+  foreach(Libc.free, stay)
 end
 
 @testset "the memory goes back a moment after the last of several tabs closes" begin

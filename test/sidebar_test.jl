@@ -199,6 +199,7 @@ trail(path) = only(n for n in values(e.nodes) if n isa K.TrailName && n.path == 
   # ⌘-click on a folder in the sidebar's breadcrumb opens it in a new tab without replacing the current tab
   K.close_tab!(e, dir); frames()
   @test tabbed() == ["b.md", "inner"]
+  sleep(0.6)   # so that it isn't the second press of a double click
   click(trail(dir), Keys.cmd)
   @test e.buf.path == dir && tabbed() == ["b.md", "inner", basename(dir)]
   K.go_folder!(e, dir); frames()

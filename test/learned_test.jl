@@ -67,7 +67,7 @@ end
   code = """
   import SHA, TOML; const EXT_CACHE_LOCK = ReentrantLock(); include($(repr(abspath(joinpath(@__DIR__, "../app/learned.jl")))))
   trace_compiles!($(repr(root))) || exit(1)
-  slow(x) = sort!([(string(k), Float32(x)) for k in 1:3]; by=last)
+  slow(x) = (sort!([(string(k), Float32(x)) for k in 1:3]; by=last); sprint(show, Dict((Int8(k), Float16(x)) => (UInt16(k), 'a') for k in 1:3)))
   Base.invokelatest(slow, 1)
   """
   @test success(`$(Base.julia_cmd()) --startup-file=no -e $code`)

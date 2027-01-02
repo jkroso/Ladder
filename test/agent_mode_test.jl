@@ -2388,6 +2388,7 @@ try
     @test paint !== nothing && talk.top < paint[2] < talk.top + talk.height
     # The page is scrolled down, away from its line 5
     e.scroll.offset = 400px
+    sleep(0.6)   # so that it isn't the second press of a double click
     frames(w, 3)
     click(paint)
     frames(w, 3)

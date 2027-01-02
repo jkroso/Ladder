@@ -80,6 +80,18 @@ const (; frames, typed, key) = drive(w, latest=true)
 frames(w, 4)
 K.focus(e)
 
+"Where `place()` is once it has stopped: what slides or glides to its place is still on its way in the first frames"
+settled(place, win=w) = begin
+  was = place()
+  for _ in 1:100
+    sleep(0.05); frames(win, 1)
+    now = place()
+    now == was && return now
+    was = now
+  end
+  was
+end
+
 "Draw frames until `f()` is true, for 5 seconds at the most. The agent's lines are read between frames."
 until(f, win=w) = begin
   from = time()
@@ -182,7 +194,7 @@ try
     @test p.field.buf.lines == ["Make a table"]
     key(Keys.enter)
     s = p.session
-    @test s.busy && p.field.buf.lines == [""] && w.focus === p.field
+    @test (s.busy || any(x -> x isa K.AgentReply, s.items)) && p.field.buf.lines == [""] && w.focus === p.field   # a fast computer has the answer by now
     # The field slides down from the middle of the page to its foot, and stays there
     whole, foot = named("Agent"), named("Agent foot")
     far, since = p.parts[:slid]
@@ -433,9 +445,12 @@ try
     # A julia block shows its code, and doesn't run
     @test isfile(kept_file)
     # A drag on the number changes it, and the sum that uses its name follows
-    line = K.item(sub, 1)
-    seg, vl = first((seg, vl) for vl in line.content.lines for seg in vl.segs if seg.atomic && seg.node === nothing)
-    start = (sub.origin[1] + seg.x + seg.w / 2, sub.origin[2] + line.top + line.content.above + vl.top + vl.high / 2)
+    place() = begin
+      line = K.item(sub, 1)
+      seg, vl = first((seg, vl) for vl in line.content.lines for seg in vl.segs if seg.atomic && seg.node === nothing)
+      (sub.origin[1] + seg.x + seg.w / 2, sub.origin[2] + line.top + line.content.above + vl.top + vl.high / 2)
+    end
+    start = settled(place)
     @test K.scrub_at(sub, start) == (1, 21, 23)
     (; at) = drive(w, latest=true)
     at(start)
