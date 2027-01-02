@@ -175,7 +175,7 @@ end
 
 @testset "a page from a web server reads no file of the Mac" begin
   far = (buf=(path="https://example.com/notes/page.md",),)
-  near = (buf=(path=joinpath(dir, "page.md"),),)
+  near, _ = window("A page of your own.\n")
   @test K.html_file(far, "file:///etc/hosts") === nothing
   @test K.html_file(near, "file:///etc/hosts") == "/etc/hosts"
   # Ladder's own fonts are no file of the Mac's
