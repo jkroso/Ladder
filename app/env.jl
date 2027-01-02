@@ -491,7 +491,7 @@ ensure_ext_deps!(ext_dir::AbstractString;
   info = read_ext_project(ext_dir)
   info === nothing && return false
   user_dir = abspath(String(user_env))
-  ext_name = basename(rstrip(abspath(String(ext_dir)), '/'))
+  ext_name = basename(rstrip(abspath(String(ext_dir)), Sys.iswindows() ? ('/', '\\') : '/'))
   lock(pkg_lock) do
     needed = [(name, uuid) for (name, uuid) in sort!(collect(info.deps), by=first)
               if !dep_satisfied(name, uuid)]
