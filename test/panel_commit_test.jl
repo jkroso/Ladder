@@ -11,6 +11,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+@use "./shell_program" shell_program
 
 const G = K.Git
 
@@ -33,7 +34,7 @@ write(joinpath(repo, "b.md"), "B, changed\n")
 write(joinpath(repo, "c.md"), "C, new\n")
 
 # The script that stands in for Claude prints a message
-const WRITES = (f = joinpath(dir, "message.sh"); write(f, "#!/bin/sh\ncat > /dev/null\necho 'Say what changed'\n"); chmod(f, 0o755); `/bin/sh $f`)
+const WRITES = (f = joinpath(dir, "message.sh"); write(f, "#!/bin/sh\ncat > /dev/null\necho 'Say what changed'\n"); chmod(f, 0o755); shell_program(f))
 K.MESSAGE_COMMAND[] = WRITES
 # A commit has this test's own name
 const me = Dict("GIT_AUTHOR_NAME" => "Test", "GIT_AUTHOR_EMAIL" => "test@example.com",

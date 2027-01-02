@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
+@use "./shell_program" in_shell
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()
@@ -191,7 +192,7 @@ end
 "An agent of these tests: it writes the words that it was given to a file, runs `change`, and says `said`"
 agent(name, change, said) = begin
   path = joinpath(dir, name)
-  write(path, "#!/bin/sh\nprintf '%s' \"\$1\" > \"$dir/asked.txt\"\n$change\necho \"$said\"\n")
+  write(path, "#!/bin/sh\nprintf '%s' \"\$1\" > \"$(in_shell(dir))/asked.txt\"\n$change\necho \"$said\"\n")
   path
 end
 picker() = window_tool(w)::K.CodePicker
@@ -233,7 +234,7 @@ end
   @test first(K.choices_for(K.FileCheck, e)).line == i && K.chip_start(K.FileCheck, e).line == i
   @test K.works_here(e, Val(:fix_check)) && K.works_here(e, Val(:show_steps))
   # Fix It: the agent gets the check and what it came to, and the check runs again when it ends
-  K.AGENT_COMMAND[] = `sh $(agent("fix.sh", "sed -i '' 's/^# check: share(\"half\")\$/# check: share(\"10%\") == 0.1/' \"$source\"", "The check was wrong, so I changed it."))`
+  K.AGENT_COMMAND[] = `sh $(agent("fix.sh", "sed -i.bak 's/^# check: share(\"half\")\$/# check: share(\"10%\") == 0.1/' \"$(in_shell(source))\"", "The check was wrong, so I changed it."))`
   b.caret = b.anchor = (i, 0)
   frames()
   left, top, wide, tall = K.check_buttons(e)[2][2]

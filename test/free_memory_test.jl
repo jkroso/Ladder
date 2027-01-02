@@ -26,10 +26,12 @@ end
 kept(e, path) = begin
   out = Pair{Symbol,WeakRef}[:text => WeakRef(e.buffers[path])]
   for (k, v) in e.nodes
-    K.names_path(k, path) && ismutable(v) && push!(out, k[1] => WeakRef(v))
+    names(k, path) && ismutable(v) && push!(out, k[1] => WeakRef(v))
   end
   out
 end
+"True when the key `k` has the path `path` in it. The module of a page's code stays, since Julia can't give one back."
+names(k, path) = K.names_path(k, path) && first(k) != :page_names
 "The kinds of what's still in memory"
 alive(refs) = unique(Symbol[k for (k, r) in refs if r.value !== nothing])
 "Show the page at `path` in a tab, close it, and give what's still in memory of it"
@@ -80,7 +82,7 @@ Two
   refs = closed(e, w, path)
   @test length(refs) > 1
   @test alive(refs) == []
-  @test !any(k -> K.names_path(k, path), keys(e.nodes))
+  @test !any(k -> names(k, path), keys(e.nodes))
   @test !any(k -> K.names_path(k, path), keys(e.flows))
 end
 

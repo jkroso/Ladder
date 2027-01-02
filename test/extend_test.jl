@@ -34,7 +34,7 @@ texts(node, out=String[]) = begin
 end
 bar() = texts(K.describe(e.nodes[:topbar]))
 "True when the page that shows is in the folder of notes"
-innotes(e) = startswith(e.buf.path, notes * "/")
+innotes(e) = dirname(e.buf.path) == notes
 """
 Take the test's extension out of every table, and take away its command and
 its item of the Insert menu. The tests that run after this one in the same

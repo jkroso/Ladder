@@ -13,6 +13,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+@use "./shell_program" in_shell
 
 # The folder is the test's own each time, so that two test processes that run at once don't write the same files
 const dir = mktempdir()
@@ -48,12 +49,12 @@ write(page, "# A tank\n\n```level\n3\n```\n\nThe end.\n\n```julia\nx = 1\n```\n"
 "An agent of these tests: it writes the words that it was given to a file, notes its folder, and runs `change` on the code"
 agent(name, change, said...) = begin
   path = joinpath(dir, name)
-  write(path, "#!/bin/sh\nprintf '%s' \"\$1\" > \"$dir/asked.txt\"\npwd > \"$dir/where.txt\"\n$change\n" * join(("echo \"$s\"" for s in said), "\n") * "\n")
+  write(path, "#!/bin/sh\nprintf '%s' \"\$1\" > \"$(in_shell(dir))/asked.txt\"\npwd > \"$(in_shell(dir))/where.txt\"\n$change\n" * join(("echo \"$s\"" for s in said), "\n") * "\n")
   path
 end
-const wider = agent("wider.sh", "sed -i '' 's/^wide(l::Level) = 200px/wide(l::Level) = 120px/' \"$source\"", "I read the file.", "", "The bar is 120 pixels wide now.")
-const thinner = agent("thinner.sh", "sed -i '' 's/height(30px)/height(12px)/' \"$source\"", "The bar is 12 pixels tall now.")
-const broken = agent("broken.sh", "sed -i '' 's/^wide(l::Level) = \\([0-9]*px\\)\$/wide(l::Level) = \\1; nothing_of_that_name + 1/' \"$source\"", "Done.")
+const wider = agent("wider.sh", "sed -i.bak 's/^wide(l::Level) = 200px/wide(l::Level) = 120px/' \"$(in_shell(source))\"", "I read the file.", "", "The bar is 120 pixels wide now.")
+const thinner = agent("thinner.sh", "sed -i.bak 's/height(30px)/height(12px)/' \"$(in_shell(source))\"", "The bar is 12 pixels tall now.")
+const broken = agent("broken.sh", "sed -i.bak 's/^wide(l::Level) = \\([0-9]*px\\)\$/wide(l::Level) = \\1; nothing_of_that_name + 1/' \"$(in_shell(source))\"", "Done.")
 const quiet = agent("quiet.sh", "true", "I looked, and it's as you say.")
 const stopped = joinpath(dir, "stopped.sh")
 write(stopped, "#!/bin/sh\necho 'No network.'\nexit 3\n")
@@ -356,7 +357,7 @@ esc!() = (key(w, Keys.escape); e.buf.reading = false; frames(w, 2))
 @testset "The × on the label, or Stop Agent, stops the agent, and what it changed doesn't run. Esc doesn't." begin
   level = first(offered(e, (3, 0)))
   # An agent that changes the file, and then works on
-  half = agent("half.sh", "sed -i '' 's/^wide(l::Level) = 80px/wide(l::Level) = 60px/' \"$source\"\nexec sleep 30")
+  half = agent("half.sh", "sed -i.bak 's/^wide(l::Level) = 80px/wide(l::Level) = 60px/' \"$(in_shell(source))\"\nexec sleep 30")
   K.AGENT_COMMAND[] = `sh $half`
   K.ask_agent!(e, level, "make it thinner")
   from = time()
@@ -546,7 +547,7 @@ end
   frames(win, 3)
   c = first(offered(shown, (2, 3)))
   @test c.words == "twice(x)" && c.mod === nothing
-  a = ask(agent("triple.sh", "sed -i '' 's/2x/3x/' \"$notes\"", "It's three times now."), c, "make it three times"; win)
+  a = ask(agent("triple.sh", "sed -i.bak 's/2x/3x/' \"$notes\"", "It's three times now."), c, "make it three times"; win)
   @test !a.failed && a.said == "It's three times now." && "twice(x) = 3x" in shown.buf.lines
 end
 
@@ -659,7 +660,7 @@ end
   level = first(offered(e, (3, 0)))
   picker().asked = picker().about = nothing
   # Words that ask for a change: the agent changes the code
-  any_height = agent("any_height.sh", "sed -i '' -E 's/height\\([0-9]+px\\)/height(12px)/' \"$source\"", "The bar is 12 pixels tall now.")
+  any_height = agent("any_height.sh", "sed -i.bak -E 's/height\\([0-9]+px\\)/height(12px)/' \"$(in_shell(source))\"", "The bar is 12 pixels tall now.")
   a = (K.AGENT_COMMAND[] = `sh $any_height`; K.ask_agent!(e, level, "make the bar thinner"); finish(); picker().asked)
   @test a.asks && a.changed && a.said == "The bar is 12 pixels tall now." && picker().about === nothing
   @test occursin("The user's words: make the bar thinner", asked()) && occursin("The words ask for a change, or ask a question.", asked())

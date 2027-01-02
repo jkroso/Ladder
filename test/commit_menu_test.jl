@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive
+@use "./shell_program" shell_program in_shell
 
 const G = K.Git
 
@@ -33,8 +34,8 @@ git("add", "-A")
 git("commit", "-q", "-m", "The first commit", "-m", "It has a body.", "-m", "Co-Authored-By: Someone <x@example.com>")
 
 # The script that stands in for Claude keeps what it was given, and prints a message
-script(body) = (f = joinpath(dir, "message-$(hash(body)).sh"); write(f, "#!/bin/sh\n" * body); chmod(f, 0o755); `/bin/sh $f`)
-const WRITES = script("""cat > "$(joinpath(dir, "stdin.txt"))"\nprintf '%s' "\$1" > "$(joinpath(dir, "prompt.txt"))"\nprintf '```\\nSay what the page is for\\n\\nIt says who it is for too.\\n\\nCo-Authored-By: Claude Haiku <noreply@anthropic.com>\\n```\\n'\n""")
+script(body) = (f = joinpath(dir, "message-$(hash(body)).sh"); write(f, "#!/bin/sh\n" * body); chmod(f, 0o755); shell_program(f))
+const WRITES = script("""cat > "$(in_shell(joinpath(dir, "stdin.txt")))"\nprintf '%s' "\$1" > "$(in_shell(joinpath(dir, "prompt.txt")))"\nprintf '```\\nSay what the page is for\\n\\nIt says who it is for too.\\n\\nCo-Authored-By: Claude Haiku <noreply@anthropic.com>\\n```\\n'\n""")
 const SLOW = script("""cat > /dev/null\nsleep 1\necho "Say it slowly"\n""")
 const FAILS = script("""cat > /dev/null\necho "Your credit is used up" >&2\nexit 1\n""")
 const EMPTY = script("""cat > /dev/null\n""")
@@ -275,15 +276,16 @@ end
   e.own = false
 end
 
-@testset "the agent that Settings chose writes the message, and the button names it" begin
+# Windows starts no script of sh as a program
+Sys.iswindows() || @testset "the agent that Settings chose writes the message, and the button names it" begin
   # An agent that reads only its words, as Grok does, gets the diff after them
   bin = mkpath(joinpath(dir, "bin"))
   fake = joinpath(bin, "fake-agent")
   write(fake, """#!/bin/sh
   for a; do last="\$a"; done
-  printf '%s' "\$last" > "$(joinpath(dir, "words.txt"))"
-  printf '%s' "\$1" > "$(joinpath(dir, "first.txt"))"
-  cat > "$(joinpath(dir, "piped.txt"))"
+  printf '%s' "\$last" > "$(in_shell(joinpath(dir, "words.txt")))"
+  printf '%s' "\$1" > "$(in_shell(joinpath(dir, "first.txt")))"
+  cat > "$(in_shell(joinpath(dir, "piped.txt")))"
   echo 'Say who it is for'
   """)
   chmod(fake, 0o755)
