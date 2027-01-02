@@ -129,6 +129,19 @@ Sys.iswindows() ? (@ccall gc_safe=true "kernel32".Sleep(20000::UInt32)::Cvoid) :
   kill(p)
 end
 
+@testset "a Ladder that was told to have one thread makes no second one" begin
+  code = """
+  using Kip
+  @eval Main @use $(repr(normpath(@__DIR__, "..", "io_thread"))) => IO_
+  before = Threads.maxthreadid()
+  IO_.own_io!(); sleep(0.5)
+  print(Threads.maxthreadid() - before)
+  """
+  more(threads) = readchomp(pipeline(`$(Base.julia_cmd()) --startup-file=no -t $threads -e $code`, stderr=devnull))
+  @test more("1,0") == "0"
+  @test more("2") == "1"
+end
+
 @testset "what a person names when they start Ladder" begin
   here = cd(() -> Remote.named_place("new page.md"), dir)
   @test basename(here) == "new page.md" && isabspath(here) && !Remote.on_web(here)
