@@ -11,7 +11,7 @@
 #     kept_name("localhost:3000")                                # the same, or "localhost%3A3000" on Windows
 #     has_scheme("https://julialang.org")                        # true, and false for "C:\\notes\\a.md"
 
-export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme, on_computer, computer_answers, stat_of
+export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, web_name, unended, has_scheme, on_computer, computer_answers, stat_of
 
 "What's between the names of a path on this system"
 const BETWEEN = Base.Filesystem.path_separator
@@ -107,11 +107,11 @@ joined(dir, name) = Sys.iswindows() ? joinpath(dir, replace(name, '/' => '\\')) 
 and Linux allow any name with no / in it. Windows reads `\\` as / and `C:` as
 another disk, allows some characters in no name, drops a dot or a space at the
 end, and takes `con.txt` for the keyboard. So there such a character is written
-as an address writes it: `a:b` is the file `a%3Ab`. `given_name` gives the
+as an address writes it: `a:b` is the file `a%3Ab`. `web_name` gives the
 name back.
 """
 kept_name(name::AbstractString) = Sys.iswindows() ? windows_name(name) : String(name)
-given_name(name::AbstractString) = Sys.iswindows() ? name_of_windows(name) : String(name)
+web_name(name::AbstractString) = Sys.iswindows() ? name_of_windows(name) : String(name)
 
 const NOT_IN_WINDOWS = r"[<>:\"/\\|?*\x00-\x1f]|%(?=[0-9a-fA-F]{2})|[. ]$"   # a % that could be one of ours is written so too
 const WINDOWS_DEVICE = r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$) *(\.|$)"i
