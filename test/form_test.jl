@@ -166,7 +166,7 @@ end
 end
 
 "Write `text` as the page, with the caret on line `i`, out of the form: a block with the caret in it shows its lines"
-page_is(text, i) = (K.save!(e.buf); write(page, text); K.refresh!(e.buf); e.buf.caret = e.buf.anchor = (i, 0); frames(3))
+page_is(text, i) = (K.save!(e.buf); sleep(0.02); write(page, text); K.refresh!(e.buf); e.buf.caret = e.buf.anchor = (i, 0); frames(3))
 
 @testset "`to` names the heading of the table that a form adds to" begin
   page_is("```form\nto: Prices\n```\n\n# Prices\n\n| Item | Cost |\n|---|---|\n| Pipe | 4 |\n\n# Other\n\nWords.", 13)
