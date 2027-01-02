@@ -256,7 +256,7 @@ end
     frames(1)
   end
   @test K.all_toned(facts) && K.byte_facts(e) === facts
-  @test facts.tones[facts.lines[end-3]] == :call   # the last heading
+  @test facts.tones[facts.lines[findlast(startswith("## "), facts.text)]] == :call   # the last heading that the page shows
 end
 
 rm(dir, recursive=true, force=true)
