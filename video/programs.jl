@@ -17,15 +17,22 @@
 "Where Homebrew puts programs. An app that the Finder started doesn't have these on its PATH."
 const HOMEBREW = ("/opt/homebrew/bin", "/usr/local/bin")
 
-"The program `name` as a command: the person's own, or the one that comes with Ladder"
-tool(name::AbstractString)::Cmd = begin
+"""
+The program `name` as a command: the person's own, or the one that comes with
+Ladder. With `ours` the one that comes with Ladder is taken first, for work that
+an older FFmpeg can't do.
+"""
+tool(name::AbstractString; ours=false)::Cmd = begin
   n = String(strip(name))
   isempty(n) && error("Binary name cannot be empty")
+  # A Mac's tests can use FFmpeg's libraries too
+  shipped() = (!Sys.isapple() || by_ffmpeg()) && n in ("ffmpeg", "ffprobe") ? program(n) : nothing
+  first = ours ? shipped() : nothing
+  first === nothing || return quiet(first)
   found = own(n)
   found === nothing || return quiet(`$found`)
-  # A Mac's tests can use FFmpeg's libraries too
-  shipped = (!Sys.isapple() || by_ffmpeg()) && n in ("ffmpeg", "ffprobe") ? program(n) : nothing
-  shipped === nothing || return quiet(shipped)
+  last = shipped()
+  last === nothing || return quiet(last)
   error(Sys.isapple() ? "The video editor needs $n, and this Mac has none. Install it with: brew install ffmpeg" :
         "Ladder needs the program $n to work with videos, and can't find it. Install FFmpeg, or install Ladder again.")
 end

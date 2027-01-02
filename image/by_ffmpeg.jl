@@ -20,7 +20,8 @@ as_png(path::AbstractString)::Vector{UInt8} = begin
   # The name of a file can look like the pattern of many, and a Photoshop file's ending has FFmpeg look for those
   kind = isphotoshop(open(io -> read(io, 32), file)) ? `-f psd_pipe` : ``
   out = IOBuffer()
-  done = run(pipeline(ignorestatus(`$(tool("ffmpeg")) -nostdin -v error $kind -i file:$file -frames:v 1 -c:v png -compression_level 1 -f image2pipe pipe:1`),
+  # Ladder's own FFmpeg, since the one of many Linux systems is too old for a phone's photos: Debian 12 has 5.1
+  done = run(pipeline(ignorestatus(`$(tool("ffmpeg", ours=true)) -nostdin -v error $kind -i file:$file -frames:v 1 -c:v png -compression_level 1 -f image2pipe pipe:1`),
                       stdout=out, stderr=devnull))
   success(done) ? take!(out) : UInt8[]
 end
