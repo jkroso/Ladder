@@ -76,6 +76,15 @@ Sys.iswindows() && @testset "an email opens, and Windows isn't asked for another
   @test (@elapsed @test !occursin("192.0.2.1", K.wiki_path(e, "$FAR\\Ideas"))) < 0.5
 end
 
+Sys.iswindows() && @testset "your own page shows, though the computer with its pictures is off" begin
+  mine = joinpath(dir, "mine.md")
+  write(mine, WORDS)
+  K.open!(e, mine)
+  frames()
+  @test e.buf.path == mine && length(e.layout) >= 7
+  K.open!(e, email)
+end
+
 @testset "a link of an email starts no program" begin
   for url in ("calc.exe", "gone/invoice.exe", "file:///gone/invoice.exe", "//server/plans/invoice.exe", "\\\\server\\plans\\invoice.exe", "file://server/plans/invoice.exe")
     K.follow!(e, url)

@@ -1,7 +1,7 @@
 # Tests for the paths of files. Run them with `julia --project=. test/paths_test.jl`.
 
 @use Test: @test, @testset
-@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme kept_name given_name on_computer windows_name name_of_windows
+@use "../paths" inside_path past_path relative slashed from_top tilde joined unended has_scheme kept_name given_name on_computer computer_answers windows_name name_of_windows
 
 at(names...) = joinpath(homedir(), names...)
 
@@ -57,4 +57,17 @@ end
   for path in ("C:\\plans\\a.png", "C:/plans/a.png", "plans/a.png", "\\plans\\a.png", "/plans/a.png", "file:///C:/plans/a.png", "https://example.com/a.png", "what??/a.png", "")
     @test at(path) == ""
   end
+end
+
+Sys.iswindows() && @testset "another thread asks for a computer that may be off" begin
+  asked, gate = String[], Channel{Bool}(1)
+  ask(share) = (push!(asked, share); take!(gate))
+  @test computer_answers("C:\\a.png"; ask) === computer_answers("plans/a.png"; ask) === true && isempty(asked)
+  # While that computer says nothing, Ladder goes on, and asks it once
+  @test all(_ -> computer_answers("//off/plans/a.png"; ask) === nothing, 1:5)
+  put!(gate, false)
+  @test computer_answers("\\\\off\\plans\\b.png"; ask, wait=true) === false
+  @test asked == ["\\\\off\\plans\\"] && computer_answers("//off/plans/c.png"; ask) === false
+  put!(gate, true)
+  @test computer_answers("file://on/plans/a.png"; ask, wait=true) === true && asked[end] == "\\\\on\\plans\\"
 end

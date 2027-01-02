@@ -11,7 +11,7 @@
 #     kept_name("localhost:3000")                                # the same, or "localhost%3A3000" on Windows
 #     has_scheme("https://julialang.org")                        # true, and false for "C:\\notes\\a.md"
 
-export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme, on_computer
+export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme, on_computer, computer_answers
 
 "What's between the names of a path on this system"
 const BETWEEN = Base.Filesystem.path_separator
@@ -35,6 +35,36 @@ is ? and ??, as no page of yours is on a computer with that name.
 on_computer(path::AbstractString; windows::Bool=Sys.iswindows()) = begin
   m = windows ? match(r"^\s*(?:file:[\\/]{2}(?:[\\/]{2,})?|[\\/]{2,}|[\\/](?=\?\?[\\/]))([^\\/]+)"i, path) : nothing
   m === nothing ? "" : lowercase(m[1])
+end
+
+# Whether each shared folder of another computer answers, and when Ladder last asked: nothing until the first answer comes.
+# Julia's `isdir` lets the other threads go on while Windows looks for the computer, and its `ispath` doesn't.
+const SHARES = Dict{String,Tuple{Union{Nothing,Bool},Float64,Union{Nothing,Task}}}()
+const SHARES_LOCK = ReentrantLock()
+
+"""
+True when the computer that shares the file at `path` on Windows answers,
+false when it doesn't, and nothing until Ladder knows. Windows looks for a
+computer that's off for 20 seconds or more, so another thread asks, and asks
+again after some time. With `wait`, it's the answer, however long that takes.
+It's true for a file of this computer.
+"""
+computer_answers(path::AbstractString; wait::Bool=false, ask=isdir) = begin
+  on_computer(path) in ("", "?", "??", ".") && return true
+  share = join(first(split(replace(strip(path), r"^file:"i => "", '/' => '\\'), '\\'), 4), '\\')   # \\\\server\\plans
+  (said, _, job) = lock(SHARES_LOCK) do
+    (said, at, job) = get(SHARES, share, (nothing, 0.0, nothing))
+    if job === nothing && time() - at > (said === true ? 10 : 30)
+      job = Threads.@spawn begin
+        there = try ask(share * "\\") catch; false end
+        lock(() -> SHARES[share] = (there, time(), nothing), SHARES_LOCK)
+        there
+      end
+      SHARES[share] = (said, at, job)
+    end
+    SHARES[share]
+  end
+  wait && said === nothing && job !== nothing ? fetch(job)::Bool : said
 end
 
 "True when `p` is the path `at`, or the path of something in the folder at `at`"

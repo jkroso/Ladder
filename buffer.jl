@@ -8,6 +8,7 @@
 
 @use "github.com/jkroso/MiniFB.jl"... onfiledrop onscroll
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font describe version
+@use "github.com/jkroso/UI.jl" redraw_in!
 @use "./markdown" Kind Line classify front_matter reclassify looks_back
 @use "./code/highlight" left_open bytree
 @use "./code/tree" Parsed isfresh parsed parse_again!
@@ -18,8 +19,8 @@
 @use "./files/eml" => Eml
 @use "./files/remote" => Remote
 @use "./files/whole_file" write_whole
-@use "./paths" on_computer
-@use "./folder_page" MARKDOWN ZIPS CUTS ARTS TABLES TERMINALS CHATS
+@use "./paths" on_computer computer_answers
+@use "./folder_page" MARKDOWN ZIPS CUTS ARTS TABLES TERMINALS CHATS on_screen
 @use "./look" exports...
 @use "./flow" exports...
 @use "./blocks/schedule" => Schedules
@@ -339,7 +340,17 @@ the web with a picture there would tell that computer who opened it. Only a
 page of your own has such a file.
 """
 may_read(path::AbstractString, src::AbstractString) = (at = on_computer(src); isempty(at) || at == on_computer(path) || !(foreign(path) || sandboxed(path) || in_browser(path)))
-may_read(e, src::AbstractString) = may_read(e.buf.path, src)
+"""
+True when Ladder may look at the file `src` for the page of `e` now. A file of
+another computer waits until that computer answers, so the window goes on
+while Windows looks for one that's off. What `src` shows comes then.
+"""
+may_read(e, src::AbstractString) = begin
+  may_read(e.buf.path, src) || return false
+  said = computer_answers(src; wait=!on_screen(e))
+  said === nothing && redraw_in!(e, 0.25)
+  said === true
+end
 
 "True when the sums in the lines of the page of `e` run: on any page but an email. A page from the web runs them in the sandbox."
 runs_sums(e) = !foreign(e.buf.path)
