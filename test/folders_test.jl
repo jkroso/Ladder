@@ -45,7 +45,7 @@ H.FILE[] = joinpath(dir, "home-list")
 
 # A home folder with a repository, a folder on its Desktop, a folder of email, its Library and a hidden folder
 const home = mkpath(joinpath(dir, "sam"))
-made(rel, text="some text") = (path = joinpath(home, rel); mkpath(dirname(path)); write(path, text); path)
+made(rel, text="some text") = (path = normpath(joinpath(home, rel)); mkpath(dirname(path)); write(path, text); path)
 const app = mkpath(joinpath(home, "Code", "app"))
 run(pipeline(`git -C $app init -q`, stdout=devnull, stderr=devnull))
 made("Code/app/.gitignore", "build/\n")
@@ -78,6 +78,7 @@ const hour = 3600.0
   @test H.favourites() == []
   # A file from when the home folder's page hid projects keeps its favourites, and loses the rest when it's written
   write(H.file(), "favourite\t$(favs[1])\nhidden\t$(app)\n")
+  H.READ[] = (-1.0, H.Kept())   # Windows can give two writes in a row the same time
   @test H.favourites() == [favs[1]]
   H.unfavourite!(favs[1])
   @test read(H.file(), String) == ""

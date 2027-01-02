@@ -1075,7 +1075,7 @@ end
 "Last copied drawing object (`:shape` or `:card`) paired with the clipboard text written for it."
 const DRAWING_CLIP = Ref{Any}(nothing)
 
-clip_write!(e, text::AbstractString) = Sys.isapple() ? Pasteboard.set_text!(text) : copy_text!(e, text)
+clip_write!(e, text::AbstractString) = Pasteboard.set_text!(text)
 clip_read() = String(strip(replace(Pasteboard.text(), "\r\n" => "\n", '\r' => '\n')))
 
 copy_drawing!(e, kind::Symbol, item, text::AbstractString) = begin
