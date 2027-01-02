@@ -22,9 +22,9 @@ const PROGRAMS = Sys.iswindows() ? ("ffmpeg.exe", "ffprobe.exe") : ("ffmpeg", "f
 "The folders of the package and of every package that it needs: the one with its programs, and those with libraries. Then the package's version. It gets the package in a project of its own, so Ladder's has nothing new."
 package_folders() = begin
   dir = mktempdir()
+  # Kip reads a line that starts with `using` in a string too, and gives Ladder's project that package. So none does here.
   code = """
-    using Pkg; Pkg.add("FFMPEG_nogpl_jll"; io=devnull)
-    using FFMPEG_nogpl_jll
+    using Pkg; Pkg.add("FFMPEG_nogpl_jll"; io=devnull); using FFMPEG_nogpl_jll
     println(pkgversion(FFMPEG_nogpl_jll))
     println(dirname(FFMPEG_nogpl_jll.ffmpeg_path))
     foreach(println, unique([FFMPEG_nogpl_jll.LIBPATH_list; FFMPEG_nogpl_jll.PATH_list]))
