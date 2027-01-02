@@ -1848,4 +1848,4 @@ keep_pasted(e, ext, bytes) = begin
 end
 
 "True when the file at `path` is a temporary one, which macOS removes later. A file in the document's own folder is never one."
-passing(e, path) = isfile(path) && dirname(path) != docdir(e) && any(p -> startswith(path, p), PASSING)
+passing(e, path) = isfile(path) && dirname(path) != docdir(e) && in_passing(path)

@@ -7,7 +7,7 @@
 #     page_note(e, :downloads, "Nothing has been downloaded yet.")
 
 @use "github.com/jkroso/Prospects.jl" @def mixin!
-@use "./paths" relative stat_of
+@use "./paths" relative stat_of inside_path
 @use "./app/facts" support_dir caches_dir
 @use "github.com/jkroso/MiniFB.jl"...
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
@@ -36,7 +36,7 @@ export own!, node!, with_children!, MARKDOWN, window_size, PICTURES, MODELS, SOL
        page_note, chosen_shapes, PageButton, page_button!, git_colour, favourite_item, ishidden, left_out,
        on_screen, behind_of, whole_picture, MEDIA_CACHE, media_dir, title, held, not_pictures,
        picture_key, SETTINGS_FILE, settings_file, BROWSER_FOLDER, browser_folder, path_of, HOME,
-       home_folder, go_home!, KEY_KEEPER, PAGE_GETTER, TRUE_PATHS, truepath, PASSING, show_beside!
+       home_folder, go_home!, KEY_KEEPER, PAGE_GETTER, TRUE_PATHS, truepath, in_passing, show_beside!
 
 "A node that belongs to `e` and is kept for as long as `e` is"
 own!(e, node) = (node.parent === nothing && setfield!(node, :parent, e); node)
@@ -482,6 +482,9 @@ truepath(path) = (length(TRUE_PATHS) > 2048 && empty!(TRUE_PATHS); get!(() -> is
 
 # The folders that macOS keeps temporary files in, and empties by itself
 const PASSING = ("/private/var/folders/", "/var/folders/", "/private/tmp/", "/tmp/")
+
+"Is the file at `path` in a folder of temporary files?"
+in_passing(path) = Sys.iswindows() ? inside_path(lowercase(path), lowercase(tempdir())) : any(dir -> startswith(path, dir), PASSING)
 
 "Show the folder or the file at `path` in the page, like the page of a repository. The sidebar goes on with the folder that it lists."
 show_beside!(e, path) = begin

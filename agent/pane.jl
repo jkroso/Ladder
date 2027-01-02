@@ -1866,7 +1866,7 @@ a file that Ladder wrote for it. A picture in a folder of temporary files, like
 a screenshot app's, is copied first, since macOS removes it later.
 """
 attach!(p::AgentPane, path; made=false) = begin
-  if any(t -> startswith(path, t), PASSING)
+  if in_passing(path)
     path = cp(path, unused(agent_pictures(p), splitext(basename(path))...))
     made = true
   end
