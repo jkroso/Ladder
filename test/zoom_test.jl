@@ -11,13 +11,14 @@
 
 @use "../main" => K
 @use "./drive" drive middle
+@use "./resized" resized
 const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
 
 const dir = mktempdir()
 cp(joinpath(@__DIR__, "..", "pages", "plan.pdf"), joinpath(dir, "plan.pdf"))
 cp(joinpath(@__DIR__, "..", "pages", "knot.stl"), joinpath(dir, "knot.stl"))
-# The picture is the plan, made into a PNG file by macOS
-run(pipeline(`sips -s format png $(joinpath(dir, "plan.pdf")) --out $(joinpath(dir, "shot.png"))`, stdout=devnull, stderr=devnull))
+# The picture is as big as a page of that plan
+resized(joinpath(@__DIR__, "..", "pages", "photos", "3 roof.png"), joinpath(dir, "shot.png"), 842, 1191)
 const page = joinpath(dir, "zoom.md")
 const DIAGRAM = """
 flowchart LR
