@@ -284,7 +284,8 @@ publish!(folder::AbstractString) = begin
   end
   PUBLISHING[folder] = job
   delete!(PUBLISHED, folder)
-  foreach(e -> redraw_in!(e, 0), editors)
+  # A frame in which nothing of the page changed doesn't do the work of a frame, so each window is asked for one that does
+  foreach(e -> redraw_in!(one_more_frame!(e), 0), editors)
   nothing
 end
 

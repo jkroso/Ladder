@@ -34,6 +34,7 @@ write(joinpath(blog, "pics", "a.png"), read(joinpath(K.pages_dir[], "photos", "2
 
 const e = K.build_editor(hello)
 const w = Window(e, size=(1000px, 800px))
+push!(K.editors, e)   # Publish asks each of Ladder's windows for a frame
 # Each frame is drawn with the newest code, as the window's loop draws it
 const (; frames, shot) = drive(w, frames=3, latest=true)
 frames()
@@ -413,4 +414,5 @@ end
   @test e.buf.path == canon && e.buf.view == :file && K.tab_paths(e) == [canon]
 end
 
+filter!(!=(e), K.editors)
 close(w)
