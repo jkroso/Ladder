@@ -3035,7 +3035,7 @@ Last 24h · 3190 requests · 36 sessions
     # While the agent works on what you said, the commit waits
     pane.field.buf.lines = ["go slow"]
     K.send_words!(pane)
-    ok = until(() -> any(l -> occursin("go slow", l), heard_lines()))
+    ok = until(() -> occursin("go slow", last(heard_lines())))   # an earlier part said these words too
     n = length(heard_lines())
     K.BUTTONS[:commit].run(e)
     foreach(_ -> (frames(w, 1); sleep(0.02)), 1:10)
