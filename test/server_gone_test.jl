@@ -112,7 +112,11 @@ Base.invokelatest() do
     @test away(() -> nothing) === nothing
     @test away(() -> K.open!(e, page)) === nothing   # a click on a page of the folder
     frames()
+    # A toast says so, and no other app gets a file that isn't there
     @test away(() -> K.show_path!(e, joinpath(share, "other.md"))) === nothing
+    @test e.buf.path == page && any(t -> t.title == "Couldn't open other.md" && occursin("that Ladder can reach", t.words), K.TOASTS)
+    K.show_path!(e, joinpath(share, "gone.md"))
+    @test e.buf.path == page && any(t -> t.title == "Couldn't open gone.md", K.TOASTS)
   end
 end
 close(w)

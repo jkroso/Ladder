@@ -228,14 +228,20 @@ Show the file or the folder at `path` in the window, as a link to it does.
 The sidebar lists the folder, and it stays as it was: open or closed. Only
 you open it. A folder that the Finder shows as one file, like an app, opens as
 that file does. A link to a web page shows the page, as a favourite site does:
-see `web_link`.
+see `web_link`. A toast says when there's nothing at `path`.
 """
 show_path!(e, path) = begin
   hosted(e) === nothing || return show_path!(top_editor(e), path)   # a link in a part of another page shows in the window
   address = web_link(path)
   address === nothing || return get_page!(e, address, else_browser=true)
-  isfile(stat_of(path)) && return open!(e, path)
-  (isdir(stat_of(path)) && !ispackage(path)) || return open_url(path)
+  found = stat_of(path)
+  isfile(found) && return open!(e, path)
+  # A file that's gone, or whose computer the network has lost, is no file for another app either
+  if isabspath(path) && !ispath(found)
+    toast!(:show_path, "Couldn't open $(basename(path))", "There's no file or folder at $(tilde(path)) that Ladder can reach.", in_window=e)
+    return e
+  end
+  (isdir(found) && !ispackage(path)) || return open_url(path)
   path = unended(path)
   # The folder's own page says its kind, and loads the code of the kind. It runs now if it hasn't, and
   # the rest goes on with that code.
