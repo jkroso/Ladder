@@ -2,6 +2,7 @@
 
 @use Test: @test, @testset
 @use "../blocks/canvas" => C
+@use "../markdown" Kind classify
 
 const BLOCK = ["text size 28 60,20 Kitchen",
                "note 60,80 Buy the tiles  before Friday",
@@ -48,6 +49,9 @@ same(_) = (100.0, 50.0)
   # A line of words that would start a fence gets more spaces, so it never ends the block
   push!(e.cards, C.Card(:note, (0, 0), "first\n```julia"))
   @test C.written(e)[4] == "    ```julia"
+  page = ["```canvas"; C.written(e); "    ```"; "pen blue 1,2 3,4"; "```"; "words"]
+  ks = [k.kind for k in classify(page)]
+  @test count(==(Kind.fence), ks) == 2 && ks[end-1] == Kind.fence
   # Numbers that are too big or too small become the nearest that they can be
   @test C.read_card("note width 5 1,1 x").width == 40 && C.read_card("text size 999 1,1 x").size == 200
   @test C.read_card("text width 0 1,1 x").width == 0 && C.read_card("note width -3 1,1 x").width == 40

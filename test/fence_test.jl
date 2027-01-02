@@ -15,6 +15,16 @@ langs(lines) = [k.lang for k in classify(lines)]
   @test kinds(["~~~", "x", "~~~"]) == [Kind.fence, Kind.code, Kind.fence]
 end
 
+@testset "a ``` that starts far in is a line of the code, as on GitHub" begin
+  of(lines) = kinds(lines)
+  @test of(["```canvas", "note 0,0 ```julia", "  x = 1", "    ```", "pen blue 1,2 3,4", "```", "words"]) ==
+        [Kind.fence, Kind.code, Kind.code, Kind.code, Kind.code, Kind.fence, Kind.paragraph]
+  @test of(["```", "x", "   ```", "words"])[3] == Kind.fence && of(["```", "x", "\t```", "```"])[3] == Kind.code
+  # In a list, both ends of the block are as far in as the item's words
+  @test of(["- a", "    ```julia", "    x", "    ```", "- b"])[2:5] == [Kind.fence, Kind.code, Kind.fence, Kind.bullet]
+  @test of(["- a", "  ```julia", "  x", "```", "", "b"])[4] == Kind.fence
+end
+
 @testset "a fence of four holds a fence of three, as on GitHub" begin
   lines = ["````", "```progress", "done: 0.7", "```", "````", "", "This block is for `progress.jl`."]
   @test kinds(lines) == [Kind.fence, Kind.code, Kind.code, Kind.code, Kind.fence, Kind.blank, Kind.paragraph]

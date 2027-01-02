@@ -380,6 +380,7 @@ classify_range(lines, head, tail, old; indents::Bool=true) = begin
   out = sizehint!(Line[], n - head - tail)
   lang::Union{Nothing,String} = nothing
   opened = ""   # the backticks or tildes of the fence that opened the code block being read
+  opened_at = 0   # and how far in that fence starts
   dollars = 0   # the line of $$ that closes the formula whose lines are being read, or 0 outside one
   hush = 0      # the line of %% that closes the comment whose lines are being read, or 0 outside one
   no_comment_close = false
@@ -504,14 +505,15 @@ classify_range(lines, head, tail, old; indents::Bool=true) = begin
     if lang !== nothing
       # Only a fence like the one that opened the block closes it, as on GitHub: the same character, at least
       # as many of them, and no language. So a block that opens with ```` can show a block that opens with ```.
-      if !(run[1] == opened[1] && length(run) >= length(opened) && isempty(strip(after)))
+      # One that starts more than three spaces further in is a line of the code, such as a ``` in a canvas's note.
+      if !(run[1] == opened[1] && length(run) >= length(opened) && isempty(strip(after)) && indent_of(text) <= opened_at + 3)
         push!(out, Line(Kind.code, 0, 0, lang))
       else
         lang = nothing
         push!(out, Line(Kind.fence, 1, 0, line.lang))
       end
     else
-      opened, lang = run, line.lang
+      opened, opened_at, lang = run, indent_of(text), line.lang
       push!(out, Line(Kind.fence, 0, 0, line.lang))
     end
   end
@@ -520,6 +522,15 @@ end
 
 "The backticks or tildes that start a line of a fence, and the text after them"
 fence_parts(text) = (m = match(r"^\s*(`+|~+)(.*)$", text); (String(m[1]), String(m[2])))
+
+"How many columns of spaces `text` starts with. A tab goes to the next fourth column."
+indent_of(text) = begin
+  at = 0
+  for c in text
+    c == ' ' ? (at += 1) : c == '\t' ? (at += 4 - at % 4) : break
+  end
+  at
+end
 
 "The language that `text` names when it's a line that opens a code block: sheet for ```` ```sheet wide ````. It's \"\" for any other line."
 fence_lang(text::AbstractString) = (m = match(FENCE, text); m === nothing ? "" : String(m[2]))
