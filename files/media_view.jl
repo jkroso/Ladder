@@ -12,7 +12,7 @@
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI describe reuse! window_of with_theme handled draw ui rect clipboard! popup! show_tooltip! hide_tooltip! ishovered cursor redraw_in! Pinch image_source weight_of onpinch Icon VideoPlayer card_bottom AudioRecorder record! stop! click_starts! click_ends!
 @use "github.com/jkroso/UI.jl/Interface/Semantic/Recorder" plays
 @use "github.com/jkroso/UI.jl/Interface/media" recording
-@use "./pictures" natural image_header_size decode_imageio_bgra PIC_DECODER PICTURES_EPOCH picture_async_key picture_async pdf_page_async pictures_busy pictures_tick!
+@use "./pictures" natural image_header_size decode_imageio_bgra PIC_DECODER PICTURES_EPOCH picture_async_key picture_async pdf_page_async pictures_busy pictures_tick! forget_pictures!
 @use "./transcribe" Transcription check! finished phrases words_between
 @use "../page/page_async" page_async LoadingBox PAGE_LOADING_HOOKS
 @use "../html" escape
@@ -41,7 +41,7 @@
 @use "../app/facts" caches_dir
 @use "../window/showed_before" in_tab!
 
-export Picture, own_width, pictures_dir, picture_item, image_header_size, decode_imageio_bgra,
+export PagePictures, note_picture!, picture_files_changed!, PICTURE_LOOKS, Picture, own_width, pictures_dir, picture_item, image_header_size, decode_imageio_bgra,
        PIC_DECODER, PICTURES_EPOCH, picture_async_key, picture_async, pdf_page_async, pictures_busy, pictures_tick!,
        HTML_BLOCK_TAGS, HTML_RAW_TAGS, HTML_OPENS,
        HTML_ATTRIBUTE, HTML_LONE, HTML_CLOSES, HTML_RUNS, html_end, html_runs, html_typed,
@@ -133,6 +133,57 @@ to the px. One that macOS read, like an SVG, is the size that macOS says it is.
 """
 own_width(key) = (size = natural(key); px(size === nothing ? image_source(key).width : size[1]))
 
+# --- a picture that another program writes -------------------------------------------------
+#
+# A page is laid out once and kept until something on it changes, and a picture
+# is kept under the path of its file. So neither shows a picture that another
+# program writes again, or one that comes into the folder later. The window
+# notes the file of each picture that a page names, with when it last changed,
+# and looks at those of the page that shows a few times a second.
+
+"How many seconds pass between two looks at the files of a page's pictures, and how soon a still window looks"
+const PICTURE_LOOKS = (0.25, 2.0)
+
+"The files of the pictures that the pages of a window name. See \"a picture that another program writes\"."
+@def mutable struct PagePictures
+  files::Dict{String,Dict{String,Tuple{Float64,WeakRef}}} = Dict{String,Dict{String,Tuple{Float64,WeakRef}}}()   # by the page's path: when each file changed, 0 for one that isn't there, and the editor that shows it
+  looked::Float64 = 0.0
+end
+
+"Note that the page of `e`, or a part that it shows of another page, has the picture in the file at `path`"
+note_picture!(e, path::AbstractString) = begin
+  top = top_editor(e)
+  pages = state_of(top, PagePictures).files
+  length(pages) > 200 && !haskey(pages, top.buf.path) && empty!(pages)
+  files = get!(valtype(pages), pages, top.buf.path)
+  haskey(files, path) || (files[path] = (mtime(path), WeakRef(e)))
+  nothing
+end
+
+"""
+Look at the files of the pictures on the page of `e`, and when one came, went
+or changed, have the page read it and lay itself out again. True then.
+"""
+picture_files_changed!(e) = begin
+  s = state_of(e, PagePictures)
+  files = get(s.files, e.buf.path, nothing)
+  (files === nothing || isempty(files)) && return false
+  redraw_in!(e, PICTURE_LOOKS[2])
+  0 <= time() - s.looked < PICTURE_LOOKS[1] && return false
+  s.looked = time()
+  changed = [path for (path, (at, _)) in files if mtime(path) != at]
+  isempty(changed) && return false
+  for path in changed
+    shower = files[path][2].value
+    shower === nothing || shower === e || empty!(shower.flows)
+    delete!(files, path)   # the page notes it again if it still names it
+  end
+  forget_pictures!(changed)
+  empty!(e.flows)
+  PICTURES_EPOCH[] += 1
+  true
+end
+
 "What line `i` shows when it holds only a picture that can be shown, or nothing"
 picture_item(e, i) = begin
   m = match(PICTURE_LINE, e.buf.lines[i])
@@ -156,6 +207,7 @@ picture_item(e, i) = begin
   card === nothing || return card
   path = startswith(src, r"https?://") ? fetched(e, src) : abspath(docdir(e), expanduser(src))
   path === nothing && return nothing
+  note_picture!(e, path)
   key = if page_async(e)
     (isfile(path) && get(not_pictures, path, -1.0) == mtime(path)) && return nothing
     status, info = picture_async(path)
@@ -210,6 +262,7 @@ picture_piece(e, i::Int, p, base::Face, most) = begin
   may_read(e, src) || return nothing
   path = startswith(src, r"https?://") ? fetched(e, src) : abspath(docdir(e), expanduser(src))
   path === nothing && return nothing
+  note_picture!(e, path)
   key = if page_async(e)
     (isfile(path) && get(not_pictures, path, -1.0) == mtime(path)) && return nothing
     status, info = picture_async(path)

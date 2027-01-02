@@ -9,14 +9,16 @@
 @use "../main" => K
 @use "github.com/jkroso/MiniFB.jl" Window
 @use "github.com/jkroso/UI.jl"...
+@use "github.com/jkroso/UI.jl" scene window_of ConcreteRect GeometricUI
 @use "./drive" drive
+@use "./resized" resized
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
 const roof = joinpath(K.pages_dir[], "photos", "3 roof.png")
-run(pipeline(`sips -z 200 300 $roof --out $(joinpath(dir, "before.png"))`, stdout=devnull, stderr=devnull))
-run(pipeline(`sips -z 20 90 $roof --out $(joinpath(dir, "badge.png"))`, stdout=devnull, stderr=devnull))
-run(pipeline(`sips -z 1000 2000 $roof --out $(joinpath(dir, "big.png"))`, stdout=devnull, stderr=devnull))
+resized(roof, joinpath(dir, "before.png"), 200, 300)
+resized(roof, joinpath(dir, "badge.png"), 20, 90)
+resized(roof, joinpath(dir, "big.png"), 1000, 2000)
 
 "A window that isn't on the screen, on a file with `text` in it"
 window(text; name="page.md") = begin
@@ -34,6 +36,19 @@ line(e, words) = findfirst(startswith(words), e.buf.lines)
 
 "The pieces of line `i` as they're on screen"
 segs(e, i) = [s for vl in K.item(e, i).content.lines for s in vl.segs]
+
+"The pictures on the page of `e` and on the parts that it shows of other pages, as the window has them now"
+pictures_under(e) = begin
+  out, todo = K.Picture[], Any[scene(window_of(e))]
+  while !isempty(todo)
+    r = pop!(todo)
+    from = r isa ConcreteRect ? r.from : nothing
+    while from isa GeometricUI; from = from.from; end
+    from isa K.Picture && !(from in out) && push!(out, from)
+    r isa ConcreteRect && append!(todo, r.children)
+  end
+  out
+end
 
 "The pictures that line `i` shows in its text"
 pictures(e, i) = [s.node.node for s in segs(e, i) if s.node !== nothing && s.node.node isa K.Picture]
@@ -96,8 +111,43 @@ end
   e, w = window("Soon: ![later](later.png) here.\n"; name="later.md")
   @test isempty(pictures(e, 1)) && occursin("later", words(e, 1))
   cp(joinpath(dir, "before.png"), joinpath(dir, "later.png"))
+  sleep(K.PICTURE_LOOKS[1] + 0.05)
   frame(w); frame(w)
   @test only(pictures(e, 1)).path == joinpath(dir, "later.png")
+end
+
+@testset "a page shows a picture again once another program has written it, $(async ? "read on another thread" : "read at once")" for async in (false, true)
+  K.PAGE_ASYNC[] = async
+  write(joinpath(dir, "part.md"), "## Part\n\n![plan](plan.png)\n")
+  for (name, text) in ("line" => "# A\n\n![plan](plan.png)\n", "text" => "Now: ![plan](plan.png) here.\n",
+                       "cell" => "| A | B |\n|---|---|\n| ![plan](plan.png) | x |\n", "part" => "# A\n\n![[part#Part]]\n")
+    plan = joinpath(dir, "plan.png")
+    rm(plan, force=true)
+    e, w = window(text; name="plan-$name.md")
+    shown() = [(K.num(p.w), K.num(p.h)) for p in pictures_under(e)]
+    "Draw frames until the page shows `sizes`, for 5 seconds at the most"
+    until(sizes) = begin
+      from = time()
+      while time() - from < 5 && shown() != sizes; sleep(0.05); frame(w); end
+      shown() == sizes
+    end
+    ok = until([])
+    @test ok
+    cp(joinpath(dir, "before.png"), plan)
+    ok = until([(300.0, 200.0)])
+    @test ok
+    cp(joinpath(dir, "badge.png"), plan, force=true)
+    ok = until([(90.0, 20.0)])
+    @test ok
+    rm(plan)
+    ok = until([])
+    @test ok
+    # A window with nothing to draw looks again by itself
+    foreach(_ -> frame(w), 1:3)
+    @test 0 < w.wake <= K.PICTURE_LOOKS[2]
+    close(w)
+  end
+  K.PAGE_ASYNC[] = nothing
 end
 
 @testset "as plain text, a picture shows its Markdown while the caret is in it" begin

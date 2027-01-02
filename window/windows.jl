@@ -830,6 +830,7 @@ inputs(e::Editor) = begin
   behind_of(e) === nothing || return nothing
   (page_loading(e) || title_ring_active(e) || folder_pages_busy()) && return nothing
   behind_waits(e) && return nothing
+  picture_files_changed!(e) && return nothing
   win = window_of(e)
   (win === nothing || win.animating || !isempty(popups(win))) && return nothing
   pal_key = if e.popup == :none
@@ -870,7 +871,8 @@ inputs(e::Editor) = begin
   end
   # Keep the caret blink timer paced accurately when describe(e) is skipped
   f = win.focus
-  win.wake = f isa Editor && caret_blinks(f, e, win) ? 0.51 - mod(time() - f.blink, 0.5) : 0.0
+  win.wake = f isa Editor && caret_blinks(f, e, win) ? 0.51 - mod(time() - f.blink, 0.5) :
+             isempty(get(state_of(e, PagePictures).files, b.path, ())) ? 0.0 : PICTURE_LOOKS[2]
   tscroll = get(e.nodes, :tabs_scroll, nothing)
   opane = get(e.nodes, :outline_pane, nothing)
   # Clearing the flow cache also invalidates the buffer's layout. Rebuild it

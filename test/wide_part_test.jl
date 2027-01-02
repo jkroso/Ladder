@@ -14,13 +14,14 @@
 @use "github.com/jkroso/UI.jl"...
 @use GeometryBasics: Vec2
 @use "./drive" drive middle
+@use "./resized" resized
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
 # A picture far wider than the page's text, and one narrower than it
 const roof = joinpath(K.pages_dir[], "photos", "3 roof.png")
-run(pipeline(`sips -z 500 1500 $roof --out $(joinpath(dir, "wide.png"))`, stdout=devnull, stderr=devnull))
-run(pipeline(`sips -z 200 300 $roof --out $(joinpath(dir, "small.png"))`, stdout=devnull, stderr=devnull))
+resized(roof, joinpath(dir, "wide.png"), 500, 1500)
+resized(roof, joinpath(dir, "small.png"), 200, 300)
 
 const PAGE = """
 # Parts

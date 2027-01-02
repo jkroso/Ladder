@@ -8,6 +8,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
+@use "./resized" resized
 
 const dir = mktempdir()
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -154,9 +155,9 @@ end
 
 # Pictures in a table's cells, like a table of a part before and after a change
 const roof = joinpath(K.pages_dir[], "photos", "3 roof.png")
-run(pipeline(`sips -z 200 300 $roof --out $(joinpath(dir, "before.png"))`, stdout=devnull, stderr=devnull))
-run(pipeline(`sips -z 200 300 $roof --out $(joinpath(dir, "after shot.png"))`, stdout=devnull, stderr=devnull))
-run(pipeline(`sips -z 600 1200 $roof --out $(joinpath(dir, "big.png"))`, stdout=devnull, stderr=devnull))
+resized(roof, joinpath(dir, "before.png"), 200, 300)
+resized(roof, joinpath(dir, "after shot.png"), 200, 300)
+resized(roof, joinpath(dir, "big.png"), 600, 1200)
 
 "The pictures that a cell's flow shows"
 pictures(f) = [seg.node.node for vl in f.lines for seg in vl.segs if seg.node !== nothing && seg.node.node isa K.Picture]
