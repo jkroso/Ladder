@@ -49,7 +49,7 @@ write(page, "# A tank\n\n```level\n3\n```\n\nThe end.\n\n```julia\nx = 1\n```\n"
 "An agent of these tests: it writes the words that it was given to a file, notes its folder, and runs `change` on the code"
 agent(name, change, said...) = begin
   path = joinpath(dir, name)
-  write(path, "#!/bin/sh\nprintf '%s' \"\$1\" > \"$(in_shell(dir))/asked.txt\"\npwd > \"$(in_shell(dir))/where.txt\"\n$change\n" * join(("echo \"$s\"" for s in said), "\n") * "\n")
+  write(path, "#!/bin/sh\nprintf '%s' \"\$1\" > \"$(in_shell(dir))/asked.txt\"\n(pwd -W || pwd) 2>/dev/null > \"$(in_shell(dir))/where.txt\"\n$change\n" * join(("echo \"$s\"" for s in said), "\n") * "\n")
   path
 end
 const wider = agent("wider.sh", "sed -i.bak 's/^wide(l::Level) = 200px/wide(l::Level) = 120px/' \"$(in_shell(source))\"", "I read the file.", "", "The bar is 120 pixels wide now.")

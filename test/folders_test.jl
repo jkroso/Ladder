@@ -86,7 +86,11 @@ end
 "Give the folder or the file at `path` the time `t` as the time that it last changed"
 stamp(path, t) = run(`touch -m -t $(Libc.strftime("%Y%m%d%H%M.%S", t)) $path`)
 "Give the folder at `path` and everything in it, at any depth, the time `t`"
-stamp_all(path, t) = run(`find $path -exec touch -m -t $(Libc.strftime("%Y%m%d%H%M.%S", t)) "{}" +`)
+stamp_all(path, t) = begin
+  all = [path]
+  isdir(path) && for (at, dirs, files) in walkdir(path); append!(all, joinpath.(at, [dirs; files])); end
+  run(`touch -m -t $(Libc.strftime("%Y%m%d%H%M.%S", t)) $all`)
+end
 "Wait until `f()` is true, for no longer than `s` seconds, and say whether it is"
 wait_until(f; s=10) = (t0 = time(); while !f() && time() - t0 < s; sleep(0.05) end; f())
 "The bytes of every file in the folder at `path`, at any depth, hidden ones too"

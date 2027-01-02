@@ -161,7 +161,7 @@ end
   write(joinpath(canon, "Humans", "Dating.md"), "+++\ncomplete = false\n+++\n\nWords.\n")
   write(joinpath(canon, "Humans", "Gene.review"), "+++\ntitle = \"The Selfish Gene\"\n+++\n\nGenes.\n")
   script = joinpath(canon, ".bin", "publish")
-  write(script, "#!/bin/sh\n{ pwd; echo \"kip=\${KIP_FROZEN:-none}\"; echo \"\$PATH\"; } > sent.txt\necho Making the site\necho Sent it\n")
+  write(script, "#!/bin/sh\n{ pwd -W 2>/dev/null || pwd; echo \"kip=\${KIP_FROZEN:-none}\"; echo \"\$PATH\"; } > sent.txt\necho Making the site\necho Sent it\n")
   chmod(script, 0o755)
   kind = only(filter(k -> k.name == "Blog", K.choices_for(K.KindChoice, e)))
   Base.invokelatest(K.show_folder_as!, e, K.FS.get(FSPath(canon)), kind)
@@ -179,7 +179,7 @@ end
   withenv("KIP_FROZEN" => "1") do
     publish(canon)
   end
-  @test K.PUBLISHED[canon] == "Published. Your script .bin/publish made the site and sent it. The site is at https://canon.example.com"
+  @test K.PUBLISHED[canon] == "Published. Your script $(K.Blogs.SCRIPT) made the site and sent it. The site is at https://canon.example.com"
   ran = readlines(joinpath(canon, "sent.txt"))
   # The script ran in the blog's folder, with a terminal's folders of commands, and without what the Julia of Ladder is told
   @test realpath(ran[1]) == realpath(canon) && ran[2] == "kip=none" && occursin(expanduser("~/.juliaup/bin"), ran[3])
@@ -190,7 +190,7 @@ end
   # A script that fails says why, in its last words
   write(script, "#!/bin/sh\necho Making the site\necho 'ssh: Could not resolve hostname raspberrypi.lan' >&2\nexit 255\n")
   publish(canon)
-  @test K.PUBLISHED[canon] == "Your script .bin/publish stopped, and said: ssh: Could not resolve hostname raspberrypi.lan"
+  @test K.PUBLISHED[canon] == "Your script $(K.Blogs.SCRIPT) stopped, and said: ssh: Could not resolve hostname raspberrypi.lan"
   shot("canon-stopped.png")
 end
 
