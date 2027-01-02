@@ -32,7 +32,7 @@ when there's none below the home folder.
 project_root(dir) = begin
   d = dir
   while d != homedir() && d != dirname(d)
-    any(m -> ispath(joinpath(d, m)), PROJECT_MARKS) && return d
+    any(m -> ispath(stat_of(joinpath(d, m))), PROJECT_MARKS) && return d
     d = dirname(d)
   end
   dir
@@ -56,7 +56,7 @@ find_named(root, names; budget=FIND_BUDGET, ignored=Folders.ignored()) = begin
       for name in found
         path = joinpath(dir, name)
         left_out(path, ignored) && continue
-        if isdir(path)
+        if isdir(stat_of(path))
           name == "node_modules" || push!(deeper, path)
         elseif any(t -> endswith(slashed(lowercase(path)), t), ends)
           return path
@@ -73,7 +73,7 @@ wiki_file(dir, name; root=project_root(dir), ignored=Folders.ignored()) = begin
   names = ismarkdown(name) ? [name] : [name * ".md", name]
   for top in unique([dir, root]), n in names
     path = abspath(top, expanduser(n))
-    isfile(path) && return path
+    isfile(stat_of(path)) && return path
   end
   find_named(root, names; ignored)
 end
@@ -84,7 +84,7 @@ wiki_resolve(dir, name; root=project_root(dir), ignored=Folders.ignored()) = beg
   found === nothing || return found
   names = ismarkdown(name) ? [name] : [name * ".md", name]
   new = abspath(dir, names[1])
-  isdir(dirname(new)) ? new : joinpath(dir, basename(new))
+  isdir(stat_of(dirname(new))) ? new : joinpath(dir, basename(new))
 end
 
 """
@@ -108,11 +108,11 @@ follow_wiki!(e, target) = begin
   name = String(strip(name))
   isempty(name) && return (go_heading!(e, e.buf.path, heading); e)
   path = wiki_path(e, name)
-  if !isempty(heading) && ismarkdown(path) && isfile(path)
+  if !isempty(heading) && ismarkdown(path) && isfile(stat_of(path))
     go_heading!(e, path, heading)
     return e
   end
-  isfile(path) ? show_path!(e, path) : open!(e, path)
+  isfile(stat_of(path)) ? show_path!(e, path) : open!(e, path)
 end
 
 # While you type the name in a wiki link, the list of names under the caret

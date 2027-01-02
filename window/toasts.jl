@@ -169,7 +169,9 @@ save_or_say!(save, e) = begin
   try
     save(e)
   catch err
-    toast!(:save, "Ladder couldn't save your changes", "$(trouble(err)). They're still in this window."; in_window=e)
+    dir = dirname(e.buf.path)
+    why = err isa Base.IOError && !isempty(dir) && !isdir(stat_of(dir)) ? "Ladder can't reach the folder $(tilde(dir))" : trouble(err)
+    toast!(:save, "Ladder couldn't save your changes", "$why. They're still in this window."; in_window=e)
     return false
   end
   untoast!(:save; in_window=e)

@@ -214,7 +214,7 @@ follow!(e, url) = begin
   go_lines!(e, url) && return e   # lines of a file, like main.jl#L12-L20
   occursin('#', url) && follow_heading!(e, url) && return e   # a heading of a page, like welcome.md#tables
   to = linked_file(e, url)
-  to !== nothing && (ispath(to[1]) || web_link(to[1]) !== nothing) && return show_path!(e, to[1])
+  to !== nothing && (ispath(stat_of(to[1])) || web_link(to[1]) !== nothing) && return show_path!(e, to[1])
   # The address of a page of Markdown on a web server shows in the window: see "a page from a web server"
   reads_here(e, url) && return get_page!(e, url, else_browser=true)
   # An email's link opens an address. It starts no program, and opens no file of another computer.
@@ -234,8 +234,8 @@ show_path!(e, path) = begin
   hosted(e) === nothing || return show_path!(top_editor(e), path)   # a link in a part of another page shows in the window
   address = web_link(path)
   address === nothing || return get_page!(e, address, else_browser=true)
-  isfile(path) && return open!(e, path)
-  (isdir(path) && !ispackage(path)) || return open_url(path)
+  isfile(stat_of(path)) && return open!(e, path)
+  (isdir(stat_of(path)) && !ispackage(path)) || return open_url(path)
   path = unended(path)
   # The folder's own page says its kind, and loads the code of the kind. It runs now if it hasn't, and
   # the rest goes on with that code.

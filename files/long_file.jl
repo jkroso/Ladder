@@ -437,7 +437,7 @@ STEP or IGES file covers it once SolidCraft has made its model.
 model_part(e) = begin
   b = e.buf
   ext = lowercase(splitext(b.path)[2])
-  (b.view == :file && hosted(e) === nothing && (ext in MODELS || ext in SOLIDS) && isfile(b.path)) || return nothing
+  (b.view == :file && hosted(e) === nothing && (ext in MODELS || ext in SOLIDS) && isfile(stat_of(b.path))) || return nothing
   m = node!(() -> STLViewer(path=b.path, fill=true), e, (:model_page, b.path))
   if ext in SOLIDS
     solid!(m, b.path) === nothing && return nothing
@@ -453,7 +453,7 @@ end
 model_shown(e) = model_part(e) !== nothing
 
 "What the top bar says of a file that's only shown: how big it is and when it changed"
-file_about(path) = bytes(filesize(path)) * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", mtime(path))
+file_about(path) = bytes(filesize(stat_of(path))) * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", mtime(stat_of(path)))
 
 "What of the file at `path` fills its own page as a picture does: a picture. Nothing for any other file."
 file_fill(path) = begin
@@ -473,10 +473,10 @@ moves it. Its bar of buttons shows while the mouse is over the foot of the page.
 """
 file_zoom(e) = begin
   b = e.buf
-  (b.view == :file && hosted(e) === nothing && isfile(b.path)) || return nothing
+  (b.view == :file && hosted(e) === nothing && isfile(stat_of(b.path))) || return nothing
   v = get(e.nodes, (:file_zoom, b.path), nothing)
   # The file is looked at again only when it changes, since this is asked several times in each frame
-  read = mtime(b.path)
+  read = mtime(stat_of(b.path))
   if v === nothing || v.read != read
     what = file_fill(b.path)
     what === nothing && return nothing
@@ -502,7 +502,7 @@ sheet_size_key!(e, command) = nothing
 "The player that covers the page's space with the video in the file that shows, or nothing if the page shows no video"
 video_part(e) = begin
   b = e.buf
-  (b.view == :file && hosted(e) === nothing && lowercase(splitext(b.path)[2]) in VIDEOS && isfile(b.path)) || return nothing
+  (b.view == :file && hosted(e) === nothing && lowercase(splitext(b.path)[2]) in VIDEOS && isfile(stat_of(b.path))) || return nothing
   p = node!(() -> VideoPlayer(path=b.path), e, (:video_page, b.path))
   b.about = file_about(b.path)
   p
@@ -670,11 +670,11 @@ describe(v::FileView) = begin
   end
   own === nothing || return Box(width(grow=grow), Alignment.Start, own)
   # A folder with no page of its own shows its folders and files as the sidebar does
-  isdir(v.path) && return Box(width(grow=grow), Alignment.Start, node!(() -> FolderPage(path=v.path), e, (:folder_page, v.path)))
-  isfile(v.path) || return words((label("$(basename(v.path)) isn't there any more", 15px),))
-  about = bytes(filesize(v.path)) * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", mtime(v.path))
+  isdir(stat_of(v.path)) && return Box(width(grow=grow), Alignment.Start, node!(() -> FolderPage(path=v.path), e, (:folder_page, v.path)))
+  isfile(stat_of(v.path)) || return words((label("$(basename(v.path)) isn't there any more", 15px),))
+  about = bytes(filesize(stat_of(v.path))) * "  ·  Changed " * time_text("%-d %b %Y, %H:%M", mtime(stat_of(v.path)))
   # An empty CSV file that the page changes shows a table to write in
-  filesize(v.path) == 0 && !(e.buf.path == v.path && table_text(e.buf)) &&
+  filesize(stat_of(v.path)) == 0 && !(e.buf.path == v.path && table_text(e.buf)) &&
     return words((label("$(basename(v.path)) is empty", 15px), label(about, 12px, color=colours.dim)))
   # A model and a player are components, so they get the colours and the text size that a live block gives them
   with_theme(component_theme(e.zoom)) do

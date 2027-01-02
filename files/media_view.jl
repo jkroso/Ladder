@@ -624,7 +624,7 @@ istable(path) = (x = lowercase(splitext(path)[2]); x in TABLES || x in Logs.LOGS
 const table_files = Dict{String,Tuple{Float64,Int,Csvs.Table}}()
 "The table in the CSV or JSONL file at `path`. The file is read once, and again when it changes on the disk."
 file_table(path) = begin
-  s = stat(path)
+  s = stat_of(path)
   at, size = Float64(s.mtime), Int(s.size)
   kept = get(table_files, path, nothing)
   kept !== nothing && kept[1] == at && kept[2] == size && return kept[3]

@@ -171,7 +171,7 @@ end
 "Release an unmodified, idle video editor when leaving its file, or drop native players/image cache if kept."
 leave_video!(e, path) = begin
   isempty(path) && return nothing
-  for key in ((:video, path), (:video, isdir(path) ? joinpath(path, PROJECT_FILE) : path))
+  for key in ((:video, path), (:video, isdir(stat_of(path)) ? joinpath(path, PROJECT_FILE) : path))
     v = get(e.nodes, key, nothing)
     v isa Videos.VideoView || continue
     busy = !isempty(v.transcripts.active) || (v.export_job !== nothing && !v.export_job.done)

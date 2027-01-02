@@ -1442,7 +1442,7 @@ It's nothing for a file that git doesn't keep, one with no change, one with a
 new name, and one that a merge left in two forms.
 """
 commit_change(e, path::AbstractString) = begin
-  (isempty(path) || !isfile(path)) && return nothing
+  (isempty(path) || !isfile(stat_of(path))) && return nothing
   root = git_top(dirname(path))
   isempty(root) && return nothing
   kind = Git.mark(watch_git!(e, root), relative(path, root))

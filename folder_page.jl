@@ -7,7 +7,7 @@
 #     page_note(e, :downloads, "Nothing has been downloaded yet.")
 
 @use "github.com/jkroso/Prospects.jl" @def mixin!
-@use "./paths" relative
+@use "./paths" relative stat_of
 @use "./app/facts" support_dir caches_dir
 @use "github.com/jkroso/MiniFB.jl"...
 @use "github.com/jkroso/UI.jl" padding background border shadow Shadow BorderSide BorderStyle Radius rgb pt mm px Container Box Stack Column Row Scroll ScrollbarMode scroll_into_view! Image Wedge Text TextAlign width height GrowType Alignment radius ConcreteText ConcreteRect font SemanticUI Theme describe window_of handled ishovered cursor viewport MouseScroll image_aspect Icon click_starts! click_ends!
@@ -222,7 +222,7 @@ Finder: where that app is, or an empty string when macOS has no app for the file
 Windows and Linux give the app's name: see system/opener.jl.
 """
 opener(path) = begin
-  isfile(path) || return ""
+  isfile(stat_of(path)) || return ""
   # The top bar asks in each frame, and the system looks through its list of apps each time
   got = get(OPENERS, path, nothing)
   got !== nothing && time() - got[2] < 5 && return got[1]
@@ -423,11 +423,12 @@ const not_pictures = Dict{String,Float64}()
 
 "The key, for an Image, of the picture in the file at `path`, or nothing if the file isn't a picture"
 picture_key(path) = begin
-  isfile(path) || return nothing
-  get(not_pictures, path, -1.0) == mtime(path) && return nothing
+  s = stat_of(path)
+  isfile(s) || return nothing
+  get(not_pictures, path, -1.0) == mtime(s) && return nothing
   key = lowercase(splitext(path)[2]) in PICTURES ? path : picture(path)
   ok = key !== nothing && try image_aspect(key) > 0 catch; false end
-  ok ? key : (length(not_pictures) > 1024 && empty!(not_pictures); not_pictures[path] = mtime(path); nothing)
+  ok ? key : (length(not_pictures) > 1024 && empty!(not_pictures); not_pictures[path] = mtime(s); nothing)
 end
 
 "The file of Ladder's settings that a test gives, so that it doesn't change yours, or \"\" for the usual one"

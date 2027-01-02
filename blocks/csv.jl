@@ -24,6 +24,7 @@
 # file has it, quotes and all. It draws nothing.
 
 @use "../numbers" isnumber sortkey
+@use "../paths" stat_of
 @use "../dates" when dayfirst
 
 const MOST_COLUMNS = 40
@@ -300,7 +301,7 @@ words for the page. It never throws.
 """
 load(path; most=MOST_ROWS, upto=MOST_BYTES) = begin
   name = basename(path)
-  isfile(path) || return nothing_to_show("Ladder can't find the file $name.")
+  isfile(stat_of(path)) || return nothing_to_show("Ladder can't find the file $name.")
   try
     bytes = open(io -> read(io, upto + 1), path)
     more = length(bytes) > upto

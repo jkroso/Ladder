@@ -703,7 +703,7 @@ open!(e, path; record=true) = begin
   no_new_tab!(e)   # a file that shows in a new tab takes the tab's place
   keep_recent!(e, path)
   # The sidebar lists a folder that shows, so its path ends where the top bar's does, and the folder that a file or web page is in.
-  at = isdir(path) ? path : dirname(path)
+  at = isdir(stat_of(path)) ? path : dirname(path)
   if e.folder != at && !isremote(path)
     e.folder = at
     list_files!(e; wait_inline=false)

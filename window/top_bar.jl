@@ -362,7 +362,7 @@ has no lock, and a kind of folder whose own page takes changes its own way, as
 a company's books take a new invoice, has a method of this that says false.
 """
 shows_lock(e, @nospecialize(o)) = true
-shows_lock(e, d::AbstractDirectory) = (p = path_of(d); isdir(p) && !iswritable(p))
+shows_lock(e, d::AbstractDirectory) = (p = path_of(d); isdir(stat_of(p)) && !iswritable(p))
 
 """
 What the right end of the top bar has for the page of `o`, a file or a folder

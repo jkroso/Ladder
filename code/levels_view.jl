@@ -281,7 +281,7 @@ levels of a page: see `PAGE_LEVELS`. So has a page of the browser folder,
 which is a copy of a web page. An email file has levels of its own: see
 `email_levels`.
 """
-md_file(b::Buffer) = b.view in MD_VIEWS && ismarkdown(b.path) && isfile(b.path) && !in_browser(b.path) && !is_reply(b.path)
+md_file(b::Buffer) = b.view in MD_VIEWS && ismarkdown(b.path) && isfile(stat_of(b.path)) && !in_browser(b.path) && !is_reply(b.path)
 const LEVELS_KEY = :levels
 const OPENS_IN = 0.14    # seconds for the menu to drop down from the picture
 

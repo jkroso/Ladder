@@ -19,7 +19,7 @@
 # from here never stops a commit that another program makes at that moment.
 
 @use "github.com/jkroso/Prospects.jl" @def
-@use "../paths" unended
+@use "../paths" unended stat_of
 @use "../ago" ago
 
 "How many seconds what git said stays good, before git is asked again"
@@ -73,9 +73,9 @@ there's none. A folder of a submodule or of a second checkout has a file
 called `.git`, and that counts too.
 """
 top(path::AbstractString) = begin
-  d = isdir(path) ? unended(abspath(path)) : dirname(abspath(path))
+  d = isdir(stat_of(path)) ? unended(abspath(path)) : dirname(abspath(path))
   while true
-    ispath(joinpath(d, ".git")) && return d
+    ispath(stat_of(joinpath(d, ".git"))) && return d
     up = dirname(d)
     up == d && return ""
     d = up

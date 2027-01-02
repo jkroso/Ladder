@@ -50,8 +50,8 @@ the `theme` of its front matter, when it's Sepia, Paper or Night.
 own_theme(dir::AbstractString) = begin
   file = joinpath(dir, FOLDER_PAGE)
   # A folder that macOS doesn't let Ladder look in, like the Trash without Full Disk Access, has no page
-  st = try stat(file) catch; nothing end
-  if st === nothing || !isfile(st)
+  st = stat_of(file)
+  if !isfile(st)
     delete!(OWN_THEMES, dir)
     return nothing
   end
@@ -90,7 +90,7 @@ theme_place(e) = begin
   path = e.buf.path
   isempty(path) && return isabspath(e.folder) ? e.folder : nothing
   isabspath(path) || return nothing
-  e.buf.view == :file && isdir(path) ? path : dirname(path)
+  e.buf.view == :file && isdir(stat_of(path)) ? path : dirname(path)
 end
 
 "What a window found when it last looked for its folder's theme"

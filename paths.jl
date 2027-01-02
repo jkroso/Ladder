@@ -11,7 +11,7 @@
 #     kept_name("localhost:3000")                                # the same, or "localhost%3A3000" on Windows
 #     has_scheme("https://julialang.org")                        # true, and false for "C:\\notes\\a.md"
 
-export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme, on_computer, computer_answers
+export inside_path, past_path, relative, slashed, from_top, tilde, joined, kept_name, given_name, unended, has_scheme, on_computer, computer_answers, stat_of
 
 "What's between the names of a path on this system"
 const BETWEEN = Base.Filesystem.path_separator
@@ -65,6 +65,17 @@ computer_answers(path::AbstractString; wait::Bool=false, ask=isdir) = begin
     SHARES[share]
   end
   wait && said === nothing && job !== nothing ? fetch(job)::Bool : said
+end
+
+"""
+What the disk says of `path`, as `stat` gives it, for what Ladder asks while it
+draws: `isfile(stat_of(path))`. A file of a computer that the network has lost
+isn't there. Julia's own `stat`, `isfile` and `mtime` throw for one, and an
+error while a page is drawn ends Ladder, with the words that you haven't saved.
+"""
+stat_of(path::AbstractString) = begin
+  computer_answers(path) === false && return Base.Filesystem.StatStruct()
+  try stat(path) catch err; err isa Base.IOError || rethrow(); Base.Filesystem.StatStruct() end
 end
 
 "True when `p` is the path `at`, or the path of something in the folder at `at`"

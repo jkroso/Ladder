@@ -242,10 +242,10 @@ framed(key, most=260px; page=false) = begin
 end
 
 "The `FS.File` object for `path`, or nothing when `path` isn't a regular file."
-file_object(path) = isfile(path) ? (try FS.File(path) catch; nothing end) : nothing
+file_object(path) = isfile(stat_of(path)) ? (try FS.File(path) catch; nothing end) : nothing
 
 unmade_object(path) = begin
-  (ispath(path) || isempty(splitext(path)[2])) && return nothing
+  (ispath(stat_of(path)) || isempty(splitext(path)[2])) && return nothing
   o = try FS.File(path) catch; nothing end
   o !== nothing && Base.invokelatest(embeds_unmade, o) === true ? o : nothing
 end
@@ -542,7 +542,7 @@ text_look(path) = begin
   found = try reading(path, tidy=false, most=MOST_PAGE) catch; nothing end
   found === nothing && return nothing
   lines, more = found
-  about = more ? "First $(bytes(MOST_PAGE)) of $(bytes(filesize(path)))" :
+  about = more ? "First $(bytes(MOST_PAGE)) of $(bytes(filesize(stat_of(path))))" :
           any(too_long, lines) ? "Lines over $(commas(MOST_LINE)) characters are cut short" : ""
   Buffer(path=path, view=:text, lines=map(shown_line, lines), about=about)
 end
@@ -551,9 +551,9 @@ end
 too_long(s::AbstractString) = ncodeunits(s) > MOST_LINE && length(s) > MOST_LINE
 
 "True when `b` shows a profile/trace file at any of its levels"
-trace_page(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && is_trace_file(b.path)
+trace_page(b::Buffer) = b.view in FILE_VIEWS && isfile(stat_of(b.path)) && is_trace_file(b.path)
 "True when `b` shows a structured `.jsonl`/`.ndjson` log file at any of its levels"
-log_page(b::Buffer) = b.view in FILE_VIEWS && isfile(b.path) && is_log_file(b.path)
+log_page(b::Buffer) = b.view in FILE_VIEWS && isfile(stat_of(b.path)) && is_log_file(b.path)
 
 """
 The ways that the file of `b` can show, from its lowest level to its highest,
@@ -577,10 +577,10 @@ file_views(b::Buffer) = begin
 end
 
 compute_file_views(b::Buffer) = begin
-  isdir(b.path) && return ()   # a folder that shows in the page has one way to show
+  isdir(stat_of(b.path)) && return ()   # a folder that shows in the page has one way to show
   (trace_page(b) || log_page(b) || json_page(b) || html_page(b) || term_page(b) || chat_page(b) || cut_page(b) || art_page(b) || pdf_page(b)) && return FILE_VIEWS
   if file_has_view(b.path)
-    s = stat(b.path)
+    s = stat_of(b.path)
     isfile(s) && (filesize(s) == 0 || text_file(b.path)) && return FILE_VIEWS
     # A file of bytes that an extension shows, like a capture of packets, has its bits and its bytes under that, and no text
     isfile(s) && return BYTE_VIEWS

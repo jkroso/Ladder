@@ -19,7 +19,7 @@
 @use "./files/eml" => Eml
 @use "./files/remote" => Remote
 @use "./files/whole_file" write_whole
-@use "./paths" on_computer computer_answers
+@use "./paths" on_computer computer_answers stat_of
 @use "./folder_page" MARKDOWN ZIPS CUTS ARTS TABLES TERMINALS CHATS on_screen
 @use "./look" exports...
 @use "./flow" exports...
@@ -311,7 +311,7 @@ the site's address, as `ln -s https://julialang.org Julia` makes. It leads to
 no file, so the Finder can't open it, but a click on it in Ladder shows the site.
 """
 web_link(path::AbstractString) = begin
-  islink(path) || return nothing
+  (try islink(path) catch; false end) || return nothing
   to = try readlink(path) catch; return nothing end
   isremote(to) ? to : nothing
 end
@@ -434,7 +434,7 @@ the document keeps its own. Returns the lines of the document that changed, as
 """
 refresh!(b::Buffer) = begin
   isempty(b.path) && return
-  s = stat(b.path)
+  s = stat_of(b.path)
   isfile(s) || return
   # The Mac's mark can go on a file, or come off it, while the file is open
   prot = Eml.isemail(b.path) || julia_own(b.path) || !iswritable(b.path) || sealed(b)
@@ -1178,7 +1178,7 @@ end
 
 "The path that the module of the page at `path` is kept by: the file's real path, as Kip keeps a module by, the address of a page on the web, or \"\" for an unsaved page"
 page_key(path::AbstractString) =
-  isempty(path) ? "" : isremote(path) ? String(path) : isfile(path) ? realpath(path) :
+  isempty(path) ? "" : isremote(path) ? String(path) : isfile(stat_of(path)) ? realpath(path) :
   normpath(isabspath(path) ? String(path) : joinpath(working_dir(), path))
 
 "The path that a link wrote with `escaped`"
@@ -1266,10 +1266,10 @@ shows for it is the list of its files.
 """
 text_file(path::AbstractString) = begin
   lowercase(splitext(path)[2]) in ZIPS && return false
-  at = mtime(path)
+  at = mtime(stat_of(path))
   kept = get(TEXT_READ, path, nothing)
   kept !== nothing && kept[1] == at && return kept[2]
-  found = isfile(path) && (try reading(path, tidy=false) !== nothing catch; false end)
+  found = isfile(stat_of(path)) && (try reading(path, tidy=false) !== nothing catch; false end)
   length(TEXT_READ) >= 16 && empty!(TEXT_READ)
   TEXT_READ[path] = (at, found)
   found

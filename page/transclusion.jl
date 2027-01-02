@@ -259,7 +259,7 @@ show_part!(v::Transclusion, e, target::String) = begin
     pslot = (:part_path, e.buf.path, name)
     phit = get(e.flows, pslot, nothing)
     now = time()
-    cached_path = if phit isa Tuple && (phit[2] == e.buf.version && (now - phit[3] < 2.0 || (!isempty(phit[1]) && isfile(phit[1]))))
+    cached_path = if phit isa Tuple && (phit[2] == e.buf.version && (now - phit[3] < 2.0 || (!isempty(phit[1]) && isfile(stat_of(phit[1])))))
       phit[1]::String
     else
       nothing
@@ -286,7 +286,7 @@ show_part!(v::Transclusion, e, target::String) = begin
       key = (e.buf.path, name, dir, root)
       val, _ = calc_run!(slot, key, () -> begin
         p = wiki_resolve(dir, name; root, ignored)
-        buf = if isfile(p) && ismarkdown(p)
+        buf = if isfile(stat_of(p)) && ismarkdown(p)
           b = reader(p)
           b isa Buffer && kinds(b)
           b
@@ -322,7 +322,7 @@ show_part!(v::Transclusion, e, target::String) = begin
   v.loading = false
   shown = isempty(name) ? title(path) : name
   note(words) = (v.note = words; v.tall = PART_NOTE_H; v)
-  isfile(path) || return note("There's no page called $shown")
+  isfile(stat_of(path)) || return note("There's no page called $shown")
   ismarkdown(path) || return note("Only a page of Markdown can show a part of itself here")
   path in host_paths(e) && return note("A page can't show a part of itself")
   length(host_paths(e)) >= DEEPEST_PART && return note("Parts of pages show inside each other too deeply to show $shown here")
