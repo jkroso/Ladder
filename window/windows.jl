@@ -865,9 +865,11 @@ inputs(e::Editor) = begin
   picker = made_picker(e)
   picker isa CodePicker && picker.asked !== nothing && return nothing
   Base.tls_world_age() < Base.get_world_counter() && return nothing
+  mode = 0x0   # who may write the file, which the lock in the top bar shows
   if !isempty(b.path)
     s = stat(b.path)
     (!isfile(s) || s.mtime != b.disk_at) && return nothing
+    mode = s.mode
   end
   # Keep the caret blink timer paced accurately when describe(e) is skipped
   f = win.focus
@@ -878,7 +880,7 @@ inputs(e::Editor) = begin
   # Clearing the flow cache also invalidates the buffer's layout. Rebuild it
   # before reusing the scene, even when the text and dimensions didn't change.
   h = hash((objectid(b), b.path, b.view, b.version, b.saved, b.caret, b.anchor, b.reading, e.flows.gen))
-  h = hash((b.plain, b.fixed, block_selection(b), picked(b), objectid(e.layout), e.scroll.offset, e.scroll.viewport, sideways(e)), h)
+  h = hash((b.plain, b.fixed, block_selection(b), picked(b), objectid(e.layout), e.scroll.offset, e.scroll.viewport, sideways(e), mode), h)
   h = hash((e.width, e.widest, e.zoom, e.font, e.weight, e.theme, theme_shown(e), THEMES_WRITTEN[]), h)
   h = hash((e.look, e.applied, e.panel, e.side, e.right, e.hidden, e.full_screen, e.hide_bar), h)
   h = hash((e.plain, e.spelling, SPELL_EPOCH[], e.wrap, e.numbers, e.shade, e.guide, e.code_font), h)
