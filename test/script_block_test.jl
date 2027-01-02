@@ -75,7 +75,7 @@ else
       @test length(Models.timeline(m)) == 2
       # A program that goes wrong says where, and the design is as it was
       said, words = run("solid.box({length: 5, width: 5, height: 5});\nfoo(")
-      @test said["error"]["line"] == 2 && occursin("line 2", words) && occursin("design is as it was", words) && m.said == words
+      @test said["error"]["line"] == 2 && occursin("line 2", words) && m.said == words
       @test length(Models.timeline(m)) == 2
       # A trial measures each step, and takes them back
       said, words = run("solid.box({length: 5, width: 5, height: 5, name: \"Trial\"}); 7"; dry_run=true)

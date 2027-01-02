@@ -416,7 +416,7 @@ end
 # The window is at the top of the tree. It has no levels of its own, and answers with those of the page as a whole, as the top bar shows them.
 levels(e::Editor) = levels(whole_part(e))
 level(e::Editor) = level(whole_part(e))
-level!(e::Editor, i::Int) = (level!(whole_part(e), i); e)
+level!(e::Editor, i::Int) = (level!(whole_part(e), i); one_more_frame!(e))   # a part can keep its level where the window doesn't look for a change
 
 # The document answers for a page, for a block that fills the window, and for a file with more than one way to show
 levels(d::Document) = begin

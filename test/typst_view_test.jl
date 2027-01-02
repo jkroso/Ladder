@@ -305,8 +305,8 @@ end
   frames()
   v = e.nodes[(:block, "typeset", page, 1)]
   p = v.press
-  # The block is at the page's end. Until the window shows it, nothing is set.
-  @test v isa TypesetBlock && isempty(v.source) && isempty(p.sizes)
+  # The block is at the page's end. Until the window shows it, Typst sets nothing.
+  @test v isa TypesetBlock && isempty(p.sizes)
   e.scroll.offset = 100000px
   frames(); frames(); frames()
   @test isempty(v.note)

@@ -189,7 +189,7 @@ end
   write(joinpath(dir, "plan.markdown"), "# Plan\n")
   K.open_finder!(e)
   typed("plan.md")   # the ending is part of the name that's matched
-  @test basename.(K.matches(e)) == ["plan.markdown", "plan.md"]
+  @test basename.(K.matches(e)) == ["plan.md", "plan.markdown"]   # the one with just that name is first
   typed("x")   # "plan.mdx" is in no name
   @test isempty(K.matches(e))
   key(Keys.escape)

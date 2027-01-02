@@ -31,9 +31,10 @@ headings(path) = (lines = K.text(path); [K.heading_slug(K.rest(lines[i], l.prefi
 
 @testset "each link goes somewhere" begin
   @test length(links) > 10
-  # Two pages are in no copy of Ladder until it has started there, since Ladder writes them when it starts: the startup
-  # page and the page of the ignored files. A link to one of them goes to where Ladder writes it.
-  written = normpath.((K.startup_page(), K.Folders.page()))
+  # Three pages are in no copy of Ladder until it has started there, since Ladder writes them when it starts: the startup
+  # page, the page of the ignored files and the page of what you put in PDF forms. A link to one of them goes to where
+  # Ladder writes it.
+  written = normpath.((K.startup_page(), K.Folders.page(), joinpath(pages, "settings", "pdf-profile.md")))
   for link in links
     file, heading = parts(link)
     @test isfile(joinpath(pages, file)) || normpath(joinpath(pages, file)) in written
