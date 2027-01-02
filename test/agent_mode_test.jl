@@ -12,6 +12,7 @@
 @use "github.com/jkroso/UI.jl/Interface/objc" libobjc cls sel msg nsstring
 @use "./drive" drive
 const HOLD_CMD = Sys.isapple() ? Keys.cmd : Keys.ctrl   # ⌘, which is Ctrl on Windows and Linux
+@use "./shell_program" shell_program in_shell in_address in_json
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -136,9 +137,9 @@ while IFS= read -r line; do
     done_ ;;
   esac
 done
-""", "HEARD" => heard, "PAGE" => page, "NOTES" => replace(notes, ' ' => "%20")))
+""", "HEARD" => in_shell(heard), "PAGE" => in_address(page), "NOTES" => replace(in_address(notes), ' ' => "%20")))
 chmod(agent, 0o755)
-K.SESSION_COMMAND[] = Cmd([agent])
+K.SESSION_COMMAND[] = shell_program(agent)
 
 # The models of the agents, as Ladder would get them from Claude Code, Grok and Codex. No agent is asked for them.
 const said_models = """{"type":"control_response","response":{"subtype":"success","request_id":"ladder-models","response":{"models":[
@@ -201,7 +202,7 @@ esac
   say '{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"cat plan.md","aggregated_output":"x","exit_code":0,"status":"completed"}}'
   say '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"It has paint."}}'
   say '{"type":"turn.completed","usage":{}}'
-""", "TURNS" => turns, "SERVED" => served))
+""", "TURNS" => in_shell(turns), "SERVED" => in_shell(served)))
 chmod(turner, 0o755)
 
 # Antigravity's program for a session, `agy acp`: it reads the lines of JSON-RPC that Ladder writes, writes each down, and
@@ -356,9 +357,16 @@ while IFS= read -r line; do
     esac ;;
   esac
 done
-""", "HEARD" => acp_heard, "DIR" => dir))
+""", "HEARD" => in_shell(acp_heard), "DIR" => in_shell(dir)))
 chmod(acp_agent, 0o755)
-K.ACP_COMMAND[] = Cmd([acp_agent])
+K.ACP_COMMAND[] = shell_program(acp_agent)
+"Say that the file at `path` changed at `when`, like 202611200900"
+changed_at(path, when) = begin
+  at = Libc.time(Libc.strptime("%Y%m%d%H%M", when))
+  f = Base.Filesystem.open(path, Base.Filesystem.JL_O_RDWR)
+  try Base.Filesystem.futime(f, at, at) finally close(f) end
+end
+
 "The lines of JSON-RPC that Antigravity's stand-in has heard"
 acp_lines() = isfile(acp_heard) ? readlines(acp_heard) : String[]
 
@@ -968,7 +976,7 @@ try
     @test (pane.field.width, length(pane.field.layout)) == words && pill.left < send.left - 40px
     # The tooltip says that the words go with what the button shows
     tip = only(p for p in K.popups(w) if p.key == :tooltip)
-    @test any(r -> occursin("Send with context  ⏎", sprint(show, r.from)), flat(tip.scene))
+    @test occursin("Send with context  ⏎", join(string(r.from.content) for r in flat(tip.scene) if r.from isa K.Text))
     # It shuts when the mouse leaves
     w.mouse = typeof(w.mouse)(send.left - 200px, send.top - 300px)
     onmouse(w, MouseMove(w.mouse, w)); frames(w, 3); sleep(2K.SEND_GROWS); frames()
@@ -981,11 +989,11 @@ try
     said = heard_lines()
     @test length(said) == 1 && occursin("\"type\":\"user\"", said[1]) && occursin("Make a table", said[1])
     # The outline's click put the section Brushes at the top of the window
-    @test occursin("<ladder>\\nThe window shows the file $page.\\nThe section in view is \\\"Brushes\\\".\\nThe caret is on line", said[1]) && occursin("under the heading \\\"Brushes\\\".\\nNothing is selected.\\n</ladder>\\n\\nMake a table", said[1])
+    @test occursin("<ladder>\\nThe window shows the file $(in_json(page)).\\nThe section in view is \\\"Brushes\\\".\\nThe caret is on line", said[1]) && occursin("under the heading \\\"Brushes\\\".\\nNothing is selected.\\n</ladder>\\n\\nMake a table", said[1])
     @test pane.session.id == "test-session"
     # The pane's heading is in the top bar, after the window's own buttons, so the talk starts right under the bar
     head, plus = named("Agent head"), named("New session")
-    @test head !== nothing && head.top >= 0px && head.top + head.height <= K.TOPBAR_H && head.left >= 70px
+    @test head !== nothing && head.top >= 0px && head.top + head.height <= K.TOPBAR_H && (!Sys.isapple() || head.left >= 70px)
     @test plus !== nothing && plus.top + plus.height <= K.TOPBAR_H && head.left + head.width <= plus.left < named("Agent").width
     @test items()[1] isa K.YouSaid && items()[1].words == "Make a table" && items()[1].about == "Brushes"
     # The words came in pieces, and they're one reply
@@ -1624,7 +1632,7 @@ try
     @test K.listed_agents(e) == ["Claude", "Antigravity", "Codex", "Grok"] && occursin("\nagentshidden=\n", read(K.settings_file(), String))
     e.remember = false
     frames()
-    K.TURN_COMMAND[] = Cmd([turner])
+    K.TURN_COMMAND[] = shell_program(turner)
     for (agent, step) in (("Codex", "Running cat plan.md"),)
       K.pane_agent!(pane, agent)
       frames()
@@ -1698,7 +1706,7 @@ try
     # Ladder said what it can do, asked for a session in the folder with what it says of itself, and for the accept-edits mode
     said = acp_lines()
     @test occursin("\"method\":\"initialize\"", said[1]) && occursin("\"terminal\":false", said[1])
-    @test occursin("\"method\":\"session/new\"", said[2]) && occursin("\"cwd\":\"$(s.dir)\"", said[2]) && occursin("\"append\":\"You are in Ladder", said[2])
+    @test occursin("\"method\":\"session/new\"", said[2]) && occursin("\"cwd\":\"$(in_json(s.dir))\"", said[2]) && occursin("\"append\":\"You are in Ladder", said[2])
     @test occursin("\"method\":\"session/set_mode\"", said[3]) && occursin("\"modeId\":\"accept-edits\"", said[3])
     @test occursin("\"method\":\"session/prompt\"", said[4]) && occursin("\"sessionId\":\"acp-1\"", said[4]) && occursin("Read the plan", said[4])
     # A command that its settings make it ask for shows Allow and Refuse, and Allow lets it run
@@ -2149,6 +2157,16 @@ try
     ok = until(() -> !g.busy)
     @test ok && !any(it -> it isa K.AgentWants, g.items[n+1:end]) && last(g.items).text == "It ran."
     @test any(l -> occursin("\"id\":\"7\"", l) && occursin("\"optionId\":\"allow\"", l), acp_lines())
+    # Two modes that you choose one right after the other: the late answer about the first doesn't undo the second
+    K.pane_mode!(pane, "plan"); K.pane_mode!(pane, "never")
+    ok = until(() -> isempty(g.modes_asked))
+    @test ok && g.mode == "never"
+    # A mode that the agent changes by itself still shows
+    K.mode_said!(g, "plan")
+    @test g.mode == "plan"
+    K.pane_mode!(pane, "never")
+    until(() -> isempty(g.modes_asked))
+    @test g.mode == "never"
     # From Never ask back to Auto, its mode is the same, so Ladder only stops allowing by itself
     before = length(acp_lines())
     K.pane_mode!(pane, "auto")
@@ -2240,7 +2258,7 @@ try
     @test K.agent_mode(e) && named("Agent") !== nothing && w.focus === pane.field
   end
 
-  @testset "A pasted picture goes with your words, and its button takes it away" begin
+  Sys.isapple() && @testset "A pasted picture goes with your words, and its button takes it away" begin
     K.agent_mode(e) || (K.agent_mode!(e); frames(w, 3))
     # ⌘V reads a clipboard that only this test uses
     pb = K.Pasteboard.private_board()
@@ -2257,7 +2275,7 @@ try
       # A screenshot app's picture is a file in a folder of temporary files, which is where this test's folder is
       shot = joinpath(dir, "Screenshot 1.png")
       save_scene(shot, K.Row(K.width(160px), K.height(80px), K.background(K.colorant"rgb(60,120,200)")), (160px, 80px))
-      @test any(t -> startswith(shot, t), K.PASSING)
+      @test K.in_passing(shot)
       K.focus(pane.field); frames()
       put("public.file-url", "file://" * replace(shot, " " => "%20"))
       key(Keys.v, Keys.cmd)
@@ -2351,7 +2369,7 @@ try
     pane.field.buf.lines = ["Give me a link"]
     K.send_words!(pane)
     ok = until(() -> !pane.session.busy)
-    @test ok && occursin("file://$page#L5-L7", last(items()).text)
+    @test ok && occursin("file://$(in_address(page))#L5-L7", last(items()).text)
     frames(w, 3)
     sub = pane.parts[(:reply, objectid(last(items())))]
     "The middle of the words of the link to `url` in the reply, in the window, or nothing"
@@ -2365,7 +2383,7 @@ try
       end
       nothing
     end
-    paint = link_place("file://$page#L5-L7")
+    paint = link_place("file://$(in_address(page))#L5-L7")
     talk = named("Agent")
     @test paint !== nothing && talk.top < paint[2] < talk.top + talk.height
     # The page is scrolled down, away from its line 5
@@ -2376,7 +2394,7 @@ try
     @test e.buf.path == page && e.buf.caret[1] == 5 && e.buf.lines[5] == "## Paint"
     @test w.focus === e && e.scroll.offset < 400px
     # A link to lines of another file shows that file, with the line near the top of the window
-    click(link_place("file://$(replace(notes, ' ' => "%20"))#L41"))
+    click(link_place("file://$(replace(in_address(notes), ' ' => "%20"))#L41"))
     frames(w, 3)
     @test e.buf.path == notes && e.buf.caret[1] == 41 && e.buf.lines[41] == "Note 20." && e.scroll.offset > 0px
     # The file takes the place of the page in its tab, as a link does in a web browser, so the agent's pane stays beside it
@@ -2733,7 +2751,7 @@ Last 24h · 3190 requests · 36 sessions
     @test K.codex_beside(K.agent_json("""{"error":{"code":-32603,"message":"failed to fetch codex rate limits"},"id":"ladder-2"}""")) == ("failed to fetch codex rate limits", true)
     @test K.codex_beside(nothing, "Error: no such command") == ("Error: no such command", true)
 
-    K.TURN_COMMAND[] = Cmd([turner])
+    K.TURN_COMMAND[] = shell_program(turner)
     K.pane_agent!(pane, "Codex")
     frames()
     menu = K.slash_menu(pane)
@@ -2794,7 +2812,7 @@ Last 24h · 3190 requests · 36 sessions
       """{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted</local-command-stdout>"}}"""], "\n") * "\n")
     write(joinpath(kept, "bbbb-2222.jsonl"), """{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Count the brushes\\nand the tins"}]}}\n""")
     write(joinpath(kept, "cccc-3333.jsonl"), """{"type":"last-prompt","sessionId":"cccc-3333"}\n""")
-    run(`touch -t 202611200900 $(joinpath(kept, "bbbb-2222.jsonl"))`)
+    changed_at(joinpath(kept, "bbbb-2222.jsonl"), "202611200900")
     @test K.claude_title(joinpath(kept, "aaaa-1111.jsonl")) == "Fence \"painting\"" && K.claude_title(joinpath(kept, "cccc-3333.jsonl")) == ""
     # What Ladder put round your words isn't your words
     @test K.your_words("<ladder>\nThe file.\n</ladder>\n\n<changes>\nx\n</changes>\n\nHello\n\nThe pictures with these words are also in these files:\n/tmp/a.png") == "Hello"
@@ -2858,11 +2876,11 @@ Last 24h · 3190 requests · 36 sessions
     day = mkpath(joinpath(kept, "sessions", "2026", "12", "14"))
     here = K.agent_dir(e)
     meta(id, cwd=here, source="\"exec\"") =
-      """{"timestamp":"2026-12-14T07:17:44.003Z","ordinal":0,"type":"session_meta","payload":{"session_id":"$id","id":"$id","cwd":"$cwd","source":$source,"base_instructions":{"text":"You are Codex. Write \\"cwd\\": \\"/elsewhere\\" never."}}}"""
+      """{"timestamp":"2026-12-14T07:17:44.003Z","ordinal":0,"type":"session_meta","payload":{"session_id":"$id","id":"$id","cwd":"$(in_json(cwd))","source":$source,"base_instructions":{"text":"You are Codex. Write \\"cwd\\": \\"/elsewhere\\" never."}}}"""
     item(o) = """{"type":"event_msg","payload":{"type":"item_completed","thread_id":"x","turn_id":"t","item":$o}}"""
     file(id) = joinpath(day, "rollout-2026-12-14T18-17-43-$id.jsonl")
     write(file("codex-1111"), join([meta("codex-1111"),
-      """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\\n  <cwd>$here</cwd>\\n</environment_context>"}]}}""",
+      """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\\n  <cwd>$(in_json(here))</cwd>\\n</environment_context>"}]}}""",
       item("""{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"<ladder-brief>\\nYou are in Ladder.\\n</ladder-brief>\\n\\n<ladder>\\nThe window shows the file /tmp/x.md.\\n</ladder>\\n\\nPaint the fence"}]}"""),
       item("""{"type":"Reasoning","id":"r1","summary_text":[],"raw_content":[]}"""),
       item("""{"type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"I will paint it."}],"phase":"commentary"}"""),
@@ -2878,8 +2896,8 @@ Last 24h · 3190 requests · 36 sessions
     write(file("codex-4444"), meta("codex-4444", here, """{"subagent":"review"}""") * "\n" * item("""{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"Review it"}]}""") * "\n")
     write(file("codex-5555"), meta("codex-5555") * "\n")
     write(joinpath(kept, "session_index.jsonl"), """{"id":"codex-2222","thread_name":"Brush count","updated_at":"2026-12-13T03:21:10.030138Z"}\n""")
-    run(`touch -t 202612130900 $(file("codex-2222"))`)
-    K.TURN_COMMAND[] = Cmd([turner])
+    changed_at(file("codex-2222"), "202612130900")
+    K.TURN_COMMAND[] = shell_program(turner)
     K.pane_agent!(pane, "Codex")
     frames()
     menu = K.slash_menu(pane)
@@ -2942,7 +2960,7 @@ Last 24h · 3190 requests · 36 sessions
     ok = until(() -> s.earlier !== nothing && !s.looking && first(first(menu.rows)) == :session)
     # Only the sessions of this folder, the newest first
     @test ok && [(x.id, x.title) for (_, x) in menu.rows] == [("old-2", "Brush sizes"), ("old-1", "Paint prices"), ("bad", "A lost one")]
-    @test any(l -> occursin("\"method\":\"session/list\"", l) && occursin("\"cwd\":\"$(s.dir)\"", l), acp_lines())
+    @test any(l -> occursin("\"method\":\"session/list\"", l) && occursin("\"cwd\":\"$(in_json(s.dir))\"", l), acp_lines())
     key(Keys.down)
     key(Keys.enter)
     @test s.loading && pane.field.buf.lines == [""]
@@ -3021,7 +3039,9 @@ Last 24h · 3190 requests · 36 sessions
     n = length(heard_lines())
     K.BUTTONS[:commit].run(e)
     foreach(_ -> (frames(w, 1); sleep(0.02)), 1:10)
-    @test ok && s.busy && length(heard_lines()) == n && (K.state_of(e, K.CommitState).writing !== nothing) && tip() == "Claude is writing the commit message…"
+    @test ok && s.busy && length(heard_lines()) == n
+    @test K.state_of(e, K.CommitState).writing !== nothing
+    @test tip() == "Claude is writing the commit message…"
     # When that turn ends, the agent is asked, and its reply is the message
     K.stop!(s)
     ok = until(() -> !(K.state_of(e, K.CommitState).writing !== nothing))

@@ -46,7 +46,7 @@ export YouSaid, WordsWaiting, AgentReply, AgentStep, AgentWants, SessionNote, Ra
        agent_shown, active_block, asleep_told, WAKE_MOST, ActiveDrawing, repl!, AGENT_LOOKS, agent_looks, a_look, LOOK_MOST, window_picture, page_picture, works_on!,
        wait_for_frame!, look_starting!, look_drawn!, look_waits, close_looks!, part_looks!, part_picture, code_asks!,
        release_code!, code_config, code_servers, code_options, CALL_WAIT, code_step, code_tool, guide_once!, BRIEF_CODE, BRIEF_SHOWN,
-       TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
+       mode_said!, TURN_COMMAND, TOOL_NAMES, turn_command, turn_options, fault_line, turn_ended!, more_words!, end_words!,
        tool_step!, step_ended!, turn_step, turn_line!, fault_words, antigravity_input, ANTIGRAVITY_KEYS,
        opening_line, codex_line!, SlashCommand, OWN_COMMANDS, AGENT_COMMANDS, EarlierSession, commands!,
        one_line_of, claude_commands, acp_commands, own_command, slash_commands, slash_named, goes_bare,
@@ -175,6 +175,7 @@ program has stopped. `busy` is true while the agent works on what you said.
   was_model::String = ""       # the model before the change that Ladder asked Claude Code for, which comes back if Claude Code says no
   later::Any = nothing         # a note on a new model, with whether it's bad, to show when the agent has done: see `model_note!`
   mode::String = ""            # how much the agent asks you, by Ladder's name for it, or "" for the agent's usual mode: see "how much an agent asks you"
+  modes_asked::Vector{Pair{String,Float64}} = Pair{String,Float64}[]   # the modes that Ladder asked Antigravity for, and when, till it says them: see `mode_said!`
   talk::Any = nothing          # Ladder's talk with Antigravity's program: see `AcpTalk`
   repl::Any = nothing          # the Julia code that the agent runs inside Ladder: see "the code that an agent runs"
   brief::String = ""           # what the agent is told of where it is, when it's other than what a pane's session is told
@@ -592,7 +593,7 @@ mode!(s::AgentSession, id::AbstractString) = begin
   (own === nothing || s.mode == id) && return s
   was, s.mode = s.mode, id
   if speaks_acp(s) && running(s) && s.talk !== nothing && s.talk.ready
-    isempty(own) || own == mode_name(s.agent, was) || acp_call!(s, "session/set_mode", Dict("sessionId" => s.id, "modeId" => own), (:mode, id, was))
+    isempty(own) || own == mode_name(s.agent, was) || ask_mode!(s, own, (:mode, id, was))
   elseif !s.turns && !speaks_acp(s) && running(s)
     tell!(s, Dict("type" => "control_request", "request_id" => "ladder-mode-$(s.asked += 1)", "request" => Dict("subtype" => "set_permission_mode", "mode" => own)))
   end
@@ -604,6 +605,29 @@ mode!(s::AgentSession, id::AbstractString) = begin
   isempty(s.items) || model_note!(s, mode_note(s.agent, id))
   s.version += 1
   s
+end
+
+"Ask the program of the session `s` for the mode that it calls `own`. `about` is what the answer is for: see `acp_call!`."
+ask_mode!(s::AgentSession, own, about) = begin
+  push!(s.modes_asked, String(own) => time())
+  acp_call!(s, "session/set_mode", Dict("sessionId" => s.id, "modeId" => own), about)
+end
+
+const MODE_ANSWER = 10.0   # seconds in which the program says a mode that Ladder asked for
+
+"""
+The program of the session `s` says that it's in the mode that it calls
+`own`. When Ladder asked for that mode, the words are only its answer. You may
+have chosen another mode since, so they change nothing. Otherwise the agent
+changed its mode by itself, and the session follows.
+"""
+mode_said!(s::AgentSession, own::AbstractString) = begin
+  filter!(asked -> time() - last(asked) < MODE_ANSWER, s.modes_asked)
+  k = findfirst(asked -> first(asked) == own, s.modes_asked)
+  k === nothing || return (deleteat!(s.modes_asked, 1:k); nothing)
+  now = mode_from(s.agent, own, s.mode)
+  now === nothing || (s.mode = now)
+  nothing
 end
 
 "The note that says that the agent called `agent` is now in the mode `id`"
@@ -1085,7 +1109,7 @@ acp_answer!(s::AgentSession, what, result, error) = begin
     model isa String && (s.running = model)
     # Grok has no modes of its own: it asks as its own settings say
     own = acp_mode(s)
-    isempty(own) ? acp_model!(s) : acp_call!(s, "session/set_mode", Dict("sessionId" => s.id, "modeId" => own), :mode)
+    isempty(own) ? acp_model!(s) : ask_mode!(s, own, :mode)
   elseif what == :mode
     m = mode_of(isempty(s.mode) ? get(USUAL_MODES, agent_kind(s.agent).name, "") : s.mode)
     error === nothing || note!(s, "$(s.agent) didn't change to $(m === nothing ? acp_mode(s) : m.name) mode, so it can ask more than that mode would: $why", true)
@@ -1149,7 +1173,7 @@ acp_update!(s::AgentSession, u) = begin
   elseif kind == "current_mode_update"
     # The agent changed its mode, or said the mode that Ladder asked for
     own = json_field(u, "currentModeId")
-    own isa String && (now = mode_from(s.agent, own, s.mode); now === nothing || (s.mode = now))
+    own isa String && mode_said!(s, own)
   elseif kind == "user_message_chunk" && s.loading
     # What you said in an earlier session, which the agent says again as it loads the session
     words = json_field(json_field(u, "content"), "text")

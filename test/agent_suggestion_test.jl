@@ -11,6 +11,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onfiledrop
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
+@use "./shell_program" shell_program in_shell
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -38,9 +39,9 @@ while IFS= read -r line; do
     say '{"type":"prompt_suggestion","suggestion":"add a length check","uuid":"u1","session_id":"test-session"}' ;;
   esac
 done
-""", "HEARD" => heard, "OPTIONS" => options))
+""", "HEARD" => in_shell(heard), "OPTIONS" => in_shell(options)))
 chmod(agent, 0o755)
-K.SESSION_COMMAND[] = Cmd([agent])
+K.SESSION_COMMAND[] = shell_program(agent)
 # Claude Code's models, so no real agent is asked for them
 K.AGENT_MODELS["Claude"] = K.model_list([K.AgentModel("opus", "Opus 5.5", "", "claude-opus-5-5")], K.AgentModel[], "claude-opus-5-5")
 

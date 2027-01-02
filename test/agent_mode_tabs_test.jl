@@ -8,6 +8,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
+@use "./shell_program" shell_program in_shell
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -34,12 +35,12 @@ const heard = joinpath(dir, "heard.txt")
 const fake_agent = joinpath(dir, "fake_agent.sh")
 write(fake_agent, """
 #!/bin/sh
-echo "started \$\$" >> "$heard"
+echo "started \$\$" >> "$(in_shell(heard))"
 while IFS= read -r line; do
-  printf '%s\\n' "\$line" >> "$heard"
+  printf '%s\\n' "\$line" >> "$(in_shell(heard))"
   case "\$line" in
     *"Now go slow"*)
-      printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"$alpha"}}]}}\\n'
+      printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"$(in_shell(alpha))"}}]}}\\n'
       sleep 0.45
       printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Slow reply done."}]}}\\n'
       printf '{"type":"result","subtype":"success","session_id":"sess-'"\$\$"'","result":"Slow reply done."}\\n' ;;
@@ -50,7 +51,7 @@ while IFS= read -r line; do
 done
 """)
 chmod(fake_agent, 0o755)
-K.SESSION_COMMAND[] = Cmd([fake_agent])
+K.SESSION_COMMAND[] = shell_program(fake_agent)
 
 const e = K.build_editor(alpha)
 const w = Window(e, size=(900px, 700px))

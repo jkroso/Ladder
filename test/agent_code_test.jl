@@ -19,10 +19,15 @@
 @use "github.com/jkroso/UI.jl"...
 @use "github.com/jkroso/UI.jl/Interface/testing" pixels
 @use "./drive" drive
+@use "./shell_program" shell_program in_shell
 
 "The program that joins the code of `r` to an agent's program, and what it's given: macOS has one, and Julia is one when Ladder runs from its source on another system"
-joins(r) = Sys.isapple() ? ("/usr/bin/nc", ["-U", r.socket]) :
-           (joinpath(Sys.BINDIR, Sys.iswindows() ? "julia.exe" : "julia"), ["--startup-file=no", "-e", Repls.JOIN, r.socket])
+joins(r) = begin
+  Sys.isapple() && return ("/usr/bin/nc", ["-U", r.socket])
+  ending = Sys.iswindows() ? ".exe" : ""
+  starter = joinpath(Sys.BINDIR, "ladder" * ending)   # the built app's own program does it
+  isfile(starter) ? (starter, ["--join", r.socket]) : (joinpath(Sys.BINDIR, "julia" * ending), ["--startup-file=no", "-e", Repls.JOIN, r.socket])
+end
 
 "The path `path` as a rule of Claude Code has it"
 ruled(path) = Sys.iswindows() ? "/" * lowercase(path[1]) * replace(path[3:end], '\\' => '/') : path
@@ -45,9 +50,9 @@ while IFS= read -r line; do
   printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Plain words."}]}}'
   printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":""}'
 done
-""", "HEARD" => heard))
+""", "HEARD" => in_shell(heard)))
 chmod(agent, 0o755)
-K.SESSION_COMMAND[] = Cmd([agent])
+K.SESSION_COMMAND[] = shell_program(agent)
 heard_lines() = isfile(heard) ? readlines(heard) : String[]
 
 "A thing that a window could show, with one function for an agent"
@@ -143,7 +148,8 @@ end
   call(code) = ask(JSON.Object("jsonrpc" => "2.0", "id" => 3, "method" => "tools/call",
                                "params" => JSON.Object("name" => "julia", "arguments" => JSON.Object("code" => code))))["result"]
   got = call("switch!(shown); (status(shown), Threads.threadid())")
-  @test got["isError"] == false && got["content"][1]["text"] == "(\"It's on.\", $(Threads.nthreads() > 0 ? 2 : 1))" && lamp.on
+  ran = match(r"^\(\"It's on\.\", (\d+)\)$", got["content"][1]["text"])
+  @test got["isError"] == false && ran !== nothing && parse(Int, ran[1]) != Threads.threadid() && lamp.on
   got = call("oops(")
   @test got["isError"] == true
   @test ask(JSON.Object("jsonrpc" => "2.0", "id" => 4, "method" => "resources/list"))["error"]["code"] == -32601
@@ -155,7 +161,7 @@ end
 
 @testset "Antigravity reads a picture that look() saved without a question" begin
   s = K.AgentSession(agent="Antigravity", dir=dir)
-  asks(tool, path) = K.acp_asks!(s, "1", K.agent_json("""{"toolCall":{"name":"$tool","rawInput":{"AbsolutePath":"$path"}},"options":[{"optionId":"allow","kind":"allow_once"}]}"""))
+  asks(tool, path) = K.acp_asks!(s, "1", K.agent_json("""{"toolCall":{"name":"$tool","rawInput":{"AbsolutePath":$(JSON.json(path))}},"options":[{"optionId":"allow","kind":"allow_once"}]}"""))
   asks("view_file", joinpath(K.agent_looks(), "window-1.png"))
   @test isempty(s.items)
   # Another file, a path that leaves the folder, and a change to a picture are still asked for

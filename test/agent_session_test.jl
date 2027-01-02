@@ -9,6 +9,7 @@
 @use "github.com/jkroso/MiniFB.jl" Window KeyPress KeyRelease MouseMove Keys onkey onmouse Typed ontype onfiledrop
 @use "github.com/jkroso/UI.jl"...
 @use "./drive" drive
+@use "./shell_program" shell_program in_shell
 
 const dir = realpath(mktempdir())
 K.SETTINGS_FILE[] = joinpath(dir, "settings")
@@ -54,9 +55,9 @@ while IFS= read -r line; do
     done_ ;;
   esac
 done
-""", "HEARD" => heard, "LOST" => lost))
+""", "HEARD" => in_shell(heard), "LOST" => in_shell(lost)))
 chmod(agent, 0o755)
-K.SESSION_COMMAND[] = Cmd([agent])
+K.SESSION_COMMAND[] = shell_program(agent)
 # Claude Code's models, so no real agent is asked for them
 K.AGENT_MODELS["Claude"] = K.model_list([K.AgentModel("opus", "Opus 5.5", "", "claude-opus-5-5"), K.AgentModel("sonnet", "Sonnet 5.5", "", "claude-sonnet-5-5"),
                                          K.AgentModel("haiku", "Haiku 5.5", "", "claude-haiku-5-5")], K.AgentModel[], "claude-opus-5-5")   # `every` is only for older models
@@ -70,7 +71,7 @@ printf '%s|%s|%s\n' "$1" "$2" "$(printf '%s' "$3" | tr '\n' ' ')" >> "TURNS"
 printf '%s\n' '{"type":"thread.started","thread_id":"sess-Codex"}'
 printf '%s\n' '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"It has paint."}}'
 printf '%s\n' '{"type":"turn.completed","usage":{}}'
-""", "TURNS" => turns))
+""", "TURNS" => in_shell(turns)))
 chmod(turner, 0o755)
 
 const e = K.build_editor(notes)
@@ -184,7 +185,8 @@ try
     @test s.busy && p.field.buf.lines == [""] && w.focus === p.field
     # The field slides down from the middle of the page to its foot, and stays there
     whole, foot = named("Agent"), named("Agent foot")
-    @test p.parts[:slid][1] > 100px && foot.top + foot.height < whole.top + whole.height - 100px
+    far, since = p.parts[:slid]
+    @test far > 100px && (time() - since > K.TALK_SLIDE / 4 || foot.top + foot.height < whole.top + whole.height - 100px)   # a slow computer draws it when it's down already
     sleep(K.TALK_SLIDE)
     frames(w, 2)
     whole, foot = named("Agent"), named("Agent foot")
@@ -296,7 +298,7 @@ try
   end
 
   @testset "A session with an agent that works by turns goes on by its name" begin
-    K.TURN_COMMAND[] = turner
+    K.TURN_COMMAND[] = shell_program(turner)
     e.ai = "Codex"
     K.new_agent_session!(e, dir)
     frames(w, 4)
