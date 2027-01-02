@@ -246,7 +246,7 @@ end
 end
 
 @testset "the characters of a long file get their colours over the frames that follow" begin
-  long = file("long.md", join(("## Heading $k\n\nSome words.\n" for k in 1:4000), "\n"))
+  long = file("long.md", join(("## Heading $k\n\nSome **words** of $k.\n" for k in 1:6_000), "\n"))   # no two lines are the same, so a fast computer needs several frames too
   K.open!(e, long); frames(3)
   K.level!(e, 1); frames()
   facts = K.byte_facts(e)
